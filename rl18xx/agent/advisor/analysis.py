@@ -382,10 +382,6 @@ class Visit:
     applied: bool
 
 
-class _Halt(Exception):
-    pass
-
-
 class Walker:
     """Replays a :class:`SiteGame` with the human-game importer (as ``LiveGame`` follows a game, its
     lookahead seeing the whole list), visiting each entry's position before it is applied."""
@@ -397,39 +393,27 @@ class Walker:
         self._filtered = None
 
     def position_before(self, stop: int):
-        """The game right before entry ``stop`` is applied: entries ``0..stop-1`` replayed, then what
-        the importer does ahead of entry ``stop`` itself (a pass it inserts for a step the record
-        skips), as the analysis's position for that entry. Sets ``stopped`` on an engine error."""
-        from rl18xx.agent.alphazero.pretraining import replay_human_action
-
-        for _ in self.visits(stop=stop, capture=lambda state: None):
-            pass
-        if self.stopped is not None or stop >= len(self._filtered):
-            return self.game
-
-        def halt(state, action):
-            raise _Halt()
-
-        try:
-            replay_human_action(
-                self.game,
-                self._filtered,
-                stop,
-                self.site_game.mapping,
-                use_rust=True,
-                drop_rules=False,
-                before_apply=halt,
-            )
-        except _Halt:
-            pass
-        except Exception as e:
-            self.stopped = EngineStopped(stop, self._filtered[stop], e)
+        """The position the analysis shows for entries from ``stop`` on: the game right before the first
+        entry from ``stop`` on that our engine plays (after what the importer does ahead of it, such as a
+        pass it inserts for a step the record skips). Entries it doesn't play (a pass the importer skips,
+        one that changes nothing) are replayed past, as the analysis has no position for them. With no
+        such entry, the game at the end. ``k`` is that entry (``len(filtered)`` at the end). Sets
+        ``stopped`` on an engine error."""
+        self.k = len(self.site_game.filtered)
+        clone = lambda state: state.pickle_clone()  # noqa: E731
+        for visit in self.visits(capture=clone, capture_from=stop):
+            if visit.k >= stop and visit.applied:
+                self.k = visit.k
+                return visit.state
         return self.game
 
-    def visits(self, stop: Optional[int] = None, capture: Optional[Callable] = None) -> Iterator[Visit]:
+    def visits(
+        self, stop: Optional[int] = None, capture: Optional[Callable] = None, capture_from: int = 0
+    ) -> Iterator[Visit]:
         """Each entry's :class:`Visit` up to ``stop`` (exclusive), after the entry is applied. ``capture``
-        (default: a clone) is called with the position before it. Sets ``stopped`` (and returns) where
-        the engine rejects an entry."""
+        (default: a clone) is called with the position before it, from entry ``capture_from`` on (before
+        that the visit's state is None). Sets ``stopped`` (and returns) where the engine rejects an
+        entry."""
         from rl18xx.agent.alphazero.pretraining import HumanActionRejected, replay_human_action
 
         capture = capture or (lambda state: state.pickle_clone())
@@ -440,9 +424,9 @@ class Walker:
         for i in range(stop):
             captured: dict = {}
 
-            def before_apply(state, action):
+            def before_apply(state, action, i=i):
                 captured["moves"] = state._game.move_number
-                captured["state"] = capture(state)
+                captured["state"] = capture(state) if i >= capture_from else None
                 captured["action"] = copy.deepcopy(action)
 
             try:
@@ -777,6 +761,7 @@ class Analyser:
             if end is None:
                 end = self._display_wins(site_game, [(len(site_game.filtered), encode(final))], background=False)[0]
             positions.append({"before_action_id": site_game.last_action_id, "action_id": None, "win": end})
+        label_cursors(positions)
         return {
             "players": site_game.players,
             "win": positions[-1]["win"] if positions else None,
@@ -853,6 +838,7 @@ class Analyser:
                     "verdict": None,
                 }
             )
+        label_cursors(positions)
         for i, position in enumerate(positions):
             position.pop("_k", None)
             position["index"] = i
@@ -1259,6 +1245,7 @@ class Analyser:
         stop = site_game.entries_through(int(action_id))
         walker = Walker(site_game)
         state = walker.position_before(stop)
+        stop = walker.k
         if walker.stopped is not None:
             raise ValueError(
                 f"The engine could not follow the game at site action {site_game.action_id(walker.stopped.index)}"
@@ -1313,6 +1300,35 @@ class Analyser:
 
 
 # ----------------------------------------------------------------- helpers
+def label_cursors(positions: list) -> None:
+    """Labels each position (outside a programmed action) with the first site action whose cursor shows it:
+    the action the position before it was played by (0 for the first).
+
+    The site's cursor rule shows, at ``?action=N``, the last position with ``before_action_id <= N``. Every
+    kept site action after the previous position's move and before this position's own is one our engine
+    doesn't play: a pass the importer skips (after a dividend, a train or a private bought), ``program_*``,
+    ``end_game``, a closing bankrupt. Labelled with the latest of those (the old rule), the cursor at the
+    move just played showed the position before it, one move behind the board. Labelled from the previous
+    position's move, every such cursor shows this position.
+
+    Positions inside a programmed action (after its own move, or after an earlier one of its programmed
+    moves) keep ``before_action_id == action_id`` and ``programmed``: no cursor shows them. The first
+    programmed move of a ``program_*`` action, which has no move of its own in our engine, is the position
+    the cursor before that action shows: it is labelled like any other, and isn't ``programmed``. The final
+    position follows the last move."""
+    previous = 0
+    for position in positions:
+        action_id = position.get("action_id")
+        inside = position.get("auto_index") is not None and action_id is not None and int(action_id) == previous
+        if inside:
+            position["before_action_id"] = int(action_id)
+        else:
+            position["before_action_id"] = previous
+            position.pop("programmed", None)
+        if action_id is not None:
+            previous = int(action_id)
+
+
 def _play_forced(game, limit: int = FORCED_CHAIN_LIMIT) -> None:
     """Play the forced moves after a candidate move (one legal move, no open price), as the search
     collapses them when it builds a child."""

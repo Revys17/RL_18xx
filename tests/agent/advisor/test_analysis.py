@@ -52,16 +52,30 @@ def digest(state) -> str:
 
 
 def positions_of(sg: SiteGame, final: bool = False):
-    """``(entry k, before_action_id, action_id, auto_index, our state digest)`` of every position (and,
-    with ``final``, the final state's digest)."""
+    """``(entry k, before_action_id, action_id, auto_index, our state digest, programmed)`` of every position,
+    labelled as the analysis labels them (:func:`analysis.label_cursors`), and, with ``final``, the final
+    state's digest."""
     walker = Walker(sg)
-    out = []
+    rows = []
     for visit in walker.visits(capture=digest):
         if visit.applied:
-            out.append(
-                (visit.k, sg.before_action_id(visit.k), sg.action_id(visit.k), sg.auto_index(visit.k), visit.state)
+            rows.append(
+                {
+                    "k": visit.k,
+                    "before_action_id": sg.before_action_id(visit.k),
+                    "action_id": sg.action_id(visit.k),
+                    "auto_index": sg.auto_index(visit.k),
+                    "digest": visit.state,
+                }
             )
     assert walker.stopped is None
+    for r in rows:
+        r.setdefault("programmed", r["auto_index"] is not None)
+    A.label_cursors(rows)
+    out = [
+        (r["k"], r["before_action_id"], r["action_id"], r["auto_index"], r["digest"], bool(r.get("programmed")))
+        for r in rows
+    ]
     return (out, digest(walker.game)) if final else out
 
 
@@ -85,16 +99,20 @@ def test_the_filtered_list_is_the_importers_and_each_entry_knows_its_site_action
 
 
 @pytest.mark.parametrize("name", sorted(GAMES))
-def test_the_site_shows_each_position_at_its_before_action_id(name):
-    """Our engine's state at every position the site can show equals the Ruby engine's at
-    ``?action=before_action_id`` (digests recorded from the site's engine)."""
+def test_the_site_shows_each_position_just_before_its_move(name):
+    """Our engine's state at every position the site can show equals the Ruby engine's just before the
+    position's own move, at ``?action=<the latest kept action before it>`` (digests recorded from the site's
+    engine). The analysis labels it from the move before it on (``label_cursors``): the kept actions in
+    between are ones our engine doesn't play."""
     sg = SiteGame(load(name))
     ruby = DIGESTS[name]
     rows, final = positions_of(sg, final=True)
     checked = set()
-    for k, before, action_id, auto, ours in rows:
+    for k, label, action_id, auto, ours, _ in rows:
+        before = sg.before_action_id(k)
         if auto is not None or before == 0:
             continue
+        assert label <= before
         assert ours == ruby[str(before)], f"entry {k}: ?action={before} shows another position"
         checked.add(str(before))
     if name == "analysis_human_endgame.json":
@@ -114,12 +132,13 @@ def test_position_ids_follow_the_rules(name):
     kept = ruby_kept_ids(sg.game["actions"])
     assert rows[0][1] == 0, "the first position is the start"
     previous_action = 0
-    for k, before, action_id, auto, _ in rows:
+    for k, before, action_id, auto, _, programmed in rows:
         assert action_id in kept
-        if auto is None:
-            # The latest kept action before it (messages and undone actions skipped).
-            assert before == max([i for i in kept if i < action_id], default=0)
-            assert before >= previous_action
+        if not programmed:
+            # Shown from the move before it on: the kept actions in between are ones our engine doesn't play
+            # (the first programmed move of a program_* action included: that action has no move of ours).
+            assert before == previous_action
+            assert before < action_id
         else:
             # Inside a programmed action: after its site action, which played it.
             assert before == action_id
@@ -128,12 +147,50 @@ def test_position_ids_follow_the_rules(name):
     assert sg.last_action_id == kept[-1]
 
 
+@pytest.mark.parametrize("name", sorted(GAMES))
+def test_every_cursor_shows_the_position_after_its_move(name):
+    """The review's "one move behind" (round 3): at ?action=N the panel showed the position before N's own
+    move when the next kept action was one our engine doesn't play. At every kept N, the position shown
+    (the last one outside a programmed action with before_action_id <= N) is played from after N."""
+    sg = SiteGame(load(name))
+    rows = [r for r in positions_of(sg) if not r[5]]
+    for n in ruby_kept_ids(sg.game["actions"]):
+        shown = [r for r in rows if r[1] <= n]
+        if shown and shown[-1] is not rows[-1]:
+            assert shown[-1][2] > n, f"?action={n} shows the position of action {shown[-1][2]}"
+
+
+def test_label_cursors():
+    positions = [
+        {"before_action_id": 0, "action_id": 3},
+        {"before_action_id": 5, "action_id": 6},  # 4 and 5: passes our engine skips
+        {"before_action_id": 6, "action_id": 6, "auto_index": 0, "programmed": True},
+        {"before_action_id": 6, "action_id": 8},
+        {"before_action_id": 9, "action_id": None},  # 9: end_game
+    ]
+    A.label_cursors(positions)
+    assert [p["before_action_id"] for p in positions] == [0, 3, 6, 6, 8]
+    assert positions[2]["programmed"]
+    # a program_* action (11) whose own move our engine doesn't have: its first programmed move is shown at
+    # the cursor before it; a second one is inside it
+    positions = [
+        {"before_action_id": 0, "action_id": 10},
+        {"before_action_id": 11, "action_id": 11, "auto_index": 0, "programmed": True},
+        {"before_action_id": 11, "action_id": 11, "auto_index": 1, "programmed": True},
+        {"before_action_id": 11, "action_id": 12},
+    ]
+    A.label_cursors(positions)
+    assert [p["before_action_id"] for p in positions] == [0, 10, 11, 11]
+    assert [bool(p.get("programmed")) for p in positions] == [False, False, True, False]
+
+
 def test_programmed_actions_are_positions_inside_their_site_action():
     sg = SiteGame(load("analysis_human_endgame.json"))
     rows = positions_of(sg)
     autos = [r for r in rows if r[3] is not None]
     assert len(autos) >= 10
-    k, before, action_id, auto, _ = autos[0]
+    # (a site action with a move of its own: a program_* action has none in our engine)
+    k, before, action_id, auto, _, _ = next(a for a in autos if any(r[2] == a[2] and r[3] is None for r in rows))
     # The site action's own move comes first, then its programmed actions, then the next site action
     # (shown at ?action=<that site action>, after all of them).
     at = [r for r in rows if r[2] == action_id]
@@ -261,7 +318,8 @@ def test_result_shape(standard, advisor_models):
         }
         assert len(p["win"]) == 3 and sum(p["win"]) == pytest.approx(1.0, abs=1e-3)
     final = positions[-1]
-    assert final["action_id"] is None and final["before_action_id"] == sg.last_action_id and final["final"]
+    assert final["action_id"] is None and final["final"]
+    assert final["before_action_id"] == positions[-2]["action_id"] <= sg.last_action_id
     for p in positions[:-1]:
         mover = p["mover"]
         assert set(mover) == {"seat", "player_id", "name", "entity", "entity_type"}
@@ -271,17 +329,26 @@ def test_result_shape(standard, advisor_models):
         if p["forced"]:
             assert p["verdict"] is None and p["best"] == [] and p["played"]["probability"] == 1.0
         else:
-            assert 1 <= len(p["best"]) <= 3
+            top = [b for b in p["best"] if b.get("top", True)]
+            assert 1 <= len(top) <= 3 and len(p["best"]) <= len(top) + 1
+            # beyond the top moves, only the move played (another price, or further down the list)
+            assert all(b.get("played") for b in p["best"] if not b.get("top", True))
             for b in p["best"]:
                 assert set(b) >= {"description", "probability", "value", "action"}
                 assert b["action"]["type"] and "id" not in b["action"]
-            probs = [b["probability"] for b in p["best"]]
+            probs = [b["probability"] for b in top]
             assert probs == sorted(probs, reverse=True)
             assert 0 <= p["played"]["probability"] <= 1 and p["played"]["rank"] >= 1
     assert [p["round"] for p in positions][:1] == ["Auction"]
     assert any(p["round"] == "Stock Round 1" for p in positions)
     autos = [p for p in positions if p.get("auto_index") is not None]
-    assert autos and all(p["programmed"] and p["before_action_id"] == p["action_id"] for p in autos)
+    assert autos and any(p.get("programmed") for p in autos)
+    for p in autos:
+        # inside its site action, or the first move of a program_* action (shown at the cursor before it)
+        if p.get("programmed"):
+            assert p["before_action_id"] == p["action_id"]
+        else:
+            assert p["before_action_id"] < p["action_id"]
     summary = result["summary"]
     assert [row["seat"] for row in summary] == [1, 2, 3]
     for row in summary:
@@ -463,20 +530,6 @@ def test_packed_search_network_matches_the_composite(advisor):
         assert client.last_price_components is packed.last_price_components
 
 
-def test_position_cache_keys_cover_the_importers_lookahead():
-    """The importer plays an entry looking two entries ahead: the key of the position before entry k
-    changes when entries k..k+2 do (the tip of a game in progress), and only then."""
-    game = load("consent_log_undo.json")
-    full = SiteGame(game)
-    n = len(full.filtered)
-    cut = SiteGame(
-        {**game, "actions": game["actions"][: [a["id"] for a in game["actions"]].index(full.sources[n - 5][0])]}
-    )
-    m = len(cut.filtered)
-    assert m < n
-    for k in range(m - 3):
-        assert cut.position_key(k) == full.position_key(k)
-    assert cut.position_key(m - 1) != full.position_key(m - 1)
 def test_position_cache_keys_name_every_position():
     """The review (round 3): the last positions of a list shared the digest of the whole list, so the live
     eval's tip showed the previous position's value and polls poisoned the cache."""
@@ -500,3 +553,17 @@ def test_cached_values_are_the_positions_own(advisor):
         assert [p["win"] for p in polled["positions"]] == [p["win"] for p in fresh["positions"]]
 
 
+def test_position_cache_keys_cover_the_importers_lookahead():
+    """The importer plays an entry looking two entries ahead: the key of the position before entry k
+    changes when entries k..k+2 do (the tip of a game in progress), and only then."""
+    game = load("consent_log_undo.json")
+    full = SiteGame(game)
+    n = len(full.filtered)
+    cut = SiteGame(
+        {**game, "actions": game["actions"][: [a["id"] for a in game["actions"]].index(full.sources[n - 5][0])]}
+    )
+    m = len(cut.filtered)
+    assert m < n
+    for k in range(m - 3):
+        assert cut.position_key(k) == full.position_key(k)
+    assert cut.position_key(m - 1) != full.position_key(m - 1)

@@ -4,7 +4,13 @@ The analysis (``rl18xx/agent/advisor/analysis.py``) labels every position with t
 comes after (``before_action_id``): the site's ``?action=N`` must show that position. This replays each
 game as the analysis does (``analysis.Walker``) and, at every position the site can show (not the ones
 inside a programmed action) and at the end, compares our engine's state with the state the site's Ruby
-engine has at ``?action=before_action_id`` (``Game.load`` + ``process_to_action``, what the site's
+engine has just before the position's own move: at ``?action=<the latest kept action before it>``
+(``SiteGame.before_action_id``). The analysis labels a position from the move before it on
+(``analysis.label_cursors``): the kept actions in between are ones our engine doesn't play (a pass the
+importer skips, ``program_*``, ``end_game``), so the cursor at the move just played shows the next
+position. Ruby's state at those cursors can still differ in what the skipped action does there (the
+round ending, a home token), which our engine did with the move before. The comparison uses Ruby's
+``Game.load`` + ``process_to_action``, what the site's
 history view runs; ``scripts/analysis_positions_ruby.rb``): round, phase, bank, every player's cash,
 every corporation's price / cash / trains / share holders, private owners, the map (tiles, rotations,
 tokens), and the round number of the analysis's ``round`` label. Players are compared by seat.
