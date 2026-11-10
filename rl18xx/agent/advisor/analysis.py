@@ -1189,16 +1189,30 @@ class Analyser:
                 played["value"] = _r(c.value) if c is not None else None
                 if price is not None and not fixed:
                     played["price"] = int(price)
+                    # The move is one of the model's top moves, at another price than the one played: the
+                    # move is its choice, the price isn't ("its first choice" would be wrong).
+                    mine = next((c for c in row.candidates if c.top and c.index == row.index), None)
+                    if mine is not None and mine.price is not None and int(mine.price) != int(price):
+                        played["model_price"] = int(mine.price)
             else:
                 played["probability"] = 1.0
                 played["rank"] = 1
         else:
             played["description"] = f"{action.get('type')} (not in the model's move list)"
+        routes = self._routes(row) if action.get("type") == "run_routes" else None
+        if routes is not None:
+            # The routes run, not the engine's: its action space has one "run" move, its router's best.
+            position["routes"] = routes
+            played["description"] = f"Run trains for ${routes['revenue']}"
+            if routes["best_revenue"] > routes["revenue"]:
+                played["description"] += f" (the engine's routes earn ${routes['best_revenue']})"
         position["played"] = played
         # The model's top moves.
+        # The model's top moves, then the move played when it isn't one of them (another price of one, or a
+        # move further down its list): its prior and value too.
         best = []
         for c in row.candidates:
-            if not c.top:
+            if not c.top and not c.played:
                 continue
             fixed = _fixed_price(rs, c.index)
             entry = {
@@ -1212,6 +1226,8 @@ class Analyser:
                 entry["price"] = int(c.price)
             if c.played:
                 entry["played"] = True
+            if not c.top:
+                entry["top"] = False
             best.append(entry)
         position["best"] = best
         if row.screen_loss is not None:
@@ -1236,6 +1252,27 @@ class Analyser:
                 }
         position["verdict"] = verdict
         return position
+
+    @staticmethod
+    def _routes(row: _Row) -> Optional[dict]:
+        """The revenue of the routes run at ``row`` (the recorded action's) and of the engine's own routes
+        there; None when the record has no revenues."""
+        recorded = row.visit.action.get("routes") or []
+        if not recorded or any(not isinstance(r, dict) or r.get("revenue") is None for r in recorded):
+            return None
+        revenue = sum(int(r["revenue"]) for r in recorded)
+        best = revenue
+        if row.legal:
+            probe = row.state.pickle_clone()
+            before = len(probe.raw_actions)
+            try:
+                probe._game.apply_action_index(int(row.legal[0]), None)
+                logged = probe.raw_actions
+                if len(logged) > before:
+                    best = sum(int(r.get("revenue") or 0) for r in dict(logged[before]).get("routes") or [])
+            except Exception:  # the engine's router failed here: nothing to compare
+                pass
+        return {"revenue": revenue, "best_revenue": best}
 
     # ------------------------------------------------------------ think longer
     def think(self, site_game: SiteGame, action_id: int, readouts: int, job) -> dict:
@@ -1427,7 +1464,8 @@ def _summary(site_game: SiteGame, positions: list) -> list:
                 losses.append(float(p["screen_loss"]))
             else:
                 losses.append(0.0)
-            if p["played"].get("rank") == 1:
+            # The model's move at the model's price (a price decision is move + price).
+            if p["played"].get("rank") == 1 and p["played"].get("model_price") is None:
                 agree += 1
         n = len(mine)
         rows.append(

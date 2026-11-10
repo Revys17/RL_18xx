@@ -339,6 +339,8 @@ def test_result_shape(standard, advisor_models):
             probs = [b["probability"] for b in top]
             assert probs == sorted(probs, reverse=True)
             assert 0 <= p["played"]["probability"] <= 1 and p["played"]["rank"] >= 1
+            if p["played"]["rank"] > 3 or "model_price" in p["played"]:
+                assert any(b.get("played") for b in p["best"]), "the move played has a row of its own"
     assert [p["round"] for p in positions][:1] == ["Auction"]
     assert any(p["round"] == "Stock Round 1" for p in positions)
     autos = [p for p in positions if p.get("auto_index") is not None]
@@ -363,6 +365,56 @@ def test_price_moves_carry_their_price(standard):
     assert bids
     priced = [p for p in bids if "price" in p["played"]]
     assert priced and all(f"${p['played']['price']}" in p["played"]["description"] for p in priced)
+
+
+def test_a_price_the_model_would_not_pay_is_not_its_first_choice(standard):
+    """The review (round 3): "its first choice" and the agreement score ignored the price. A move the model
+    ranks first, played at another price than its price head's, carries ``model_price``, a row of its own
+    in ``best``, and doesn't count as agreement."""
+    sg, result, _ = standard
+    positions = result["positions"]
+    for p in positions:
+        played = p.get("played") or {}
+        if "model_price" not in played:
+            continue
+        assert played["model_price"] != played["price"]
+        mine = [b for b in p["best"] if b.get("played")]
+        assert len(mine) == 1 and mine[0]["price"] == played["price"] and mine[0].get("top") is False
+        assert any(b.get("price") == played["model_price"] and b.get("top", True) for b in p["best"])
+    for row in result["summary"]:
+        mine = [
+            p
+            for p in positions
+            if not p.get("forced") and p.get("mover") and p["mover"]["seat"] == row["seat"] and p["played"]["rank"]
+        ]
+        agree = sum(1 for p in mine if p["played"]["rank"] == 1 and "model_price" not in p["played"])
+        if row["decisions"]:
+            assert row["agreement"] == round(agree / row["decisions"], 3)
+
+
+def test_routes_run_are_judged_by_their_revenue():
+    """The review (round 3): a played run_routes said "the engine's best routes", whatever was run. The
+    analysis reports the revenue run and the engine's routes' revenue at that position."""
+    sg = SiteGame(load("router_two_d_trains.json"))
+    seen = 0
+    for visit in Walker(sg).visits():
+        if not visit.applied or visit.action.get("type") != "run_routes":
+            continue
+        state = visit.state
+        legal = [int(x) for x in state._game.factored_legal_indices()]
+        row = A._Row(visit=visit, state=state, legal=legal, decision=False, seat=None, entity=None,
+                     entity_type="corporation", active_seat=None, system="main")
+        routes = Analyser._routes(row)
+        assert routes["revenue"] == sum(r["revenue"] for r in visit.action["routes"])
+        assert routes["best_revenue"] >= 0
+        seen += 1
+        if seen >= 12:
+            break
+    assert seen >= 12
+    # a record without revenues (an older export): nothing to report
+    visit = A.Visit(k=0, state=None, action={"type": "run_routes", "routes": [{"train": "2-0"}]}, applied=True)
+    assert Analyser._routes(A._Row(visit=visit, state=None, legal=[], decision=False, seat=None, entity=None,
+                                   entity_type="corporation", active_seat=None, system="main")) is None
 
 
 def test_untrained_values_judge_nothing(standard):
