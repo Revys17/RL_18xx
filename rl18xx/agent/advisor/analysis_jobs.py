@@ -57,6 +57,15 @@ class QueueFull(RuntimeError):
     pass
 
 
+def _usable(job: Optional["Job"]) -> bool:
+    """An analysis job a request may be given as it is: queued, running, or done with its result in
+    memory. A failed job is run again; a done one whose result left memory is read back from disk (or,
+    if its file is gone, run again)."""
+    if job is None or job.status == "error":
+        return False
+    return not (job.status == "done" and job.result is None)
+
+
 @dataclass
 class Job:
     id: str
@@ -68,6 +77,8 @@ class Job:
     created: float = field(default_factory=time.time)
     started: Optional[float] = None
     finished: Optional[float] = None
+    # The result is on disk (the disk cache): only then may it leave memory.
+    stored: bool = False
     # What the worker needs (dropped when the job ends).
     site_game: Optional[SiteGame] = None
     depth: str = "standard"
@@ -156,7 +167,7 @@ class AnalysisService:
         job_id = self.analysis_id(game, depth)
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is not None and job.status != "error":
+            if _usable(job):
                 self._jobs.move_to_end(job_id)
                 return job, self._position(job)
         cached = self._load(job_id)
@@ -167,7 +178,7 @@ class AnalysisService:
         site_game = SiteGame(game)  # validates (BadGame / UnsupportedGame)
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is not None and job.status != "error":
+            if _usable(job):
                 return job, self._position(job)
             if self._closed:
                 raise QueueFull("The advisor is shutting down")
@@ -196,7 +207,15 @@ class AnalysisService:
                     return job, self._position(job)
         cached = self._load(job_id)
         if cached is None:
-            return (job, None) if job is not None else (None, None)
+            if job is None:
+                return None, None
+            with self._lock:
+                if job.status == "done" and job.result is None:
+                    # Its file is gone or unreadable: lost. As an error, asking again runs it again.
+                    LOGGER.warning("analysis %s: the result left memory and its cache file is unreadable", job_id[:12])
+                    job.status, job.progress = "error", 0.0
+                    job.error = "The advisor lost this result (its cache file is unreadable): ask for it again"
+                return job, self._position(job)
         with self._lock:
             return self._remember_done(job_id, cached), None
 
@@ -214,7 +233,8 @@ class AnalysisService:
             job = Job(job_id, "analysis", status="done", progress=1.0)
             job.started = job.finished = time.time()
             self._jobs[job_id] = job
-        job.status, job.result, job.progress = "done", result, 1.0
+        job.status, job.result, job.progress, job.error = "done", result, 1.0, None
+        job.stored = True  # read from the disk cache
         self._jobs.move_to_end(job_id)
         self._touch_result(job_id)
         self._trim_jobs()
@@ -226,8 +246,10 @@ class AnalysisService:
         while len(self._results) > RESULTS_IN_MEMORY:
             old, _ = self._results.popitem(last=False)
             job = self._jobs.get(old)
-            if job is not None and job.status == "done" and self.cache_dir is not None:
-                job.result = None  # on disk; read back when asked for
+            # Only a stored result leaves memory (read back from disk when asked for). One the cache
+            # couldn't write stays until its job is trimmed (JOBS_KEPT bounds those).
+            if job is not None and job.status == "done" and job.stored:
+                job.result = None
 
     def _trim_jobs(self) -> None:
         while len(self._jobs) > JOBS_KEPT:
@@ -256,10 +278,11 @@ class AnalysisService:
             return None
         return data.get("result") if isinstance(data, dict) else None
 
-    def _store(self, job: Job) -> None:
+    def _store(self, job: Job) -> bool:
+        """Write ``job``'s result to the disk cache (atomically); sets and returns ``job.stored``."""
         path = self._path(job.id)
         if path is None:
-            return
+            return False
         tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             tmp.write_text(json.dumps({"job": job.id, "saved": time.time(), "result": job.result}))
@@ -270,6 +293,9 @@ class AnalysisService:
                 tmp.unlink()
             except OSError:
                 pass
+            return False
+        job.stored = True
+        return True
 
     # ------------------------------------------------------------ worker
     def _analysis_worker(self) -> None:
@@ -323,9 +349,12 @@ class AnalysisService:
     # ------------------------------------------------------------ think longer
     def submit_think(self, game: dict, action_id: int, readouts: int) -> tuple:
         lo, hi = _analysis.THINK_READOUTS
-        if not lo <= int(readouts) <= hi:
+        for name, value in (("action_id", action_id), ("readouts", readouts)):
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"{name} must be an integer")
+        if not lo <= readouts <= hi:
             raise ValueError(f"readouts must be between {lo} and {hi}")
-        if int(action_id) < 0:
+        if action_id < 0:
             raise ValueError("action_id must be 0 or more")
         check_game_shape(game)
         job_id = game_digest(

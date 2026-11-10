@@ -606,12 +606,20 @@ class Advisor:
         finally:
             self.interactive_pending(-1)
 
+    def wait_for_interactive(self, timeout: Optional[float] = None) -> None:
+        """Block while an interactive search waits or runs: background CPU work outside the search
+        lock (an analysis's replay, encoding, child positions) calls it between small steps, so a
+        running "think longer" gets the cores (and the GIL) to itself."""
+        if self._interactive == 0:  # the common case, without the condition's lock
+            return
+        with self._interactive_cv:
+            self._interactive_cv.wait_for(lambda: self._interactive == 0, timeout=timeout)
+
     @contextmanager
     def background_turn(self, timeout: Optional[float] = None):
         """One step of background work (an analysis batch or verifying search) under the
         search lock, once no interactive search is waiting or running."""
-        with self._interactive_cv:
-            self._interactive_cv.wait_for(lambda: self._interactive == 0, timeout=timeout)
+        self.wait_for_interactive(timeout)
         with self._search_lock:
             yield
 

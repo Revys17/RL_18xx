@@ -42,8 +42,10 @@ and the moves that led to it are the positions with ``action_id == N``.
   Only that search's loss becomes a verdict: inaccuracy / mistake / blunder at 4 / 8 / 15 pp.
 
 The analysis streams the game in batches (``BATCH`` positions): it never holds more than a batch of
-positions, and between batches and before every search it waits for interactive searches
-(``Advisor.background_turn``). Batched evaluations send each distinct hex map once
+positions. It yields to interactive searches: every model call and search waits for them under the
+search lock (``Advisor.background_turn``), and its CPU work outside the lock (each replayed entry,
+each position's encoding, each decision's child positions) waits for them too
+(``Advisor.wait_for_interactive``), so a running "think longer" has the cores to itself. Batched evaluations send each distinct hex map once
 (``AlphaZeroTransformerModel.run_packed`` with ``map_index``): positions of one batch mostly share
 their map (a stock round never changes it), and a candidate move that isn't a tile lay or token keeps
 its position's map.
@@ -107,17 +109,38 @@ class Cancelled(Exception):
     """The analysis was cancelled (the advisor is shutting down)."""
 
 
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
 def check_game_shape(game) -> None:
-    """Raise :class:`BadGame` unless ``game`` looks like the site's ``GET /api/game/<id>`` JSON."""
+    """Raise :class:`BadGame` unless ``game`` looks like the site's ``GET /api/game/<id>`` JSON: players
+    with an int or string id, actions with a string ``type`` and an int ``id`` (a message may have none),
+    an undo's ``action_id`` an int, ``auto_actions`` a list of such actions."""
     if (
         not isinstance(game, dict)
         or game.get("id") is None
         or not isinstance(game.get("players"), list)
         or not isinstance(game.get("actions"), list)
         or not all(isinstance(p, dict) for p in game["players"])
-        or not all(isinstance(a, dict) and "type" in a for a in game["actions"])
     ):
         raise BadGame("Expected a game as the site's GET /api/game/<id> returns it")
+    for p in game["players"]:
+        if p.get("id") is not None and not (_is_int(p["id"]) or isinstance(p["id"], str)):
+            raise BadGame("Expected each player's id to be an integer or a string")
+    for i, action in enumerate(game["actions"]):
+        if not isinstance(action, dict) or not isinstance(action.get("type"), str):
+            raise BadGame(f"Expected the action at index {i} to be an object with a string type")
+        if not _is_int(action.get("id")) and not (action.get("id") is None and action["type"] == "message"):
+            raise BadGame(f"Expected the action at index {i} ({action['type'][:40]}) to have an integer id")
+        if action["type"] == "undo" and action.get("action_id") is not None and not _is_int(action["action_id"]):
+            raise BadGame(f"Expected the undo at action {action['id']} to have an integer action_id")
+        autos = action.get("auto_actions")
+        if autos is not None and (
+            not isinstance(autos, list)
+            or not all(isinstance(a, dict) and isinstance(a.get("type"), str) for a in autos)
+        ):
+            raise BadGame(f"Expected action {action.get('id')}'s auto_actions to be a list of actions")
 
 
 class EngineStopped(Exception):
@@ -793,6 +816,8 @@ class Analyser:
 
         t0 = time.time()
         for visit in walker.visits():
+            # Each replay step yields to interactive searches (as every step below does).
+            self.advisor.wait_for_interactive()
             if not visit.applied or visit.state.finished:
                 continue
             batch.append(visit)
@@ -870,6 +895,7 @@ class Analyser:
         mapper = ActionMapper()
         rows = []
         for visit in visits:
+            self.advisor.wait_for_interactive()
             state = visit.state
             rs = state._game
             legal = [int(x) for x in rs.factored_legal_indices()]
@@ -933,6 +959,7 @@ class Analyser:
         # Candidates: the top moves and the played move, one move deep.
         t0 = time.time()
         for row in decisions:
+            self.advisor.wait_for_interactive()
             self._candidates(row)
         tick("children", t0)
         t0 = time.time()

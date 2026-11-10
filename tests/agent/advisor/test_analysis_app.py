@@ -256,3 +256,159 @@ def test_eval_shape(client):
         assert set(p) >= {"before_action_id", "win"} and sum(p["win"]) == pytest.approx(1.0, abs=1e-3)
     ids = [p["before_action_id"] for p in body["positions"]]
     assert ids == sorted(ids)
+
+
+# ------------------------------------------------------------------ review round 1
+def _stub_analyse(calls):
+    def analyse(site_game, depth, **kwargs):
+        calls.append(site_game.game_id)
+        return {"game_id": site_game.game_id, "summary": [], "stats": {}}
+
+    return analyse
+
+
+def test_a_result_the_cache_could_not_write_stays_in_memory(client, service, monkeypatch):
+    """A result leaves memory only once it is on disk: with the cache unwritable, every result stays."""
+    import os
+
+    from rl18xx.agent.advisor import analysis_jobs
+
+    monkeypatch.setattr(analysis_jobs, "RESULTS_IN_MEMORY", 1)
+    calls = []
+    monkeypatch.setattr(service.analyser, "analyse", _stub_analyse(calls))
+    game = small_game()
+    os.chmod(service.cache_dir, 0o500)
+    try:
+        jobs = []
+        for i in range(3):
+            jobs.append(client.post("/api/analysis", json={"game": {**game, "id": f"g{i}"}}, headers=AUTH).get_json())
+            _, status = wait(client, f"/api/analysis/{jobs[-1]['job']}")
+            assert status["status"] == "done"
+    finally:
+        os.chmod(service.cache_dir, 0o700)
+    assert not list(Path(service.cache_dir).glob("*.json"))
+    for i, posted in enumerate(jobs):
+        got = client.get(f"/api/analysis/{posted['job']}", headers=AUTH).get_json()
+        assert got["status"] == "done" and got["result"]["game_id"] == f"g{i}", got
+    assert calls == ["g0", "g1", "g2"]
+
+
+def test_stored_results_leave_memory_and_a_lost_one_runs_again(client, service, monkeypatch):
+    from rl18xx.agent.advisor import analysis_jobs
+
+    monkeypatch.setattr(analysis_jobs, "RESULTS_IN_MEMORY", 1)
+    calls = []
+    monkeypatch.setattr(service.analyser, "analyse", _stub_analyse(calls))
+    game = small_game()
+    ids = []
+    for i in range(3):
+        ids.append(client.post("/api/analysis", json={"game": {**game, "id": f"g{i}"}}, headers=AUTH).get_json()["job"])
+        assert wait(client, f"/api/analysis/{ids[-1]}")[1]["status"] == "done"
+    assert service._jobs[ids[0]].result is None and service._jobs[ids[1]].result is None  # on disk
+    # Read back from disk.
+    got = client.get(f"/api/analysis/{ids[0]}", headers=AUTH).get_json()
+    assert got["status"] == "done" and got["result"]["game_id"] == "g0"
+    # g1's file disappears: asking for its status reports it lost, asking again runs it again.
+    assert service._jobs[ids[1]].result is None
+    (Path(service.cache_dir) / f"{ids[1]}.json").unlink()
+    lost = client.get(f"/api/analysis/{ids[1]}", headers=AUTH).get_json()
+    assert lost["status"] == "error" and "ask for it again" in lost["error"]
+    again = client.post("/api/analysis", json={"game": {**game, "id": "g1"}}, headers=AUTH).get_json()
+    assert again["job"] == ids[1] and again["status"] in ("queued", "running", "done")
+    got = wait(client, f"/api/analysis/{ids[1]}")[1]
+    assert got["status"] == "done" and got["result"]["game_id"] == "g1"
+    # g2 (now out of memory) loses its file: a POST runs it again straight away.
+    client.get(f"/api/analysis/{ids[0]}", headers=AUTH)
+    assert service._jobs[ids[2]].result is None
+    (Path(service.cache_dir) / f"{ids[2]}.json").unlink()
+    again = client.post("/api/analysis", json={"game": {**game, "id": "g2"}}, headers=AUTH).get_json()
+    assert again["job"] == ids[2] and again["status"] in ("queued", "running")
+    assert wait(client, f"/api/analysis/{ids[2]}")[1]["status"] == "done"
+    assert calls == ["g0", "g1", "g2", "g1", "g2"]
+
+
+def _bad_game(edit):
+    game = small_game()
+    game["actions"] = [dict(a) for a in game["actions"]]
+    edit(game)
+    return game
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda g: g["actions"][3].update(type=None),
+        lambda g: g["actions"][3].update(type=5),
+        lambda g: g["actions"][3].pop("type"),
+        lambda g: g["actions"][3].update(id=None),
+        lambda g: g["actions"][3].update(id="4"),
+        lambda g: g["actions"][3].update(id=4.0),
+        lambda g: g["actions"][3].update(id=True),
+        lambda g: g["actions"].append({"type": "undo", "id": 10_000, "action_id": "3"}),
+        lambda g: g["actions"][3].update(auto_actions="pass"),
+        lambda g: g["actions"][3].update(auto_actions=[{"type": None}]),
+        lambda g: g["players"][0].update(id=[1]),
+        lambda g: g["actions"].insert(2, "pass"),
+    ],
+)
+def test_malformed_actions_are_bad_requests(client, edit):
+    game = _bad_game(edit)
+    for path, body in (
+        ("/api/analysis", {"game": game}),
+        ("/api/analysis/eval", {"game": game}),
+        ("/api/analysis/think", {"game": game, "action_id": 0, "readouts": 200}),
+    ):
+        response = client.post(path, json=body, headers=AUTH)
+        assert response.status_code == 400, (path, response.get_json())
+        assert response.get_json()["error"].startswith("Expected")
+
+
+def test_a_message_needs_no_id(client):
+    game = small_game()
+    game["actions"] = game["actions"] + [{"type": "message", "entity": 1, "entity_type": "player", "message": "gg"}]
+    assert client.post("/api/analysis/eval", json={"game": game}, headers=AUTH).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "action_id,readouts",
+    [(3.5, 200), (True, 200), ("3", 200), (None, 200), (3, 200.0), (3, True), (3, "400"), (3, None), (-1, 200)],
+)
+def test_think_needs_integer_action_id_and_readouts(client, action_id, readouts):
+    body = {"game": small_game(), "action_id": action_id, "readouts": readouts}
+    response = client.post("/api/analysis/think", json=body, headers=AUTH)
+    assert response.status_code == 400, response.get_json()
+
+
+def test_an_unknown_think_is_lost_and_asked_again(client):
+    response = client.get("/api/analysis/think/0123456789abcdef0123456789abcdef", headers=AUTH)
+    assert response.status_code == 404
+    assert response.get_json()["lost"] is True and "ask again" in response.get_json()["error"]
+
+
+def test_the_analysis_replay_waits_for_interactive_searches(advisor, service, monkeypatch):
+    """Not only model calls and searches: the replay (and encoding, child positions) between them stop
+    while a "think longer" waits or runs."""
+    import threading
+
+    replayed = []
+    original = A.Walker.visits
+
+    def counting(self, *args, **kwargs):
+        for visit in original(self, *args, **kwargs):
+            replayed.append(visit.k)
+            yield visit
+
+    monkeypatch.setattr(A.Walker, "visits", counting)
+    sg = A.SiteGame(small_game())
+    advisor.interactive_pending(1)
+    out = {}
+    try:
+        thread = threading.Thread(target=lambda: out.update(result=service.analyser.analyse(sg)), daemon=True)
+        thread.start()
+        time.sleep(1.0)
+        assert len(replayed) == 1 and thread.is_alive(), "the replay stops at its first step"
+    finally:
+        advisor.interactive_pending(-1)
+    thread.join(180)
+    assert not thread.is_alive() and out["result"]["positions"]
+    assert len(replayed) > 1

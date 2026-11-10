@@ -304,11 +304,9 @@ def create_app(
         body, error = analysis_body()
         if error:
             return error
-        try:
-            action_id = int(body.get("action_id"))
-            readouts = int(body.get("readouts") or 0)
-        except (TypeError, ValueError):
-            return jsonify({"error": "action_id and readouts must be numbers"}), 400
+        action_id, readouts = body.get("action_id"), body.get("readouts")
+        if not all(isinstance(x, int) and not isinstance(x, bool) for x in (action_id, readouts)):
+            return jsonify({"error": "action_id and readouts must be integers"}), 400
         try:
             job, position = service().submit_think(body.get("game"), action_id, readouts)
         except Exception as e:
@@ -320,7 +318,11 @@ def create_app(
 
     @app.route("/api/analysis/think/<job_id>", methods=["GET"])
     def analysis_think_status(job_id):
-        return job_answer(*service().get_think(job_id))
+        job, position = service().get_think(job_id)
+        if job is None:
+            # Searches live in memory only: gone after a restart (or once THINKS_KEPT newer ones exist).
+            return jsonify({"error": "No such search: the advisor no longer has it, ask again", "lost": True}), 404
+        return job_answer(job, position)
 
     @app.route("/api/analysis/eval", methods=["POST"])
     def analysis_eval():

@@ -26,6 +26,18 @@ outside a browser, and they listen on 0.0.0.0 so the site's containers reach the
 Finished analyses are kept in `--analysis-cache-dir` (default `~/.cache/rl18xx-advisor/analysis`, one
 JSON file per result).
 
+**CPU pinning.** Both run on the side-work cores 24-31,56-63 at nice 19 (the training runs use the
+rest). The launch script pins with `taskset`, not systemd's `AllowedCPUs=`: this machine's user manager
+delegates only the cpu, memory and pids cgroup controllers, so a user unit's `AllowedCPUs=` is silently
+ignored. The script checks the pinning after starting and stops the unit if it didn't take; to check
+by hand:
+
+```
+grep Cpus_allowed_list /proc/$(systemctl --user show rl18xx-advisor-next -p MainPID --value)/status
+# Cpus_allowed_list:	24-31,56-63
+ps -o ni= -p $(systemctl --user show rl18xx-advisor-next -p MainPID --value)   # 19
+```
+
 ## API
 
 With `--api-token-file F`, every `/api/analysis*` request needs `X-Advisor-Token: <F's contents>`
@@ -34,6 +46,21 @@ a container, without an Origin, as `host.docker.internal`. `/api/health` also an
 Without a token file, these routes answer the extension's origins only. Errors are `{"error": str}`:
 400 for a bad body, 422 (`"unsupported": true`) for a title, rule or player count the engines don't
 support, 404 for an unknown job, 503 when the queue is full.
+
+A game must look like the site's: players with an int or string `id`; every action an object with a
+string `type` and an int `id` (a message may have none); an undo's `action_id` an int; `auto_actions` a
+list of such actions. `action_id` and `readouts` must be JSON integers (not `3.5`, `true` or `"3"`).
+Anything else is a 400 whose `error` starts with "Expected" (or names the field).
+
+**Jobs that can disappear.**
+- *Analyses* are kept: a result leaves memory (the last 16 stay) only once it is written to the disk
+  cache; a result the cache couldn't write stays in memory. If a result's file is later gone or
+  unreadable, `GET` answers `status: "error"` ("lost ... ask for it again") and the next `POST` of the
+  same game runs it again (as it does for any failed job).
+- *Think-longer searches* live in memory only: after an advisor restart, or once 64 newer searches
+  have finished, `GET /api/analysis/think/<job>` answers **404 `{"error": ..., "lost": true}`**. A
+  client must treat that as "ask again" (`POST /api/analysis/think` with the same body: a new job),
+  not as a failed search. A queued or running search is never dropped except by a restart.
 
 | Route | Body / answer |
 |---|---|
@@ -80,7 +107,16 @@ as the game after every kept action with id ≤ N (Ruby's `process_to_action`). 
 - the final position has `before_action_id` = the last kept action and `action_id` null.
 
 **At cursor N the site shows the last position with `before_action_id` ≤ N; the moves that led
-there are the positions with `action_id` = N.**
+there are the positions with `action_id` = N.** It must be the *last*: several positions share a
+`before_action_id` wherever an action carried programmed actions. Example (the end-game fixture,
+`tests/fixtures/advisor/analysis_human_endgame.json`): index 27 is Player 2's programmed buy inside
+action 30 (`before_action_id` 30, `action_id` 30, `auto_index` 0) and index 28 is Player 3 to move
+(`before_action_id` 30, `action_id` 31). `?action=30` shows Player 3 to move: index 28. Choosing the
+first (27) shows Player 2's position beside Player 3's board, and a think posted at `action_id` 30
+searches Player 3's position. In a complete analysis a position with `auto_index` (and `programmed`) is
+never the one a cursor shows (a later position always shares its `before_action_id`); a graph may still
+plot it. The site's `position_index` (analysis-site, `assets/app/view/game/analysis/helpers.rb`) must
+not step back to the first of a group.
 
 `scripts/check_analysis_positions.py` checks this against the site's own engine in docker: at every
 position the site can show, our engine's state (cash, shares, trains, privates, map, round) equals the
@@ -113,9 +149,12 @@ Per position (streamed in batches of 32; the engine's position before every appl
 Forced moves are never judged. A move whose entity's player isn't the one the engine has to move (a
 company used out of turn) or that the policy can't name is shown but not judged.
 
-Between steps and before every search the analysis waits for interactive searches
-(`Advisor.background_turn`): "think longer", the extension's Think harder and the bots' moves hold the
-search lock for their whole search and go first.
+Interactive searches ("think longer", the extension's Think harder, the bots' moves) hold the search
+lock for their whole search and go first. Every model call and search of the analysis waits for them
+before taking the lock (`Advisor.background_turn`), and so does its CPU work outside the lock: each
+replayed entry, each position's encoding, each decision's child positions
+(`Advisor.wait_for_interactive`). A running think has the cores and the GIL to itself, and costs at
+most the analysis step already under way when it arrived.
 
 ## Speed (2026-11-09, CPU, 4 threads, the 8 side-work cores shared with other jobs, load ~18)
 
@@ -128,8 +167,12 @@ End to end through the dev instance (:5022; HTTP, queue, cache write included):
 | 18xx.games 63457, 4p, 128 programmed actions | 797 → 713 → 645 | 53 (+18) | **53 s** | 1/0/0, 4/2/0, 4/1/0, 5/0/0 |
 | local #5, depth `deep` | | 265 (+65) | **285 s** | a 16/6/2; bots 0/0/0, 2/0/0, 0/0/0 |
 
-- Think longer: 200 readouts 0.8 s, 800 2.4-2.8 s, 3200 13.4 s; 800 while an analysis runs: 4.7 s
-  (it waits for one analysis step at most). Eval graph: 1.2-1.5 s per whole game.
+- Think longer: 200 readouts 0.8 s, 800 2.8-6 s depending on the position, 3200 13.4 s. Eval graph:
+  1.2-1.5 s per whole game.
+- Think longer while an analysis runs (game 12; 800 readouts at four positions of game 5, two runs):
+  idle 4.6-5.0 / 2.8-2.9 / 5.3-6.1 / 2.9-3.0 s, during the analysis 4.5-4.8 / 2.9-3.2 / 5.9-6.1 /
+  3.3-3.4 s: at most ~0.6 s more, the analysis step already under way. Before the analysis's replay
+  and child positions yielded too, the review measured 5.6 s against 2.4-2.8 s idle.
 - The advisor process: 1.8 GB RSS with the five models.
 - A result is 0.7-1 MB of compact JSON (half of it the top-3 lists at every decision); gzip takes it
   to ~10%.
