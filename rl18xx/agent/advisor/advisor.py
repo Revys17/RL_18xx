@@ -22,9 +22,19 @@ first ``num_players`` real) in seat order, normalised to sum to one.
 
 "Think harder" (:meth:`Advisor.start_search`) runs the Rust MCTS
 (``RustMCTSPlayer``, as ``scripts/eval_head_to_head.py`` does) from the
-current position with the policy (auction policy in auction positions) for
-priors and the value net at the leaves, one search at a time on a background
-thread.
+current position with the *play* system of the position's phase (below): from a
+private-auction position the auction play system (``--play-auction-policy /
+--play-auction-value``), elsewhere the main one. The advice search's networks (the
+supervised auction policy with lr1's value) recommended absurd bids in the auction
+-- "Bid $320 on the B&O" for a first-round pass -- where the play system bids as
+the bots do. One search runs at a time, on a background thread.
+
+Searches share one lock (:meth:`Advisor.interactive_search` /
+:meth:`Advisor.background_turn`): the interactive ones ("Think harder", a seat's
+move, a site's "think longer") hold it for their whole search; the whole-game
+analysis (``analysis``) takes it one batch or one verifying search at a time and
+waits while an interactive search runs or waits, so it never delays one by more
+than a step.
 
 In a hotseat game the model can also play seats itself (:meth:`Advisor.start_move`,
 ``autoplay``): every decision is searched and the most visited move played, as the
@@ -43,6 +53,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -422,6 +433,12 @@ def describe_index(game, index: int, price, ctx: DescribeContext, fixed_price: b
     return out
 
 
+def search_system(game) -> str:
+    """The play system a search from ``game``'s position uses (``AdvisorModels.search_network``):
+    ``"auction"`` from a private-auction position (its whole tree), else ``"main"``."""
+    return "auction" if game._game.round.round_type == "Auction" else "main"
+
+
 def _normalised(values) -> list:
     values = np.clip(np.asarray(values, dtype=np.float64), 0.0, None)
     total = values.sum()
@@ -444,6 +461,40 @@ class Advisor:
         self._moves: OrderedDict = OrderedDict()  # (game id, position, site's last action, seats, readouts) -> job
         self._trees: OrderedDict = OrderedDict()  # game id -> (root's position key, system, RustMCTSPlayer)
         self._trees_lock = threading.Lock()
+        # One search at a time (interactive or analysis); interactive ones first.
+        self._search_lock = threading.Lock()
+        self._interactive = 0  # interactive searches waiting for or holding the search lock
+        self._interactive_cv = threading.Condition()
+
+    # ------------------------------------------------------------ search lock
+    def interactive_pending(self, count: int = 1) -> None:
+        """Count ``count`` interactive searches as waiting (negative: done), so background
+        work (:meth:`background_turn`) waits for them."""
+        with self._interactive_cv:
+            self._interactive = max(0, self._interactive + count)
+            self._interactive_cv.notify_all()
+
+    @contextmanager
+    def interactive_search(self, pending: bool = False):
+        """Hold the search lock for an interactive search (a "Think harder", a seat's move,
+        a site's "think longer"). ``pending``: :meth:`interactive_pending` was already
+        counted for it when it was queued (released here)."""
+        if not pending:
+            self.interactive_pending(1)
+        try:
+            with self._search_lock:
+                yield
+        finally:
+            self.interactive_pending(-1)
+
+    @contextmanager
+    def background_turn(self, timeout: Optional[float] = None):
+        """One step of background work (an analysis batch or verifying search) under the
+        search lock, once no interactive search is waiting or running."""
+        with self._interactive_cv:
+            self._interactive_cv.wait_for(lambda: self._interactive == 0, timeout=timeout)
+        with self._search_lock:
+            yield
 
     # -------------------------------------------------------------- inference
     def _policy_role(self, game) -> str:
@@ -656,6 +707,7 @@ class Advisor:
                 self._jobs.popitem(last=False)
         game = live.rust.pickle_clone()
         names = dict(live.names)
+        self.interactive_pending(1)
         threading.Thread(target=self._search, args=(job, game, names), name="advisor-search", daemon=True).start()
         return job
 
@@ -671,7 +723,8 @@ class Advisor:
 
     def _search(self, job: SearchJob, game, names: dict) -> None:
         try:
-            job.result = self._run_search(job, game, names)
+            with self.interactive_search(pending=True):
+                job.result = self._run_search(job, game, names)
             job.status = "done"
         except Exception as e:  # reported to the page
             LOGGER.warning("search %s failed: %s", job.id, type(e).__name__)
@@ -812,7 +865,10 @@ class Advisor:
         from rl18xx.rust_adapter import RustGameAdapter
 
         num_players = len(game.players)
-        player = self._grow_tree(job, game)
+        # The play system of the position's phase (the module docstring): the advice search
+        # bid absurdly in the private auction.
+        system = search_system(game)
+        player = self._grow_tree(job, game, play=system)
         tree = player._rust_player
         legal = [int(i) for i in tree.legal_action_indices_at_root()]
         visits = np.asarray(tree.child_n_at_root(), dtype=np.float64)[legal]
@@ -838,6 +894,7 @@ class Advisor:
         q = [float(x) for x in tree.root_q_vector()][:num_players]
         return {
             "visits": int(tree.n_at_root()),
+            "system": system,
             "moves": moves,
             "win": [{"seat": i + 1, "name": names[i + 1], "probability": p} for i, p in enumerate(_normalised(q))],
         }
@@ -904,6 +961,7 @@ class Advisor:
             return job
         game = bot_position(live)  # the bots don't shuffle trains; the followed game keeps the real rules
         names = dict(live.names)
+        self.interactive_pending(1)
         threading.Thread(
             target=self._move, args=(job, game, names, live, base, site), name="advisor-move", daemon=True
         ).start()
@@ -911,7 +969,8 @@ class Advisor:
 
     def _move(self, job: SearchJob, game, names: dict, live, base: dict, site=None) -> None:
         try:
-            job.result = {**base, **self._run_move(job, game, names, live, site)}
+            with self.interactive_search(pending=True):
+                job.result = {**base, **self._run_move(job, game, names, live, site)}
             job.status = "done"
         except Exception as e:  # reported to the page
             LOGGER.warning("move %s failed: %s: %s", job.id, type(e).__name__, e)
@@ -925,7 +984,7 @@ class Advisor:
 
         rs = game._game
         legal = [int(i) for i in rs.factored_legal_indices()]
-        system = "auction" if rs.round.round_type == "Auction" else "main"
+        system = search_system(game)
         searched = is_decision(rs, legal) and len(legal) > 1
         player = self._kept_tree(job, system, game) if searched else None
         inherited = 0

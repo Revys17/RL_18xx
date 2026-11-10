@@ -1,0 +1,380 @@
+"""The advisor's analysis jobs (``/api/analysis*``): whole-game analyses and "think longer" searches.
+
+- **Analyses** (``POST /api/analysis``) run one at a time on a FIFO worker thread. A job's id is a
+  digest of what the result depends on (the game's id, players, optional rules and actions, the depth,
+  the model labels and ``ANALYSIS_VERSION``), so asking again for the same game returns the same job --
+  or its result, from memory or from the disk cache (``--analysis-cache-dir``, default
+  ``~/.cache/rl18xx-advisor/analysis``; one JSON file per result, written atomically): a restart keeps
+  finished work. A failed job is retried when asked for again.
+- **Think longer** (``POST /api/analysis/think``) searches run on their own FIFO worker, interactively:
+  each holds the advisor's search lock for its whole search, and analyses wait for them between steps
+  (``Advisor.background_turn``). Same request, same job (in memory).
+- **Eval** (``POST /api/analysis/eval``) is answered in the request: the display value net at every
+  position, cached per position, so polling a live all-bot game only evaluates its new positions.
+
+Nothing here keeps a game beyond its job: a job drops its game once it ends; results hold the players'
+site ids and names and the moves (what the site shows anyway).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+import traceback
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from rl18xx.agent.advisor.advisor import SearchJob
+from rl18xx.agent.advisor.analysis import ANALYSIS_VERSION, DEPTHS, THINK_READOUTS, Analyser, SiteGame, game_digest
+
+LOGGER = logging.getLogger(__name__)
+
+DEFAULT_CACHE_DIR = "~/.cache/rl18xx-advisor/analysis"
+MAX_QUEUED = 32  # analyses waiting (the site's worker sends one at a time)
+MAX_THINK_QUEUED = 8
+RESULTS_IN_MEMORY = 16
+JOBS_KEPT = 256
+THINKS_KEPT = 64
+JOB_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+class QueueFull(RuntimeError):
+    pass
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str  # analysis / think
+    status: str = "queued"  # queued / running / done / error
+    progress: float = 0.0
+    error: Optional[str] = None
+    result: Optional[dict] = None
+    created: float = field(default_factory=time.time)
+    started: Optional[float] = None
+    finished: Optional[float] = None
+    # What the worker needs (dropped when the job ends).
+    site_game: Optional[SiteGame] = None
+    depth: str = "standard"
+    action_id: int = 0
+    readouts: int = 0
+    # A think's search progress (Advisor._grow_tree sets ``visits``).
+    search: Optional[SearchJob] = None
+
+    def to_dict(self, queue_position: Optional[int] = None) -> dict:
+        progress = self.progress
+        if self.search is not None and self.status == "running":
+            progress = min(0.99, float(self.search.visits) / max(1, self.search.readouts))
+        out = {
+            "job": self.id,
+            "status": self.status,
+            "progress": round(1.0 if self.status == "done" else progress, 3),
+            "seconds": round((self.finished or time.time()) - (self.started or self.created), 1),
+        }
+        if queue_position is not None:
+            out["queue_position"] = queue_position
+        if self.error is not None:
+            out["error"] = self.error
+        if self.status == "done" and self.result is not None:
+            out["result"] = self.result
+        return out
+
+
+class AnalysisService:
+    """The analysis and think queues of one advisor (see the module docstring)."""
+
+    def __init__(self, advisor, cache_dir: Optional[str] = DEFAULT_CACHE_DIR, start: bool = True):
+        self.advisor = advisor
+        self.analyser = Analyser(advisor)
+        self.cache_dir = Path(os.path.expanduser(cache_dir)) if cache_dir else None
+        if self.cache_dir is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._lock = threading.Lock()
+        self._jobs: OrderedDict = OrderedDict()  # id -> analysis Job
+        self._results: OrderedDict = OrderedDict()  # ids whose result is held in memory (LRU)
+        self._queue: deque = deque()
+        self._thinks: OrderedDict = OrderedDict()  # id -> think Job
+        self._think_queue: deque = deque()
+        self._wake = threading.Condition(self._lock)
+        self._think_wake = threading.Condition(self._lock)
+        self._threads = []
+        if start:
+            self.start()
+
+    def start(self) -> None:
+        for target, name in ((self._analysis_worker, "analysis-worker"), (self._think_worker, "analysis-think")):
+            thread = threading.Thread(target=target, name=name, daemon=True)
+            thread.start()
+            self._threads.append(thread)
+
+    @property
+    def labels(self) -> dict:
+        return self.analyser.labels
+
+    # ------------------------------------------------------------ analyses
+    def analysis_id(self, game: dict, depth: str) -> str:
+        return game_digest(game, "analysis", depth, ANALYSIS_VERSION, sorted(self.labels.items()))[:32]
+
+    def submit(self, game: dict, depth: str = "standard") -> tuple:
+        """``(job, queue position or None)`` for an analysis of ``game`` at ``depth``: the existing job
+        (or cached result) for the same game, or a new queued one. Raises ``BadGame`` /
+        ``UnsupportedGame`` for a game the analysis can't read, :class:`QueueFull`."""
+        if depth not in DEPTHS:
+            raise ValueError(f"depth must be one of: {', '.join(DEPTHS)}")
+        job_id = self.analysis_id(game, depth)
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and job.status != "error":
+                self._jobs.move_to_end(job_id)
+                return job, self._position(job)
+        cached = self._load(job_id)
+        if cached is not None:
+            with self._lock:
+                job = self._remember_done(job_id, cached)
+                return job, None
+        site_game = SiteGame(game)  # validates (BadGame / UnsupportedGame)
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and job.status != "error":
+                return job, self._position(job)
+            if len(self._queue) >= MAX_QUEUED:
+                raise QueueFull(f"{len(self._queue)} analyses are waiting; try again later")
+            job = Job(job_id, "analysis", site_game=site_game, depth=depth)
+            self._jobs[job_id] = job
+            self._jobs.move_to_end(job_id)
+            self._trim_jobs()
+            self._queue.append(job)
+            self._wake.notify_all()
+            return job, self._position(job)
+
+    def get(self, job_id: str) -> tuple:
+        """``(job or None, queue position or None)``; a result evicted from memory is read from disk."""
+        if not JOB_ID.match(job_id or ""):
+            return None, None
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None:
+                if job.status == "done" and job.result is None:
+                    pass  # evicted: reload below
+                else:
+                    if job.status == "done":
+                        self._touch_result(job_id)
+                    return job, self._position(job)
+        cached = self._load(job_id)
+        if cached is None:
+            return (job, None) if job is not None else (None, None)
+        with self._lock:
+            return self._remember_done(job_id, cached), None
+
+    def _position(self, job: Job) -> Optional[int]:
+        if job.status != "queued":
+            return None
+        for i, queued in enumerate(self._queue):
+            if queued is job:
+                return i + 1
+        return None
+
+    def _remember_done(self, job_id: str, result: dict) -> Job:
+        job = self._jobs.get(job_id)
+        if job is None or job.status == "error":
+            job = Job(job_id, "analysis", status="done", progress=1.0)
+            job.started = job.finished = time.time()
+            self._jobs[job_id] = job
+        job.status, job.result, job.progress = "done", result, 1.0
+        self._jobs.move_to_end(job_id)
+        self._touch_result(job_id)
+        self._trim_jobs()
+        return job
+
+    def _touch_result(self, job_id: str) -> None:
+        self._results[job_id] = True
+        self._results.move_to_end(job_id)
+        while len(self._results) > RESULTS_IN_MEMORY:
+            old, _ = self._results.popitem(last=False)
+            job = self._jobs.get(old)
+            if job is not None and job.status == "done" and self.cache_dir is not None:
+                job.result = None  # on disk; read back when asked for
+
+    def _trim_jobs(self) -> None:
+        while len(self._jobs) > JOBS_KEPT:
+            for key, job in self._jobs.items():
+                if job.status in ("done", "error"):
+                    del self._jobs[key]
+                    self._results.pop(key, None)
+                    break
+            else:
+                break
+
+    # ------------------------------------------------------------ disk cache
+    def _path(self, job_id: str) -> Optional[Path]:
+        if self.cache_dir is None or not JOB_ID.match(job_id):
+            return None
+        return self.cache_dir / f"{job_id}.json"
+
+    def _load(self, job_id: str) -> Optional[dict]:
+        path = self._path(job_id)
+        if path is None or not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError) as e:
+            LOGGER.warning("analysis cache %s unreadable: %s", path.name, type(e).__name__)
+            return None
+        return data.get("result") if isinstance(data, dict) else None
+
+    def _store(self, job: Job) -> None:
+        path = self._path(job.id)
+        if path is None:
+            return
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(json.dumps({"job": job.id, "saved": time.time(), "result": job.result}))
+            os.replace(tmp, path)
+        except OSError as e:
+            LOGGER.warning("analysis %s: could not write the cache: %s", job.id, e)
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    # ------------------------------------------------------------ worker
+    def _analysis_worker(self) -> None:
+        while True:
+            with self._lock:
+                while not self._queue:
+                    self._wake.wait()
+                job = self._queue.popleft()
+                job.status, job.started, job.progress = "running", time.time(), 0.0
+            self._run_analysis(job)
+
+    def _run_analysis(self, job: Job) -> None:
+        site_game = job.site_game
+        try:
+            def progress(value):
+                job.progress = float(value)
+
+            result = self.analyser.analyse(site_game, job.depth, progress=progress)
+            job.result = result
+            self._store(job)
+            with self._lock:
+                job.status, job.progress = "done", 1.0
+                self._touch_result(job.id)
+            stats = result.get("stats", {})
+            counts = {k: sum(row[k] for row in result["summary"]) for k in ("inaccuracies", "mistakes", "blunders")}
+            LOGGER.info(
+                "analysis %s (game %s, %s): %d positions, %d searched, %s in %.1f s",
+                job.id[:12],
+                site_game.game_id,
+                job.depth,
+                stats.get("positions", 0),
+                stats.get("searched", 0),
+                counts,
+                time.time() - job.started,
+            )
+        except Exception as e:  # reported to the site
+            frames = "".join(traceback.format_tb(e.__traceback__))
+            LOGGER.error("analysis %s failed: %s\n%s", job.id[:12], type(e).__name__, frames)
+            with self._lock:
+                job.status, job.error = "error", f"{type(e).__name__}: {e}"[:500]
+        finally:
+            job.finished = time.time()
+            job.site_game = None
+
+    # ------------------------------------------------------------ think longer
+    def submit_think(self, game: dict, action_id: int, readouts: int) -> tuple:
+        lo, hi = THINK_READOUTS
+        if not lo <= int(readouts) <= hi:
+            raise ValueError(f"readouts must be between {lo} and {hi}")
+        if int(action_id) < 0:
+            raise ValueError("action_id must be 0 or more")
+        job_id = game_digest(
+            game, "think", int(action_id), int(readouts), ANALYSIS_VERSION, sorted(self.labels.items())
+        )[:32]
+        with self._lock:
+            job = self._thinks.get(job_id)
+            if job is not None and job.status != "error":
+                self._thinks.move_to_end(job_id)
+                return job, self._think_position(job)
+        site_game = SiteGame(game)
+        with self._lock:
+            job = self._thinks.get(job_id)
+            if job is not None and job.status != "error":
+                return job, self._think_position(job)
+            if len(self._think_queue) >= MAX_THINK_QUEUED:
+                raise QueueFull(f"{len(self._think_queue)} searches are waiting; try again later")
+            job = Job(job_id, "think", site_game=site_game, action_id=int(action_id), readouts=int(readouts))
+            job.search = SearchJob(job_id[:12], site_game.game_id, None, int(readouts), kind="think-longer")
+            self._thinks[job_id] = job
+            while len(self._thinks) > THINKS_KEPT:
+                for key, old in self._thinks.items():
+                    if old.status in ("done", "error"):
+                        del self._thinks[key]
+                        break
+                else:
+                    break
+            self._think_queue.append(job)
+            # Counted as interactive from now: analyses wait while it waits.
+            self.advisor.interactive_pending(1)
+            self._think_wake.notify_all()
+            return job, self._think_position(job)
+
+    def get_think(self, job_id: str) -> tuple:
+        if not JOB_ID.match(job_id or ""):
+            return None, None
+        with self._lock:
+            job = self._thinks.get(job_id)
+            return job, (self._think_position(job) if job is not None else None)
+
+    def _think_position(self, job: Job) -> Optional[int]:
+        if job.status != "queued":
+            return None
+        for i, queued in enumerate(self._think_queue):
+            if queued is job:
+                return i + 1
+        return None
+
+    def _think_worker(self) -> None:
+        while True:
+            with self._lock:
+                while not self._think_queue:
+                    self._think_wake.wait()
+                job = self._think_queue.popleft()
+            self._run_think(job)
+
+    def _run_think(self, job: Job) -> None:
+        try:
+            with self.advisor.interactive_search(pending=True):
+                job.status, job.started = "running", time.time()
+                job.result = self.analyser.think(job.site_game, job.action_id, job.readouts, job.search)
+            job.status, job.progress = "done", 1.0
+        except Exception as e:  # reported to the site
+            if not isinstance(e, ValueError):
+                frames = "".join(traceback.format_tb(e.__traceback__))
+                LOGGER.error("think %s failed: %s\n%s", job.id[:12], type(e).__name__, frames)
+            job.status, job.error = "error", f"{type(e).__name__}: {e}"[:500] if not isinstance(e, ValueError) else str(e)
+        finally:
+            job.finished = time.time()
+            job.site_game = None
+
+    # ------------------------------------------------------------ eval
+    def evaluate(self, game: dict) -> dict:
+        return self.analyser.evaluate(SiteGame(game))
+
+    # ------------------------------------------------------------ health
+    def health(self) -> dict:
+        with self._lock:
+            running = [j for j in self._jobs.values() if j.status == "running"]
+            return {
+                "version": ANALYSIS_VERSION,
+                "models": self.labels,
+                "queued": len(self._queue),
+                "running": running[0].id if running else None,
+                "think_queued": len(self._think_queue),
+                "cache_dir": str(self.cache_dir) if self.cache_dir else None,
+            }
