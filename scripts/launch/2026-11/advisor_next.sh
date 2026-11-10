@@ -32,10 +32,25 @@ VALUE_V2=/home/revys/workspace/RL_18xx/.claude/worktrees/gpu-experiments-trainin
 [ -s "$TOKEN_FILE" ] || { echo "no token in $TOKEN_FILE" >&2; exit 1; }
 systemctl --user stop "$UNIT" 2>/dev/null || true
 systemctl --user reset-failed "$UNIT" 2>/dev/null || true
-systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p Nice=10 -p AllowedCPUs="$CPUS" \
+# CPU pinning: taskset, not AllowedCPUs= (this machine's user manager delegates only the cpu, memory and
+# pids controllers, so systemd silently ignores AllowedCPUs= in a user unit). taskset execs python, so the
+# unit's main process is the advisor itself, on the side-work cores at nice 19 (the spec's rule).
+systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p Nice=19 \
   -E CUDA_VISIBLE_DEVICES= -E OMP_NUM_THREADS=4 -E PYTHONDONTWRITEBYTECODE=1 -E PYTHONPATH="$PWD" \
-  "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT" \
+  /usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT" \
   --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$V4" \
   --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC" \
   --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR"
-echo "$UNIT on 0.0.0.0:$PORT (journalctl --user -u $UNIT)"
+# Check the pinning took: the main process's allowed CPUs and nice value.
+sleep 2
+MAIN_PID=$(systemctl --user show "$UNIT" -p MainPID --value)
+if [ -z "$MAIN_PID" ] || [ "$MAIN_PID" = 0 ] || [ ! -r "/proc/$MAIN_PID/status" ]; then
+  echo "$UNIT did not start: journalctl --user -u $UNIT" >&2; exit 1
+fi
+ALLOWED=$(awk '/^Cpus_allowed_list:/ {print $2}' "/proc/$MAIN_PID/status")
+NICE=$(ps -o ni= -p "$MAIN_PID" | tr -d ' ')
+if [ "$ALLOWED" != "$CPUS" ] || [ "$NICE" != 19 ]; then
+  echo "$UNIT (pid $MAIN_PID) runs on CPUs $ALLOWED at nice $NICE, not $CPUS at 19: stopping it" >&2
+  systemctl --user stop "$UNIT"; exit 1
+fi
+echo "$UNIT on 0.0.0.0:$PORT, pid $MAIN_PID on CPUs $ALLOWED at nice $NICE (journalctl --user -u $UNIT)"
