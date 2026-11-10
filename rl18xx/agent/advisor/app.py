@@ -49,7 +49,9 @@ With ``--api-token-file F`` every ``/api/analysis*`` request must carry ``X-Advi
 with F's contents (401 otherwise): the site's server asks from a container, with no
 Origin and as ``host.docker.internal``, so the token replaces the origin and host
 checks for those routes (and ``/api/health``). Without it they follow the extension
-rules above.
+rules above. ``--require-token`` makes the token the only way in for every ``/api/*``
+route (no extension origins: an Origin header is easy to forge outside a browser), for
+an instance that serves the site only.
 """
 
 from __future__ import annotations
@@ -183,6 +185,7 @@ def create_app(
     web_site_ports=(),
     api_token: Optional[str] = None,
     analysis=None,
+    require_token: bool = False,
 ) -> Flask:
     """The Flask app. ``api_token``: required (``X-Advisor-Token``) on ``/api/analysis*``;
     ``analysis``: the ``AnalysisService`` (default: one with the disk cache in its default place)."""
@@ -192,6 +195,8 @@ def create_app(
     own_origins = {f"http://{host}:{port}" for host in LOCAL_HOSTS} if debug_page else set()
     web_ports = {int(p) for p in web_site_ports or ()}
     token_bytes = api_token.encode() if api_token else None
+    if require_token and token_bytes is None:
+        raise ValueError("require_token needs an api_token")
     service_box: dict = {"service": analysis}
 
     def service():
@@ -213,6 +218,10 @@ def create_app(
     @app.before_request
     def guard():
         path = request.path
+        if require_token and path.startswith("/api/"):
+            if not token_ok():
+                return jsonify({"error": f"Missing or wrong {TOKEN_HEADER}"}), 401
+            return None
         if token_bytes is not None and is_analysis_path(path):
             # The token replaces the host and origin checks (a server asks, as host.docker.internal).
             if not token_ok():
@@ -482,6 +491,9 @@ def run(args) -> None:
     web_site_ports = getattr(args, "web_site_port", None) or []
     token_file = getattr(args, "api_token_file", None)
     api_token = read_token_file(token_file) if token_file else None
+    require_token = bool(getattr(args, "require_token", False))
+    if require_token and api_token is None:
+        raise SystemExit("--require-token needs --api-token-file")
     from rl18xx.agent.advisor.analysis_jobs import DEFAULT_CACHE_DIR, AnalysisService
 
     analysis = AnalysisService(advisor, getattr(args, "analysis_cache_dir", None) or DEFAULT_CACHE_DIR)
@@ -492,7 +504,10 @@ def run(args) -> None:
         web_site_ports=web_site_ports,
         api_token=api_token,
         analysis=analysis,
+        require_token=require_token,
     )
+    if require_token:
+        LOGGER.info("Every /api/* route requires the token (--require-token): no extension origins")
     LOGGER.info(
         "Analysis API /api/analysis*: %s; results cached in %s",
         f"token from {token_file}" if api_token else "extension origins only (no --api-token-file)",

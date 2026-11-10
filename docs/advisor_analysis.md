@@ -16,10 +16,13 @@ Tests: `tests/agent/advisor/test_analysis.py`, `test_analysis_app.py`.
 | Instance | How | Log |
 |---|---|---|
 | final, port 5012 | `scripts/launch/2026-11/advisor_next.sh` (systemd user unit `rl18xx-advisor-next`) | `journalctl --user -u rl18xx-advisor-next` |
-| dev, port 5022 | the same flags from the `analysis` worktree, `setsid nohup` | `/tmp/claude-1000/advisor-5022.log` |
+| dev, port 5022 | the same flags from the `analysis` worktree, `setsid nohup` (`/tmp/claude-1000/advisor-next/start_5022.sh`) | `/tmp/claude-1000/advisor-5022.log` |
 
 Both use the 5002 service's models (`advisor_service.sh`) plus `--api-token-file
-~/.config/18xx/next_advisor_token`; the site's `.env` has the same token as `RL18XX_ADVISOR_TOKEN`.
+~/.config/18xx/next_advisor_token --require-token`; the site's `.env` has the same token as
+`RL18XX_ADVISOR_TOKEN`. `--require-token` makes the token the only way into every `/api/*` route: these
+instances serve the site's server, not the browser extension (an Origin header is easy to forge
+outside a browser, and they listen on 0.0.0.0 so the site's containers reach them).
 Finished analyses are kept in `--analysis-cache-dir` (default `~/.cache/rl18xx-advisor/analysis`, one
 JSON file per result).
 
@@ -114,29 +117,35 @@ Between steps and before every search the analysis waits for interactive searche
 (`Advisor.background_turn`): "think longer", the extension's Think harder and the bots' moves hold the
 search lock for their whole search and go first.
 
-## Speed (2026-11-09, CPU, 4 threads, 8 side-work cores shared with other jobs, load ~18)
+## Speed (2026-11-09, CPU, 4 threads, the 8 side-work cores shared with other jobs, load ~18)
 
-Before the packed search network (below):
+End to end through the dev instance (:5022; HTTP, queue, cache write included):
 
-| Game | Positions → decisions | Searches (+ child searches) | Standard depth |
-|---|---|---|---|
-| local #5, 4p, 1022 site actions | 931 → 807 | 42 (+13) | 70-82 s (screen ~8 s) |
-| local #12, 6p, 1116 site actions | 1046 → 933 | 123 (+40) | 187 s (search 180 s), via :5022 |
+| Game | Site actions → positions → decisions | Searches (+ child searches) | Time | Verdicts (?! / ? / ??) |
+|---|---|---|---|---|
+| local #5, 4p (a + 3 bots) | 1022 → 931 → 807 | 42 (+13) | **49 s** | a 6/4/2; bots 1/0/0, 2/0/0, 0/0/0 |
+| local #12, 6p (a + 5 bots) | 1116 → 1046 → 933 | 123 (+40) | **110 s** | a 5/16/7; bots 0/1/0, 2/0/0, 0/1/0, 0/0/0, 0/2/0 |
+| 18xx.games 63457, 4p, 128 programmed actions | 797 → 713 → 645 | 53 (+18) | **53 s** | 1/0/0, 4/2/0, 4/1/0, 5/0/0 |
+| local #5, depth `deep` | | 265 (+65) | **285 s** | a 16/6/2; bots 0/0/0, 2/0/0, 0/0/0 |
 
+- Think longer: 200 readouts 0.8 s, 800 2.4-2.8 s, 3200 13.4 s; 800 while an analysis runs: 4.7 s
+  (it waits for one analysis step at most). Eval graph: 1.2-1.5 s per whole game.
+- The advisor process: 1.8 GB RSS with the five models.
+- A result is 0.7-1 MB of compact JSON (half of it the top-3 lists at every decision); gzip takes it
+  to ~10%.
 - The screen (value at every position, policy at every decision, ~2,200 one-move children) takes
-  ~8 s per game; searches are the rest at ~1.1-1.5 s each.
+  ~8 s per game; searches are the rest at ~0.8-1.5 s each.
 - Batched evaluations send each distinct hex map once (`run_packed` with `map_index`): ~1.5x for a
   CPU forward of 8 states with 3 maps, 2-3.5x for 32 states. In the searches (`_PackedSearchNetwork`,
   which also passes the leaves' legal moves so the policy skips the tile-lay block where no lay is
   legal) the whole standard analysis of game 5 went from 79-82 s to 49-56 s (search 71-74 s → 41-47 s;
-  two runs each, alternating).
+  two runs each, alternating); game 12 from 187 s to 110 s.
 - Verdicts vary a little from run to run (game 5: 8-10 inaccuracies, 3-4 mistakes, 1-2 blunders over
   four runs, with or without the packed network): multi-threaded float reductions move near-ties in a
   200-readout tree, and losses near a threshold flip. A job's result is cached, so one request always
   gets the same answer.
-- Eval graph: ~1.5 s per call for a whole game, ~0.8 s when its positions are cached.
 - 6-player games: the model was trained on 4 players only (`untested_player_count`); their screens
-  flag far more moves (123 searches against 42), and humans get many more verdicts.
+  flag far more moves (123 searches against 42) and the human there gets many more verdicts.
 
 ## The auction "Think harder" fix
 

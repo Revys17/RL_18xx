@@ -5,7 +5,8 @@
 # - verdicts and think longer: gen4 searched with lr1's value v4; in the private auction gen4 + its critic;
 # - the eval graph and win estimates: value_v2 (the best measured on human games);
 # - the site's server authenticates with X-Advisor-Token (the token file below; the site's .env
-#   RL18XX_ADVISOR_TOKEN holds the same token). No --web-site-port: pages never ask the advisor.
+#   RL18XX_ADVISOR_TOKEN holds the same token), on every /api route (--require-token): this instance
+#   serves the site's server only, no browser extension, and no --web-site-port: pages never ask it.
 # Finished analyses are kept in ~/.cache/rl18xx-advisor/analysis (a restart keeps them).
 #   scripts/launch/2026-11/advisor_next.sh       # (re)start it; journalctl --user -u rl18xx-advisor-next
 # Runs this checkout's code. No Rust changes on this branch, so without a .venv here it borrows the
@@ -36,5 +37,5 @@ systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p
   "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT" \
   --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$V4" \
   --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC" \
-  --api-token-file "$TOKEN_FILE" --analysis-cache-dir "$CACHE_DIR"
+  --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR"
 echo "$UNIT on 0.0.0.0:$PORT (journalctl --user -u $UNIT)"

@@ -86,6 +86,16 @@ def test_without_a_token_file_the_analysis_answers_extensions_only(advisor, serv
     assert client.post("/api/analysis/eval", json={"game": small_game()}, headers=CHROME).status_code == 200
 
 
+def test_require_token_closes_every_route(advisor, service):
+    client = create_app(advisor, port=5022, api_token=TOKEN, analysis=service, require_token=True).test_client()
+    for path in ("/api/health", "/api/advise", "/api/think", "/api/move", "/api/think/abc"):
+        assert client.post(path, json={}, headers=CHROME).status_code == 401, path
+    assert client.get("/api/health", headers=AUTH).status_code == 200
+    assert client.post("/api/analysis/eval", json={"game": small_game()}, headers=AUTH).status_code == 200
+    with pytest.raises(ValueError):
+        create_app(advisor, port=5022, analysis=service, require_token=True)
+
+
 def test_read_token_file(tmp_path):
     path = tmp_path / "token"
     path.write_text(TOKEN + "\n")

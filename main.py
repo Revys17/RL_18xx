@@ -1016,6 +1016,11 @@ def build_parser():
         "extension origins only",
     )
     p.add_argument(
+        "--require-token", action="store_true",
+        help="Require the --api-token-file token on every /api/* route, not only /api/analysis*, and answer no "
+        "extension origins: for an instance that serves the site's server only",
+    )
+    p.add_argument(
         "--analysis-cache-dir", type=str, default="~/.cache/rl18xx-advisor/analysis",
         help="Where finished analyses are kept (one JSON file each), so a restart keeps them",
     )
