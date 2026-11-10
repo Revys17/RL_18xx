@@ -47,6 +47,7 @@ the B&O, while the supervised policy alone kept raising one private to $410).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -306,6 +307,114 @@ class _Locked:
         return probs[0], log_probs[0] if log_probs is not None else None, values[0]
 
 
+class _PackedSearchNetwork:
+    """The search's network on the models' packed path (``AlphaZeroTransformerModel.run_packed``):
+    priors from a :class:`_RoundPolicy`'s policies (by round, at their training temperatures), leaf values
+    from ``value``, each distinct hex map of a batch encoded once (``map_index``). A search batch's leaves
+    mostly share their map (only tile lays and tokens change it): on the CPU a batch of 8 leaves with 3
+    maps took 30 instead of 45 ms. Outputs as ``PolicyValueComposite(_RoundPolicy, value)``'s (canonical
+    frame), within float rounding. Takes the advisor's inference lock."""
+
+    def __init__(self, round_policy: "_RoundPolicy", value, lock):
+        self.round_policy = round_policy
+        self.value = value
+        self._lock = lock
+        self.last_price_components = None
+
+    @staticmethod
+    def supported(round_policy: "_RoundPolicy", value) -> bool:
+        models = (round_policy.policy, round_policy.auction_policy, value)
+        return all(hasattr(m, "run_packed") and hasattr(m, "packed_inputs") for m in models)
+
+    @property
+    def device(self):
+        return self.round_policy.device
+
+    def eval(self):
+        return self
+
+    def encoder_type(self):
+        return self.round_policy.encoder_type()
+
+    def get_name(self):
+        return "packed-search"
+
+    def client(self) -> "_LegalHintClient":
+        """The same network as the search's "inference client": the tree then sends each leaf's legal
+        moves, and the policy skips the tile-lay block for leaves without a legal tile lay."""
+        return _LegalHintClient(self)
+
+    def run_many_encoded(self, encoded_game_states, legal_indices=None, **kwargs):
+        from rl18xx.agent.advisor.analysis import Encoded, _packed_parts
+
+        encs = []
+        for state in encoded_game_states:
+            nf = state[1].detach().cpu().numpy() if isinstance(state[1], torch.Tensor) else np.asarray(state[1])
+            gs = state[0].detach().cpu().numpy() if isinstance(state[0], torch.Tensor) else np.asarray(state[0])
+            nf = np.ascontiguousarray(nf, dtype=np.float32)
+            encs.append(
+                Encoded(
+                    np.ascontiguousarray(gs, dtype=np.float32).reshape(-1),
+                    nf,
+                    int(state[4]),
+                    int(state[6]),
+                    int(state[7]),
+                    hashlib.blake2b(nf.tobytes(), digest_size=16).digest(),
+                )
+            )
+        n = len(encs)
+        rp = self.round_policy
+        groups: dict = {}
+        for i, e in enumerate(encs):
+            model = rp.auction_policy if e.round_type == _AUCTION_ROUND_TYPE else rp.policy
+            groups.setdefault(id(model), (model, []))[1].append(i)
+        probs, prices = [None] * n, [None] * n
+        components = None
+        with self._lock, torch.no_grad():
+            for model, rows in groups.values():
+                parts, order = _packed_parts([encs[i] for i in rows])
+                legal = None if legal_indices is None else [legal_indices[rows[local]] for local in order]
+                p, _, _ = model.run_packed(model.packed_inputs(parts), legal)
+                temperature = rp.temperatures.get(id(model), 1.0)
+                if temperature != 1.0:
+                    p = torch.pow(torch.clamp(p, min=0.0), 1.0 / temperature)
+                pc = getattr(model, "last_price_components", None)
+                for j, local in enumerate(order):
+                    i = rows[local]
+                    probs[i] = p[j]
+                    if pc is not None:
+                        prices[i] = pc["price_logits"][j]
+                        components = pc
+            parts, order = _packed_parts(encs)
+            v = self.value.run_packed(self.value.packed_inputs(parts), head="win")
+            values = torch.empty_like(v)
+            values[torch.as_tensor(order)] = v
+        if components is not None and all(row is not None for row in prices):
+            self.last_price_components = {**components, "price_logits": torch.stack(prices)}
+        else:
+            self.last_price_components = None
+        return torch.stack(probs), None, values
+
+    def run_encoded(self, encoded_game_state):
+        probs, _, values = self.run_many_encoded([encoded_game_state])
+        return probs[0], None, values[0]
+
+
+class _LegalHintClient:
+    """``_PackedSearchNetwork`` as a ``RustMCTSPlayer`` inference client (``use_inference_server``): the
+    tree passes each leaf's legal moves and reads full-width priors, exact on those moves."""
+
+    def __init__(self, network: _PackedSearchNetwork):
+        self._network = network
+
+    @property
+    def last_price_components(self):
+        return self._network.last_price_components
+
+    def run_many_encoded(self, encoded_game_states, legal_indices=None):
+        return self._network.run_many_encoded(encoded_game_states, legal_indices=legal_indices)
+
+
 @dataclass
 class SearchJob:
     id: str
@@ -449,8 +558,16 @@ def _normalised(values) -> list:
 class Advisor:
     """Turns a :class:`~rl18xx.agent.advisor.live_game.LiveGame` into advice (thread-safe)."""
 
-    def __init__(self, models: AdvisorModels, top_moves: int = TOP_MOVES, recent_moves: int = RECENT_MOVES):
+    def __init__(
+        self,
+        models: AdvisorModels,
+        top_moves: int = TOP_MOVES,
+        recent_moves: int = RECENT_MOVES,
+        packed_search: bool = True,
+    ):
         self.models = models
+        # Searches evaluate each distinct hex map of a batch once (_PackedSearchNetwork).
+        self.packed_search = packed_search
         self.top_moves = top_moves
         self.recent_moves = recent_moves
         self._lock = threading.RLock()  # one forward pass at a time
@@ -743,7 +860,13 @@ class Advisor:
         from rl18xx.agent.alphazero.rust_mcts_player import RustMCTSPlayer
         from rl18xx.agent.alphazero.self_play import _slice_price_components
 
-        network = _Locked(PolicyValueComposite(*self.models.search_network(play=play)), self._lock)
+        round_policy, value = self.models.search_network(play=play)
+        backend = {}
+        if self.packed_search and _PackedSearchNetwork.supported(round_policy, value):
+            network = _PackedSearchNetwork(round_policy, value, self._lock)
+            backend = {"use_inference_server": True, "inference_client": network.client()}
+        else:
+            network = _Locked(PolicyValueComposite(round_policy, value), self._lock)
         num_players = len(game.players)
         config = SelfPlayConfig(
             network=network,
@@ -756,6 +879,7 @@ class Advisor:
             auction_unlock=False,
             softpick_move_cutoff=0,
             **SEARCH_OVERRIDES,
+            **backend,
         )
         player = RustMCTSPlayer(config)
         player.initialize_game(game)

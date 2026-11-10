@@ -1,0 +1,40 @@
+#!/bin/bash
+# The advisor for the new site (18xx.revys, rl18xx-next) as the systemd user service rl18xx-advisor-next,
+# port 5012: the site's analysis of finished games (/api/analysis*, rl18xx/agent/advisor/analysis.py),
+# its "think longer" and eval graph. Same models as the 5002 service (advisor_service.sh):
+# - verdicts and think longer: gen4 searched with lr1's value v4; in the private auction gen4 + its critic;
+# - the eval graph and win estimates: value_v2 (the best measured on human games);
+# - the site's server authenticates with X-Advisor-Token (the token file below; the site's .env
+#   RL18XX_ADVISOR_TOKEN holds the same token). No --web-site-port: pages never ask the advisor.
+# Finished analyses are kept in ~/.cache/rl18xx-advisor/analysis (a restart keeps them).
+#   scripts/launch/2026-11/advisor_next.sh       # (re)start it; journalctl --user -u rl18xx-advisor-next
+# Runs this checkout's code. No Rust changes on this branch, so without a .venv here it borrows the
+# engine build of the autoplay worktree's venv (PYTHON=... to choose another interpreter).
+set -euo pipefail
+cd "$(dirname "$0")/../../.."  # the repository root
+UNIT=${UNIT:-rl18xx-advisor-next}
+PORT=${PORT:-5012}
+TOKEN_FILE=${TOKEN_FILE:-$HOME/.config/18xx/next_advisor_token}
+CACHE_DIR=${CACHE_DIR:-$HOME/.cache/rl18xx-advisor/analysis}
+CPUS=${CPUS:-24-31,56-63}
+if [ -z "${PYTHON:-}" ]; then
+  if [ -x "$PWD/.venv/bin/python" ]; then PYTHON=$PWD/.venv/bin/python
+  else PYTHON=/home/revys/workspace/RL_18xx/.claude/worktrees/autoplay/.venv/bin/python; fi
+fi
+LR1=/home/revys/longrun/work/lr1
+GEN4=$LR1/model_checkpoints_pg/rab_place_20261014/learner/1800.pth
+CRITIC=$LR1/model_checkpoints_pg/rab_place_20261014/critic/1800.pth
+V4=$LR1/model_checkpoints_value/lr1/promoted/4.pth
+SL10=$LR1/model_checkpoints/AlphaZeroTransformer/20261004_134558_804974562/10.pth
+# value_v2 exists only in this worktree's checkout.
+VALUE_V2=/home/revys/workspace/RL_18xx/.claude/worktrees/gpu-experiments-training-93d287/model_checkpoints_value/AlphaZeroTransformer/20261004_134558_804974562/26.pth
+[ -s "$TOKEN_FILE" ] || { echo "no token in $TOKEN_FILE" >&2; exit 1; }
+systemctl --user stop "$UNIT" 2>/dev/null || true
+systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p Nice=10 -p AllowedCPUs="$CPUS" \
+  -E CUDA_VISIBLE_DEVICES= -E OMP_NUM_THREADS=4 -E PYTHONDONTWRITEBYTECODE=1 -E PYTHONPATH="$PWD" \
+  "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT" \
+  --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$V4" \
+  --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC" \
+  --api-token-file "$TOKEN_FILE" --analysis-cache-dir "$CACHE_DIR"
+echo "$UNIT on 0.0.0.0:$PORT (journalctl --user -u $UNIT)"

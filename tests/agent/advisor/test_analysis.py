@@ -415,3 +415,35 @@ def test_background_work_waits_for_interactive_searches(advisor):
         advisor.interactive_pending(-1)
     assert entered.wait(5)
     thread.join(5)
+
+
+def test_packed_search_network_matches_the_composite(advisor):
+    """The searches' packed network (each distinct map once) gives the composite's priors, price rows and
+    values, with and without the leaves' legal moves."""
+    import threading
+
+    from rl18xx.agent.advisor.advisor import _PackedSearchNetwork
+    from rl18xx.agent.alphazero.composite_model import PolicyValueComposite
+    from rl18xx.agent.alphazero.mcts import _rust_encode
+
+    sg = SiteGame(load("consent_log_undo.json"))
+    states = [v.state for v in Walker(sg).visits() if v.applied][::3]
+    assert any(s._game.round.round_type == "Auction" for s in states)
+    encoded = [_rust_encode(s) for s in states]
+    legal = [[int(x) for x in s._game.factored_legal_indices()] for s in states]
+    for play in ("main", "auction"):
+        round_policy, value = advisor.models.search_network(play=play)
+        assert _PackedSearchNetwork.supported(round_policy, value)
+        packed = _PackedSearchNetwork(round_policy, value, threading.RLock())
+        composite = PolicyValueComposite(round_policy, value)
+        ref_p, _, ref_v = composite.run_many_encoded(encoded)
+        ref_price = composite.last_price_components["price_logits"].detach().numpy()
+        for hints in (None, legal):
+            p, _, v = packed.run_many_encoded(encoded, legal_indices=hints)
+            np.testing.assert_allclose(v.numpy(), ref_v.detach().numpy(), atol=1e-5)
+            for row, ref, ix in zip(p.numpy(), ref_p.detach().numpy(), legal):
+                np.testing.assert_allclose(row[ix], ref[ix], rtol=1e-4, atol=1e-6)
+            np.testing.assert_allclose(packed.last_price_components["price_logits"].numpy(), ref_price, atol=1e-4)
+        client = packed.client()
+        p, _, _ = client.run_many_encoded(encoded, legal_indices=legal)
+        assert client.last_price_components is packed.last_price_components
