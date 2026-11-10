@@ -8,7 +8,10 @@
 #   RL18XX_ADVISOR_TOKEN holds the same token), on every /api route (--require-token): this instance
 #   serves the site's server only, no browser extension, and no --web-site-port: pages never ask it.
 # Finished analyses are kept in ~/.cache/rl18xx-advisor/analysis (a restart keeps them).
-#   scripts/launch/2026-11/advisor_next.sh       # (re)start it; journalctl --user -u rl18xx-advisor-next
+#   scripts/launch/2026-11/advisor_next.sh           # (re)start it as a transient unit (a reboot forgets it)
+#   scripts/launch/2026-11/advisor_next.sh --persist # install ~/.config/systemd/user/$UNIT.service, enabled
+#                                                    # (WantedBy=default.target, linger on: back after a reboot)
+#   journalctl --user -u rl18xx-advisor-next
 # Runs this checkout's code. No Rust changes on this branch, so without a .venv here it borrows the
 # engine build of the autoplay worktree's venv (PYTHON=... to choose another interpreter).
 set -euo pipefail
@@ -30,17 +33,46 @@ SL10=$LR1/model_checkpoints/AlphaZeroTransformer/20261004_134558_804974562/10.pt
 # value_v2 exists only in this worktree's checkout.
 VALUE_V2=/home/revys/workspace/RL_18xx/.claude/worktrees/gpu-experiments-training-93d287/model_checkpoints_value/AlphaZeroTransformer/20261004_134558_804974562/26.pth
 [ -s "$TOKEN_FILE" ] || { echo "no token in $TOKEN_FILE" >&2; exit 1; }
-systemctl --user stop "$UNIT" 2>/dev/null || true
-systemctl --user reset-failed "$UNIT" 2>/dev/null || true
 # CPU pinning: taskset, not AllowedCPUs= (this machine's user manager delegates only the cpu, memory and
 # pids controllers, so systemd silently ignores AllowedCPUs= in a user unit). taskset execs python, so the
 # unit's main process is the advisor itself, on the side-work cores at nice 19 (the spec's rule).
-systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p Nice=19 \
-  -E CUDA_VISIBLE_DEVICES= -E OMP_NUM_THREADS=4 -E PYTHONDONTWRITEBYTECODE=1 -E PYTHONPATH="$PWD" \
-  /usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT" \
-  --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$V4" \
-  --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC" \
-  --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR"
+CMD=(/usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT"
+  --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$V4"
+  --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC"
+  --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR")
+if [ "${1:-}" = --persist ]; then
+  # A unit file (not a transient unit, which lives in /run and is gone after a reboot): enabled for
+  # default.target, which the user manager starts at boot (linger is on), and restarted if it fails.
+  DIR=$HOME/.config/systemd/user
+  mkdir -p "$DIR"
+  systemctl --user stop "$UNIT" 2>/dev/null || true
+  systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+  {
+    echo "[Unit]"
+    echo "Description=RL advisor for the new 18xx site (port $PORT; scripts/launch/2026-11/advisor_next.sh)"
+    echo
+    echo "[Service]"
+    echo "WorkingDirectory=$PWD"
+    echo "Environment=CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=4 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD"
+    echo "Nice=19"
+    echo "MemoryMax=12G"
+    echo "ExecStart=${CMD[*]}" # (no spaces or quotes in these paths)
+    echo "Restart=on-failure"
+    echo "RestartSec=15"
+    echo
+    echo "[Install]"
+    echo "WantedBy=default.target"
+  } > "$DIR/$UNIT.service"
+  systemctl --user daemon-reload
+  systemctl --user enable "$UNIT"
+  systemctl --user restart "$UNIT"
+else
+  systemctl --user stop "$UNIT" 2>/dev/null || true
+  systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+  systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p Nice=19 \
+    -E CUDA_VISIBLE_DEVICES= -E OMP_NUM_THREADS=4 -E PYTHONDONTWRITEBYTECODE=1 -E PYTHONPATH="$PWD" \
+    "${CMD[@]}"
+fi
 # Check the pinning took: the main process's allowed CPUs and nice value.
 sleep 2
 MAIN_PID=$(systemctl --user show "$UNIT" -p MainPID --value)
