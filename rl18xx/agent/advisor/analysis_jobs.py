@@ -31,7 +31,16 @@ from pathlib import Path
 from typing import Optional
 
 from rl18xx.agent.advisor.advisor import SearchJob
-from rl18xx.agent.advisor.analysis import ANALYSIS_VERSION, DEPTHS, THINK_READOUTS, Analyser, SiteGame, game_digest
+from rl18xx.agent.advisor import analysis as _analysis
+from rl18xx.agent.advisor.analysis import (
+    ANALYSIS_VERSION,
+    DEPTHS,
+    Analyser,
+    Cancelled,
+    SiteGame,
+    check_game_shape,
+    game_digest,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -104,8 +113,24 @@ class AnalysisService:
         self._wake = threading.Condition(self._lock)
         self._think_wake = threading.Condition(self._lock)
         self._threads = []
+        self._closed = False
         if start:
             self.start()
+
+    def close(self, timeout: float = 30.0) -> None:
+        """Stop the workers: queued jobs end as errors, a running analysis stops at its next step."""
+        with self._lock:
+            self._closed = True
+            for queue in (self._queue, self._think_queue):
+                while queue:
+                    job = queue.popleft()
+                    job.status, job.error, job.finished = "error", "The advisor is shutting down", time.time()
+                    if job.kind == "think":
+                        self.advisor.interactive_pending(-1)
+            self._wake.notify_all()
+            self._think_wake.notify_all()
+        for thread in self._threads:
+            thread.join(timeout)
 
     def start(self) -> None:
         for target, name in ((self._analysis_worker, "analysis-worker"), (self._think_worker, "analysis-think")):
@@ -127,6 +152,7 @@ class AnalysisService:
         ``UnsupportedGame`` for a game the analysis can't read, :class:`QueueFull`."""
         if depth not in DEPTHS:
             raise ValueError(f"depth must be one of: {', '.join(DEPTHS)}")
+        check_game_shape(game)
         job_id = self.analysis_id(game, depth)
         with self._lock:
             job = self._jobs.get(job_id)
@@ -143,6 +169,8 @@ class AnalysisService:
             job = self._jobs.get(job_id)
             if job is not None and job.status != "error":
                 return job, self._position(job)
+            if self._closed:
+                raise QueueFull("The advisor is shutting down")
             if len(self._queue) >= MAX_QUEUED:
                 raise QueueFull(f"{len(self._queue)} analyses are waiting; try again later")
             job = Job(job_id, "analysis", site_game=site_game, depth=depth)
@@ -247,8 +275,10 @@ class AnalysisService:
     def _analysis_worker(self) -> None:
         while True:
             with self._lock:
-                while not self._queue:
+                while not self._queue and not self._closed:
                     self._wake.wait()
+                if self._closed:
+                    return
                 job = self._queue.popleft()
                 job.status, job.started, job.progress = "running", time.time(), 0.0
             self._run_analysis(job)
@@ -259,7 +289,7 @@ class AnalysisService:
             def progress(value):
                 job.progress = float(value)
 
-            result = self.analyser.analyse(site_game, job.depth, progress=progress)
+            result = self.analyser.analyse(site_game, job.depth, progress=progress, cancelled=lambda: self._closed)
             job.result = result
             self._store(job)
             with self._lock:
@@ -277,6 +307,9 @@ class AnalysisService:
                 counts,
                 time.time() - job.started,
             )
+        except Cancelled:
+            with self._lock:
+                job.status, job.error = "error", "The advisor is shutting down"
         except Exception as e:  # reported to the site
             frames = "".join(traceback.format_tb(e.__traceback__))
             LOGGER.error("analysis %s failed: %s\n%s", job.id[:12], type(e).__name__, frames)
@@ -288,11 +321,12 @@ class AnalysisService:
 
     # ------------------------------------------------------------ think longer
     def submit_think(self, game: dict, action_id: int, readouts: int) -> tuple:
-        lo, hi = THINK_READOUTS
+        lo, hi = _analysis.THINK_READOUTS
         if not lo <= int(readouts) <= hi:
             raise ValueError(f"readouts must be between {lo} and {hi}")
         if int(action_id) < 0:
             raise ValueError("action_id must be 0 or more")
+        check_game_shape(game)
         job_id = game_digest(
             game, "think", int(action_id), int(readouts), ANALYSIS_VERSION, sorted(self.labels.items())
         )[:32]
@@ -306,6 +340,8 @@ class AnalysisService:
             job = self._thinks.get(job_id)
             if job is not None and job.status != "error":
                 return job, self._think_position(job)
+            if self._closed:
+                raise QueueFull("The advisor is shutting down")
             if len(self._think_queue) >= MAX_THINK_QUEUED:
                 raise QueueFull(f"{len(self._think_queue)} searches are waiting; try again later")
             job = Job(job_id, "think", site_game=site_game, action_id=int(action_id), readouts=int(readouts))
@@ -342,8 +378,10 @@ class AnalysisService:
     def _think_worker(self) -> None:
         while True:
             with self._lock:
-                while not self._think_queue:
+                while not self._think_queue and not self._closed:
                     self._think_wake.wait()
+                if self._closed:
+                    return
                 job = self._think_queue.popleft()
             self._run_think(job)
 

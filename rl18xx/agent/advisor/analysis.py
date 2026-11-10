@@ -103,6 +103,23 @@ class BadGame(ValueError):
     """A request body that isn't a site game (400)."""
 
 
+class Cancelled(Exception):
+    """The analysis was cancelled (the advisor is shutting down)."""
+
+
+def check_game_shape(game) -> None:
+    """Raise :class:`BadGame` unless ``game`` looks like the site's ``GET /api/game/<id>`` JSON."""
+    if (
+        not isinstance(game, dict)
+        or game.get("id") is None
+        or not isinstance(game.get("players"), list)
+        or not isinstance(game.get("actions"), list)
+        or not all(isinstance(p, dict) for p in game["players"])
+        or not all(isinstance(a, dict) and "type" in a for a in game["actions"])
+    ):
+        raise BadGame("Expected a game as the site's GET /api/game/<id> returns it")
+
+
 class EngineStopped(Exception):
     """The engine rejected filtered entry ``index`` (the replay stops there)."""
 
@@ -194,15 +211,7 @@ class SiteGame:
     def __init__(self, game: dict):
         from rl18xx.agent.alphazero.pretraining import engine_optional_rules
 
-        if (
-            not isinstance(game, dict)
-            or game.get("id") is None
-            or not isinstance(game.get("players"), list)
-            or not isinstance(game.get("actions"), list)
-            or not all(isinstance(p, dict) for p in game["players"])
-            or not all(isinstance(a, dict) and "type" in a for a in game["actions"])
-        ):
-            raise BadGame("Expected a game as the site's GET /api/game/<id> returns it")
+        check_game_shape(game)
         problem = support_problem(game)
         if problem:
             raise UnsupportedGame(problem)
@@ -306,11 +315,15 @@ class SiteGame:
         worth = None
         if self.status == "finished" and isinstance(result, dict) and result:
             try:
-                by_id = {str(k): float(v) for k, v in result.items()}
-                worth = [by_id.get(str(p["id"])) for p in self.players]
-                if any(w is None for w in worth):
-                    worth = None
+                by_key = {str(k): float(v) for k, v in result.items()}
             except (TypeError, ValueError):
+                by_key = {}
+            # The site keys its result by user id; older 18xx.games exports by player name.
+            for key in ("id", "name"):
+                worth = [by_key.get(str(p[key])) for p in self.players]
+                if all(w is not None for w in worth):
+                    break
+            else:
                 worth = None
         if worth is None and game is not None and game.finished:
             r = game.result()
@@ -723,10 +736,19 @@ class Analyser:
         }
 
     # ------------------------------------------------------------ analysis
-    def analyse(self, site_game: SiteGame, depth: str = "standard", progress: Optional[Callable] = None) -> dict:
-        """The whole-game analysis (Contract C's RESULT): see the module docstring."""
+    def analyse(
+        self,
+        site_game: SiteGame,
+        depth: str = "standard",
+        progress: Optional[Callable] = None,
+        cancelled: Optional[Callable] = None,
+    ) -> dict:
+        """The whole-game analysis (Contract C's RESULT): see the module docstring. ``progress(f)`` gets
+        the share done after each batch; ``cancelled()``, checked between steps, stops it
+        (:class:`Cancelled`)."""
         if depth not in DEPTHS:
             raise ValueError(f"depth must be one of {', '.join(DEPTHS)}")
+        self._cancelled = cancelled
         started = time.time()
         stats = {"positions": 0, "decisions": 0, "screened": 0, "searched": 0, "child_searches": 0, "seconds": {}}
         clock = stats["seconds"]
@@ -810,10 +832,16 @@ class Analyser:
             "stats": stats,
         }
 
+    def _check(self) -> None:
+        cancelled = getattr(self, "_cancelled", None)
+        if cancelled is not None and cancelled():
+            raise Cancelled("cancelled")
+
     def _analyse_batch(self, sg: SiteGame, visits: list, depth: str, stats: dict, tick) -> list:
         from rl18xx.agent.alphazero.action_mapper import ActionMapper
         from rl18xx.agent.alphazero.pretraining import AmbiguousActionMatch, _action_dict_to_factored_index
 
+        self._check()
         t0 = time.time()
         mapper = ActionMapper()
         rows = []
@@ -924,6 +952,7 @@ class Analyser:
                 )
                 verify = (row.screen_loss is not None and row.screen_loss >= SCREEN_LOSS) or (depth == "deep" and not easy)
                 if verify:
+                    self._check()
                     t1 = time.time()
                     try:
                         row.search = self._verify(sg, row, stats)
