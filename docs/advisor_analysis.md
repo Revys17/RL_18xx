@@ -83,14 +83,20 @@ The analysis `result` (Contract C's RESULT, plus the extras marked +):
   - `mover`: `seat`, `player_id` (site user id), `name`, `entity`, `entity_type`;
   - `win`: every seat's share from value_v2 (normalised; the result at the end);
   - `type`+ (the played action's type), `num_legal`+;
-  - `played`: `description`, `probability`, `rank`, `value` (the mover's share one move deep), `price`+;
+  - `played`: `description`, `probability`, `rank`, `value` (the mover's share one move deep), `price`+,
+    `model_price`+ (the move is one of the model's top moves at another price: the move is its choice, the
+    price isn't, so it isn't "its first choice" and doesn't count as agreement);
   - `best`: the policy's top 3: `description`, `probability`, `value`, `action` (site format, ready to
-    show or replay), `index`+, `price`+, `played`+;
+    show or replay), `index`+, `price`+, `played`+; then the move played when it isn't one of them (another
+    price of one, or a move further down the list), with `played` and `top: false`;
+  - `routes`+ (a run_routes position): `revenue` (the routes run, from the record) and `best_revenue` (the
+    engine's routes there). The played description is "Run trains for $X", with "(the engine's routes earn
+    $Y)" when they earn more: the engine's action space has one "run" move, so the position is forced;
   - `screen_loss`+ (pp), `search`+ (every verifying search, verdict or not: `readouts`, `played_q`,
     `best_q`, `loss` pp, `loss_se`, `played_visits`, `child_readouts`, `best`);
   - `verdict`: null or `{class, loss (pp), search: {readouts, played_q, best_q, best: {description, action}}}`.
 - `summary`: per seat `decisions`, `inaccuracies`, `mistakes`, `blunders`, `avg_loss` (pp),
-  `agreement`+ (share of moves that were the policy's top move), `accuracy`+ (100·e^(−k·loss), a 15 pp
+  `agreement`+ (share of moves that were the policy's top move, at its price), `accuracy`+ (100·e^(−k·loss), a 15 pp
   blunder scores 40).
 
 ## Positions and the site's action ids
@@ -100,11 +106,18 @@ flattens each action's `auto_actions` into entries of their own and renumbers ev
 `SiteGame` keeps each entry's source (site id and index in `auto_actions`). The site shows `?action=N`
 as the game after every kept action with id ≤ N (Ruby's `process_to_action`). So:
 
-- a position before a site action S has `before_action_id` = the latest kept action before S (0 at the
-  start) and `action_id` = S;
-- a position before S's programmed action j is inside S: `before_action_id` = `action_id` = S,
-  `auto_index` = j. The site has no URL for it (`?action=S` shows the game after all of S);
-- the final position has `before_action_id` = the last kept action and `action_id` null.
+- a position before a site action S has `action_id` = S and `before_action_id` = the move of the position
+  before it (0 at the start; `label_cursors`). The kept actions between that move and S are ones our
+  engine doesn't play (a pass the importer skips, `program_*`, `end_game`, a closing bankrupt): each of
+  their cursors shows this position. (Until ANALYSIS_VERSION 2 it was the latest kept action before S, and
+  the cursor at a move followed by such an action showed the position before that move: ~1% of cursors.)
+- a position before S's programmed action j, after S's own move, is inside S: `before_action_id` =
+  `action_id` = S, `auto_index` = j, `programmed`. The site has no URL for it (`?action=S` shows the game
+  after all of S). The first programmed move of a `program_*` action, which has no move of its own in our
+  engine, is the position the cursor before S shows: labelled like any other, and not `programmed`;
+- the final position has `before_action_id` = the last move's site action and `action_id` null.
+- "Think longer" (`think`) searches the position the analysis labels with its `action_id` (cursor):
+  `Walker.position_before` replays past the entries our engine doesn't play, from the whole game.
 
 **At cursor N the site shows the last position with `before_action_id` ≤ N; the moves that led
 there are the positions with `action_id` = N.** It must be the *last*: several positions share a
@@ -120,7 +133,10 @@ not step back to the first of a group.
 
 `scripts/check_analysis_positions.py` checks this against the site's own engine in docker: at every
 position the site can show, our engine's state (cash, shares, trains, privates, map, round) equals the
-Ruby engine's at `?action=before_action_id`. 2026-11-09: 20 games (the local site's 9, the repo's
+Ruby engine's just before the position's own move (`?action=<the latest kept action before it>`,
+`SiteGame.before_action_id`). At the earlier cursors `label_cursors` gives it, Ruby's state can still
+differ in what the action our engine doesn't play does there (the round ending, a home token): about 9 of
+2,300 positions in the fixtures, which our engine did with the move before. 2026-11-09: 20 games (the local site's 9, the repo's
 18xx.games fixtures, 8 raw 18xx.games exports with up to 128 programmed actions, undos and redos), every
 position equal. The one difference is by design: a game ended with "end game" is over on the site but
 not in our engines (they don't play it), so its final shares come from the site's `result` (keyed by
