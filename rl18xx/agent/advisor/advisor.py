@@ -232,7 +232,9 @@ class _RoundPolicy:
     """The policy for each position of a batch: the auction policy for auction
     positions, the policy for the rest (what the search reads its priors from)."""
 
-    def __init__(self, policy, auction_policy, policy_temperature: float = 1.0, auction_policy_temperature: float = 1.0):
+    def __init__(
+        self, policy, auction_policy, policy_temperature: float = 1.0, auction_policy_temperature: float = 1.0
+    ):
         self.policy = policy
         self.auction_policy = auction_policy
         # Priors are each policy's softmax(logits / its training temperature): p ** (1 / t)

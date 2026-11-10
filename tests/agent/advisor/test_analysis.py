@@ -58,7 +58,9 @@ def positions_of(sg: SiteGame, final: bool = False):
     out = []
     for visit in walker.visits(capture=digest):
         if visit.applied:
-            out.append((visit.k, sg.before_action_id(visit.k), sg.action_id(visit.k), sg.auto_index(visit.k), visit.state))
+            out.append(
+                (visit.k, sg.before_action_id(visit.k), sg.action_id(visit.k), sg.auto_index(visit.k), visit.state)
+            )
     assert walker.stopped is None
     return (out, digest(walker.game)) if final else out
 
@@ -245,8 +247,18 @@ def test_result_shape(standard, advisor_models):
     assert [p["index"] for p in positions] == list(range(len(positions)))
     assert len(positions) == len(positions_of(sg)) + 1
     for p in positions:
-        assert set(p) >= {"index", "before_action_id", "action_id", "mover", "round", "forced", "win", "played",
-                          "best", "verdict"}
+        assert set(p) >= {
+            "index",
+            "before_action_id",
+            "action_id",
+            "mover",
+            "round",
+            "forced",
+            "win",
+            "played",
+            "best",
+            "verdict",
+        }
         assert len(p["win"]) == 3 and sum(p["win"]) == pytest.approx(1.0, abs=1e-3)
     final = positions[-1]
     assert final["action_id"] is None and final["before_action_id"] == sg.last_action_id and final["final"]
@@ -355,7 +367,9 @@ def test_think_searches_with_the_phase_play_system(analyser):
     auction = analyser.think(sg, 0, 8, SearchJob("t", sg.game_id, None, 8))
     assert auction["system"] == "auction" and auction["round"] == "Auction"
     assert auction["readouts"] >= 8 and len(auction["win"]) == 3
-    assert auction["moves"] and all(set(m) >= {"description", "visits", "share", "q", "action"} for m in auction["moves"])
+    assert auction["moves"] and all(
+        set(m) >= {"description", "visits", "share", "q", "action"} for m in auction["moves"]
+    )
     stock = next(p for p in analyser.analyse(sg)["positions"] if p["round"].startswith("Stock") and not p["forced"])
     main = analyser.think(sg, stock["before_action_id"], 8, SearchJob("t", sg.game_id, None, 8))
     assert main["system"] == "main" and main["round"] == stock["round"]
@@ -447,3 +461,19 @@ def test_packed_search_network_matches_the_composite(advisor):
         client = packed.client()
         p, _, _ = client.run_many_encoded(encoded, legal_indices=legal)
         assert client.last_price_components is packed.last_price_components
+
+
+def test_position_cache_keys_cover_the_importers_lookahead():
+    """The importer plays an entry looking two entries ahead: the key of the position before entry k
+    changes when entries k..k+2 do (the tip of a game in progress), and only then."""
+    game = load("consent_log_undo.json")
+    full = SiteGame(game)
+    n = len(full.filtered)
+    cut = SiteGame(
+        {**game, "actions": game["actions"][: [a["id"] for a in game["actions"]].index(full.sources[n - 5][0])]}
+    )
+    m = len(cut.filtered)
+    assert m < n
+    for k in range(m - 3):
+        assert cut.position_key(k) == full.position_key(k)
+    assert cut.position_key(m - 1) != full.position_key(m - 1)

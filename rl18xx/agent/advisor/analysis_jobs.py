@@ -286,6 +286,7 @@ class AnalysisService:
     def _run_analysis(self, job: Job) -> None:
         site_game = job.site_game
         try:
+
             def progress(value):
                 job.progress = float(value)
 
@@ -395,7 +396,9 @@ class AnalysisService:
             if not isinstance(e, ValueError):
                 frames = "".join(traceback.format_tb(e.__traceback__))
                 LOGGER.error("think %s failed: %s\n%s", job.id[:12], type(e).__name__, frames)
-            job.status, job.error = "error", f"{type(e).__name__}: {e}"[:500] if not isinstance(e, ValueError) else str(e)
+            job.status, job.error = "error", (
+                f"{type(e).__name__}: {e}"[:500] if not isinstance(e, ValueError) else str(e)
+            )
         finally:
             job.finished = time.time()
             job.site_game = None

@@ -70,12 +70,29 @@ def ruby_states(game_path: Path, ids: list, site_repo: Path, image: str) -> dict
         (tmp / "game.json").write_text(game_path.read_text())
         (tmp / "ids.json").write_text(json.dumps(sorted(set(int(i) for i in ids))))
         cmd = [
-            "docker", "run", "--rm", "--network", "none", "--cpuset-cpus", CPUSET, "-e", "ENGINE_LOG_LEVEL=3",
-            "-v", f"{site_repo.resolve()}:/18xx:ro",
-            "-v", f"{(REPO / 'scripts').resolve()}:/probe:ro",
-            "-v", f"{tmp}:/work",
-            "-w", "/18xx", image, "ruby", "/probe/analysis_positions_ruby.rb",
-            "/work/game.json", "/work/ids.json", "/work/out.jsonl",
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cpuset-cpus",
+            CPUSET,
+            "-e",
+            "ENGINE_LOG_LEVEL=3",
+            "-v",
+            f"{site_repo.resolve()}:/18xx:ro",
+            "-v",
+            f"{(REPO / 'scripts').resolve()}:/probe:ro",
+            "-v",
+            f"{tmp}:/work",
+            "-w",
+            "/18xx",
+            image,
+            "ruby",
+            "/probe/analysis_positions_ruby.rb",
+            "/work/game.json",
+            "/work/ids.json",
+            "/work/out.jsonl",
         ]
         run = subprocess.run(cmd, capture_output=True, text=True)
         out = tmp / "out.jsonl"
@@ -171,7 +188,13 @@ def check_game(path: Path, site_repo: Path, image: str) -> dict:
         if diff:
             report["mismatches"].append({"before_action_id": before, "k": k, "diff": diff[:6]})
         if not label_matches(label, rb):
-            report["label_mismatches"].append({"before_action_id": before, "ours": label, "ruby": [rb.get("round"), rb.get("turn"), rb.get("round_num")]})
+            report["label_mismatches"].append(
+                {
+                    "before_action_id": before,
+                    "ours": label,
+                    "ruby": [rb.get("round"), rb.get("turn"), rb.get("round_num")],
+                }
+            )
         if not ours.get("finished") and ours.get("ent") != rb.get("ent"):
             report["acting_differs"] += 1
     return report

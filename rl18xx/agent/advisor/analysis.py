@@ -241,13 +241,23 @@ class SiteGame:
             if hx in SWAPPED_PREPRINTED_CITIES and hx not in self._first_lay:
                 self._first_lay[hx] = k
         # Rolling digests of the filtered prefixes (positions' cache keys): digests[k] is before entry k.
-        self.digests = [hashlib.sha1(_action_key([str(self.game_id), self.optional_rules, self.num_players]).encode()).digest()]
+        self.digests = [
+            hashlib.sha1(_action_key([str(self.game_id), self.optional_rules, self.num_players]).encode()).digest()
+        ]
         for action in self.filtered:
             self.digests.append(hashlib.sha1(self.digests[-1] + _action_key(action).encode()).digest())
 
     @property
     def untested(self) -> bool:
         return self.num_players != TRAINED_PLAYER_COUNT
+
+    def position_key(self, k: int) -> bytes:
+        """A cache key of the position before entry ``k``: the importer decides how to play an entry
+        looking two entries ahead (``LOOKAHEAD``), so the key covers entries ``0..k+2``. At the tip of a
+        game in progress it changes as the next actions arrive."""
+        from rl18xx.agent.advisor.live_game import LOOKAHEAD
+
+        return self.digests[min(len(self.filtered), k + 1 + LOOKAHEAD)]
 
     # ------------------------------------------------------------ site ids
     def _kept_before(self, site_id: int) -> int:
@@ -375,7 +385,12 @@ class Walker:
 
         try:
             replay_human_action(
-                self.game, self._filtered, stop, self.site_game.mapping, use_rust=True, drop_rules=False,
+                self.game,
+                self._filtered,
+                stop,
+                self.site_game.mapping,
+                use_rust=True,
+                drop_rules=False,
                 before_apply=halt,
             )
         except _Halt:
@@ -503,8 +518,16 @@ def _packed_parts(encs: list) -> tuple:
 
 def _tuples(encs: list) -> list:
     return [
-        (torch.from_numpy(e.game_state).unsqueeze(0), torch.from_numpy(e.node_features), None, None, e.round_type, 0,
-         e.rotation, e.num_players)
+        (
+            torch.from_numpy(e.game_state).unsqueeze(0),
+            torch.from_numpy(e.node_features),
+            None,
+            None,
+            e.round_type,
+            0,
+            e.rotation,
+            e.num_players,
+        )
         for e in encs
     ]
 
@@ -675,9 +698,10 @@ class Analyser:
         todo = []
         with self._values_lock:
             for j, (k, _) in enumerate(items):
-                hit = self._values.get((label, site_game.digests[k]))
+                key = (label, site_game.position_key(k))
+                hit = self._values.get(key)
                 if hit is not None:
-                    self._values.move_to_end((label, site_game.digests[k]))
+                    self._values.move_to_end(key)
                     out[j] = hit
                 else:
                     todo.append(j)
@@ -689,7 +713,7 @@ class Analyser:
                 for j, e, v in zip(chunk, encs, values):
                     shares = [round(x, 5) for x in _normalised(v[: e.num_players])]
                     out[j] = shares
-                    key = (label, site_game.digests[items[j][0]])
+                    key = (label, site_game.position_key(items[j][0]))
                     self._values[key] = shares
                     self._values.move_to_end(key)
                 while len(self._values) > self._value_cache_size:
@@ -950,15 +974,18 @@ class Analyser:
                     and float(np.max(row.probs)) >= EASY_PROBABILITY
                     and not _open_price(row.state._game, row.index)
                 )
-                verify = (row.screen_loss is not None and row.screen_loss >= SCREEN_LOSS) or (depth == "deep" and not easy)
+                verify = (row.screen_loss is not None and row.screen_loss >= SCREEN_LOSS) or (
+                    depth == "deep" and not easy
+                )
                 if verify:
                     self._check()
                     t1 = time.time()
                     try:
                         row.search = self._verify(sg, row, stats)
                     except Exception as e:  # a search that fails leaves the position unjudged
-                        LOGGER.warning("analysis %s: the search at entry %d failed: %s", sg.game_id, row.visit.k,
-                                       type(e).__name__)
+                        LOGGER.warning(
+                            "analysis %s: the search at entry %d failed: %s", sg.game_id, row.visit.k, type(e).__name__
+                        )
                         row.search = None
                     tick("search", t1)
                     stats["searched"] += 1
@@ -1040,6 +1067,8 @@ class Analyser:
             child_readouts = max(1, readouts // 2)
             played_q = self._child_value(sg, state, row, child_readouts)
             stats["child_searches"] += 1
+            if played_q is None:  # its search couldn't value it: leave the move unjudged
+                return None
         loss = max(0.0, best_q - played_q)
         ctx = DescribeContext.from_game(state, sg.names)
         best_desc = _describe(state, best_index, best_price, ctx, _fixed_price(rs, best_index))
@@ -1072,7 +1101,7 @@ class Analyser:
             return int(max(by_price, key=lambda p: (by_price[p], p)))
         return lo
 
-    def _child_value(self, sg: SiteGame, state, row: _Row, readouts: int) -> float:
+    def _child_value(self, sg: SiteGame, state, row: _Row, readouts: int) -> Optional[float]:
         """The mover's share after the played move (its played price), by a search of its child."""
         child = state.pickle_clone()
         child._game.apply_action_index(int(row.index), None if row.played_price is None else int(row.played_price))
@@ -1088,8 +1117,10 @@ class Analyser:
             player = self.advisor._grow_tree(job, child, play=row.system)
         tree = player._rust_player
         visits = float(tree.n_at_root())
+        if visits <= 0:
+            return None
         q = [float(x) for x in tree.root_q_vector()]
-        return q[seat - 1] * (1.0 + visits) / max(1.0, visits)
+        return q[seat - 1] * (1.0 + visits) / visits
 
     def _site_action_of(self, sg: SiteGame, state, k: int, index: int, price) -> Optional[dict]:
         probe = state.pickle_clone()
@@ -1297,8 +1328,23 @@ def _stopped_dict(site_game: SiteGame, stopped: Optional[EngineStopped]) -> Opti
 
 
 _POSITION_KEYS = (
-    "index", "before_action_id", "action_id", "auto_index", "programmed", "mover", "round", "forced", "final",
-    "win", "type", "num_legal", "played", "best", "screen_loss", "search", "verdict",
+    "index",
+    "before_action_id",
+    "action_id",
+    "auto_index",
+    "programmed",
+    "mover",
+    "round",
+    "forced",
+    "final",
+    "win",
+    "type",
+    "num_legal",
+    "played",
+    "best",
+    "screen_loss",
+    "search",
+    "verdict",
 )
 
 
@@ -1315,9 +1361,13 @@ def _summary(site_game: SiteGame, positions: list) -> list:
     for player in site_game.players:
         seat = player["seat"]
         mine = [
-            p for p in positions
-            if not p.get("forced") and p.get("mover") and p["mover"].get("seat") == seat
-            and p.get("played") and p["played"].get("rank") is not None
+            p
+            for p in positions
+            if not p.get("forced")
+            and p.get("mover")
+            and p["mover"].get("seat") == seat
+            and p.get("played")
+            and p["played"].get("rank") is not None
         ]
         counts = {"inaccuracy": 0, "mistake": 0, "blunder": 0}
         losses, agree = [], 0
@@ -1344,8 +1394,9 @@ def _summary(site_game: SiteGame, positions: list) -> list:
                 "blunders": counts["blunder"],
                 "avg_loss": round(float(np.mean(losses)), 2) if losses else 0.0,
                 "agreement": round(agree / n, 3) if n else None,
-                "accuracy": round(float(np.mean([100.0 * math.exp(-ACCURACY_K * x) for x in losses])), 1)
-                if losses else None,
+                "accuracy": (
+                    round(float(np.mean([100.0 * math.exp(-ACCURACY_K * x) for x in losses])), 1) if losses else None
+                ),
             }
         )
     return rows

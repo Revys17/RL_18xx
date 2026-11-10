@@ -224,7 +224,9 @@ def test_bad_depth_unsupported_titles_and_unknown_jobs(client):
 def test_think_job(client, monkeypatch):
     game = small_game()
     for readouts in (199, 3201, "x"):
-        bad = client.post("/api/analysis/think", json={"game": game, "action_id": 0, "readouts": readouts}, headers=AUTH)
+        bad = client.post(
+            "/api/analysis/think", json={"game": game, "action_id": 0, "readouts": readouts}, headers=AUTH
+        )
         assert bad.status_code == 400
     monkeypatch.setattr(A, "THINK_READOUTS", (8, 3200))
     posted = client.post("/api/analysis/think", json={"game": game, "action_id": 5, "readouts": 8}, headers=AUTH)
