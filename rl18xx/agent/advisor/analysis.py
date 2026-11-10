@@ -80,7 +80,9 @@ from rl18xx.agent.advisor.live_game import TRAINED_PLAYER_COUNT, UnsupportedGame
 LOGGER = logging.getLogger(__name__)
 
 # Bump when the analysis changes what it computes: cached results are keyed by it.
-ANALYSIS_VERSION = 1
+# 2: value cache keys name the position (the last few shared one); positions labelled with the cursor that shows
+#    them (``label_cursors``); think searches the position the analysis shows; played prices and routes.
+ANALYSIS_VERSION = 2
 DEPTHS = ("standard", "deep")
 VERIFY_READOUTS = 200
 # A played move whose screen loss reaches this is verified by a search (standard depth).
@@ -274,13 +276,15 @@ class SiteGame:
     def untested(self) -> bool:
         return self.num_players != TRAINED_PLAYER_COUNT
 
-    def position_key(self, k: int) -> bytes:
-        """A cache key of the position before entry ``k``: the importer decides how to play an entry
-        looking two entries ahead (``LOOKAHEAD``), so the key covers entries ``0..k+2``. At the tip of a
-        game in progress it changes as the next actions arrive."""
+    def position_key(self, k: int) -> tuple:
+        """A cache key of the position before entry ``k`` (``k == len(filtered)``: the end): the importer
+        decides how to play an entry looking two entries ahead (``LOOKAHEAD``), so the key covers entries
+        ``0..k+2``. At the tip of a game in progress it changes as the next actions arrive. It also names
+        ``k``: near the end of the list the window is cut short, and the last positions would otherwise
+        share the digest of the whole list (and one cached value)."""
         from rl18xx.agent.advisor.live_game import LOOKAHEAD
 
-        return self.digests[min(len(self.filtered), k + 1 + LOOKAHEAD)]
+        return (self.digests[min(len(self.filtered), k + 1 + LOOKAHEAD)], k)
 
     # ------------------------------------------------------------ site ids
     def _kept_before(self, site_id: int) -> int:

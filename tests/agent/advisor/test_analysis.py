@@ -477,3 +477,26 @@ def test_position_cache_keys_cover_the_importers_lookahead():
     for k in range(m - 3):
         assert cut.position_key(k) == full.position_key(k)
     assert cut.position_key(m - 1) != full.position_key(m - 1)
+def test_position_cache_keys_name_every_position():
+    """The review (round 3): the last positions of a list shared the digest of the whole list, so the live
+    eval's tip showed the previous position's value and polls poisoned the cache."""
+    sg = SiteGame(load("consent_log_undo.json"))
+    n = len(sg.filtered)
+    keys = [sg.position_key(k) for k in range(n + 1)]
+    assert len(set(keys)) == n + 1
+
+
+def test_cached_values_are_the_positions_own(advisor):
+    """Evals of a game in progress as it grows, sharing one value cache, give every position the value a
+    fresh eval gives it (the tip included)."""
+    game = load("consent_log_undo.json")
+    ids = [a["id"] for a in game["actions"]]
+    cuts = [ids.index(SiteGame(game).sources[k][0]) for k in (40, 42, 47)]
+    shared = Analyser(advisor)
+    for cut in cuts:
+        part = {**game, "status": "active", "actions": game["actions"][:cut]}
+        polled = shared.evaluate(SiteGame(part))
+        fresh = Analyser(advisor).evaluate(SiteGame(part))
+        assert [p["win"] for p in polled["positions"]] == [p["win"] for p in fresh["positions"]]
+
+
