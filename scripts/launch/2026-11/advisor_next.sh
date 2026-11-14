@@ -40,7 +40,7 @@ VALUE_V2=/home/revys/workspace/RL_18xx/.claude/worktrees/gpu-experiments-trainin
 # unit's main process is the advisor itself, on the side-work cores at nice 19 (the spec's rule).
 CMD=(/usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT"
   --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$CRITIC"
-  --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC"
+  --play-policy "$GEN4" --play-value "$CRITIC" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC"
   --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR")
 if [ "${1:-}" = --persist ]; then
   # A unit file (not a transient unit, which lives in /run and is gone after a reboot): enabled for
