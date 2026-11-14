@@ -26,8 +26,10 @@ if [ -z "${PYTHON:-}" ]; then
   else PYTHON=/home/revys/workspace/RL_18xx/.claude/worktrees/autoplay/.venv/bin/python; fi
 fi
 LR1=/home/revys/longrun/work/lr1
-GEN4=$LR1/model_checkpoints_pg/rab_place_20261014/learner/1800.pth
-CRITIC=$LR1/model_checkpoints_pg/rab_place_20261014/critic/1800.pth
+# the bots' model (the user, 2026-11-14: "switch everything to just the single bot, gen6 2400"): the same checkpoints
+# as the bot driver on :5004 (longrun/experiments/gen6_20261110/swap_bots.sh)
+GEN4=$LR1/model_checkpoints_pg/gen6_20261110/learner/2400.pth
+CRITIC=$LR1/model_checkpoints_pg/gen6_20261110/critic/2400.pth
 V4=$LR1/model_checkpoints_value/lr1/promoted/4.pth
 SL10=$LR1/model_checkpoints/AlphaZeroTransformer/20261004_134558_804974562/10.pth
 # value_v2 exists only in this worktree's checkout.
@@ -37,7 +39,7 @@ VALUE_V2=/home/revys/workspace/RL_18xx/.claude/worktrees/gpu-experiments-trainin
 # pids controllers, so systemd silently ignores AllowedCPUs= in a user unit). taskset execs python, so the
 # unit's main process is the advisor itself, on the side-work cores at nice 19 (the spec's rule).
 CMD=(/usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT"
-  --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$V4"
+  --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$CRITIC"
   --play-policy "$GEN4" --play-value "$V4" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC"
   --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR")
 if [ "${1:-}" = --persist ]; then
