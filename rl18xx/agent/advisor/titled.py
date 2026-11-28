@@ -1,7 +1,17 @@
-"""Bot seats of titles other than 1830 (1867 today): follow the game in the Rust engine, play a title-generic
+"""Bot seats of titles other than 1830 (1867 and 1822): follow the game in the Rust engine, play a title-generic
 policy's own move or (``--title-search``) the move a search of that policy with a title-generic critic chooses. Only
 the local site's connector plays them (``main.py advisor --bots --title-policy 1867=<checkpoint>[@T] [--title-search
-1867=<critic>[#head][@readouts][/c_puct][:options]]``); the advice, the extension and 18xx.games stay 1830-only.
+1867=<critic>[#head][@readouts][/c_puct][:options]]``, the same for ``1822=``); the advice, the extension and
+18xx.games stay 1830-only.
+
+**1822** (:data:`TITLES`: 2-6 players): its four optional rules (1822+, No Removals, Single Stack, the multi-share
+tax haven; ``titles.TitleSpec.optional_rules``, which its policy-gradient run plays) are followed as the site's
+``settings.optional_rules`` gives them (canonical: a modifier without 1822+ is dropped, as Ruby ignores it), seats
+are engine players 1001+ (the 1822 family's minors are "1".."30"), and who acts is ``g1822_acting_player`` (Ruby's
+``active_players``) plus, on a corporation's turn, the corporation. Its generator already refuses the moves Ruby
+raises on; where every way on is one of those (Ruby's dead ends, ``g1822_ruby_dead_end``) the bots stop and say so,
+and a chosen train purchase from another player's corporation (the generator's fallback to Ruby's full move set
+where the restricted one is empty) stops them too.
 
 **Following** (:class:`TitledGame`): the site's action list is filtered as Ruby's ``Game.load`` processes it --
 undo / redo, then each kept action followed by its recorded auto actions
@@ -53,8 +63,10 @@ from rl18xx.agent.advisor.live_game import UnsupportedGame
 
 LOGGER = logging.getLogger(__name__)
 
-#: The titles whose seats the bots can play this way, and their player counts (1867: as the generic runs, 3-6).
-TITLES = {"1867": (3, 6)}
+#: The titles whose seats the bots can play this way, and their player counts (1867: as the generic runs, 3-6;
+#: 1822: 2-6 -- the user wants 2-player tables "even if its bad": the network pads to 6 seats but never trained
+#: at 2; 7 players need a 7-seat model, docs/rl_model.md).
+TITLES = {"1867": (3, 6), "1822": (2, 6)}
 #: Action fields the site adds or numbers itself.
 SITE_FIELDS = ("id", "created_at", "user")
 #: Searched games whose tree the bots keep after their move (LRU): the next search of that game starts from the
@@ -62,14 +74,32 @@ SITE_FIELDS = ("id", "created_at", "user")
 KEPT_TREES = 3  # ~50-75 MB each at 400 readouts
 
 
+def title_rules(title: str) -> tuple:
+    """The optional rules the bots play ``title`` with (``titles.TitleSpec.optional_rules``: 1822's four 1822+ /
+    tax-haven rules, which its policy-gradient run plays; 1867 none)."""
+    from rl18xx.agent.alphazero.titles import title_spec
+
+    return tuple(title_spec(title).optional_rules)
+
+
+def seat_base(title: str) -> int:
+    """Engine player id of seat 1, minus 1 (the 1822 family seats players at 1001+, its minors being "1".."30")."""
+    from tests.title_replay_harness import SEAT_ID_BASE
+
+    return int(SEAT_ID_BASE.get(str(title), 0))
+
+
 def titled_problem(game: dict) -> Optional[str]:
     """Why a site game of a :data:`TITLES` title can't be followed, or None."""
     title = str(game.get("title") or "")
     if title not in TITLES:
         return f"{title or 'This title'} isn't one the bots play here (they play {', '.join(sorted(TITLES))} and 1830)."
-    rules = (game.get("settings") or {}).get("optional_rules") or []
-    if rules:
-        return f"{title} with optional rules ({', '.join(map(str, rules))}) isn't supported: the bots play base rules."
+    rules = [str(r) for r in (game.get("settings") or {}).get("optional_rules") or []]
+    unknown = [r for r in rules if r not in title_rules(title)]
+    if unknown:
+        known = title_rules(title)
+        played = f"their optional rules are {', '.join(known)}" if known else "they play base rules"
+        return f"{title} with optional rules ({', '.join(unknown)}) isn't supported: {played}."
     count = len(game.get("players") or [])
     low, high = TITLES[title]
     if not low <= count <= high:
@@ -100,6 +130,8 @@ class TitledGame:
         self.title = str(game["title"])
         self.game_id = game.get("id")
         self.version = 0
+        self.base = seat_base(self.title)  # engine player id = base + seat
+        self._set_rules(game)
         self._set_players(game)
         self._reset()
         self.update(game)
@@ -115,9 +147,21 @@ class TitledGame:
         self.names = {i + 1: p["name"] for i, p in enumerate(self.players)}
         self.seed = int(game_seed(game))
 
+    def _set_rules(self, game: dict) -> None:
+        """The game's optional rules as the engine plays them: canonical (``TitleSpec.canonical_rules``: 1822's
+        No Removals / Single Stack without 1822+ do nothing in Ruby either, and the policy trained without them)."""
+        from rl18xx.agent.alphazero.titles import title_spec
+
+        rules = [str(r) for r in (game.get("settings") or {}).get("optional_rules") or []]
+        self.optional_rules = tuple(title_spec(self.title).canonical_rules(rules)) if rules else ()
+
     def user_id(self, seat: int):
         """The site user id of seat ``seat`` (1-based)."""
         return self.players[int(seat) - 1]["id"]
+
+    def seat_of(self, engine_id) -> int:
+        """The seat (1-based) of an engine player id."""
+        return int(engine_id) - self.base
 
     def _reset(self) -> None:
         self._keys: list = []
@@ -128,9 +172,9 @@ class TitledGame:
     def _new_game(self):
         from rl18xx.agent.alphazero.generic_data import new_engine_game
 
-        # Seats are "Player N" as in every engine game the model saw.
-        players = {i: f"Player {i}" for i in range(1, self.num_players + 1)}
-        return new_engine_game(self.title, players, (), self.seed)
+        # Seats are "Player N" as in every engine game the model saw (ids from 1, the 1822 family's from 1001).
+        players = {self.base + i: f"Player {i}" for i in range(1, self.num_players + 1)}
+        return new_engine_game(self.title, players, self.optional_rules, self.seed)
 
     def _filtered(self, game: dict) -> list:
         """The site's actions as Ruby processes them, players as seats."""
@@ -142,7 +186,7 @@ class TitledGame:
                 seat = self.player_mapping.get(action.get("entity"))
                 if seat is None:
                     raise UnsupportedGame(f"action {action.get('id')}: {action.get('entity')} is not a player")
-                action["entity"] = action["user"] = seat
+                action["entity"] = action["user"] = self.base + seat
             out.append(action)
         return out
 
@@ -207,6 +251,16 @@ class TitledGame:
         ``("company", sym)``; None for nobody (a finished game)."""
         if self.raw is None or self.raw.finished:
             return None
+        if self.title != "1867":
+            # The 1822 family: the round's active entity ("player:1001", "corp:LNWR", "company:P1"); a private's
+            # ability used on its corporation's turn still names the corporation, as Ruby's current entity does.
+            entity = str(self.raw.round.active_entity_id_str or "")
+            kind, _, ident = entity.partition(":")
+            if not ident:
+                return None
+            if kind == "player":
+                return "player", self.seat_of(ident)
+            return ("company" if kind == "company" else "corporation"), ident
         offers = self.raw.g1867_step_offers()
         if not offers:
             return None
@@ -217,10 +271,29 @@ class TitledGame:
             return "player", int(entity)
         return "corporation", entity
 
+    def acting_seat(self) -> Optional[int]:
+        """The 1822 family: the seat of the player who decides the current move (``g1822_acting_player``, Ruby's
+        ``active_players``: a corporation's president, a private's owner, ...); None for nobody."""
+        if self.raw is None or self.raw.finished:
+            return None
+        player = self.raw.g1822_acting_player()
+        return None if player is None else self.seat_of(player)
+
+    def owner_seat(self, corporation: str) -> Optional[int]:
+        """The seat of ``corporation``'s president (None: none, or no such corporation)."""
+        try:
+            owner = str(self.raw.corporation_by_id(str(corporation)).owner_id_str or "")
+        except Exception:  # noqa: BLE001 -- not a corporation
+            return None
+        kind, _, ident = owner.partition(":")
+        return self.seat_of(ident) if kind == "player" and ident.isdigit() else None
+
     def step(self) -> Optional[str]:
         """The engine's step kind for the acting entity (``HomeToken``, ``PostMergerShares``, ...)."""
         if self.raw is None or self.raw.finished:
             return None
+        if self.title != "1867":
+            return str(self.raw.active_step_type() or "") or None
         offers = self.raw.g1867_step_offers()
         return str(offers[0][0]) if offers else None
 
@@ -235,7 +308,7 @@ def to_site_action(action: dict, live: TitledGame) -> dict:
     site sets itself (it numbers the action and adds its auto actions)."""
     out = {k: v for k, v in action.items() if k not in SITE_FIELDS}
     if out.get("entity_type") == "player":
-        out["entity"] = live.user_id(int(out["entity"]))
+        out["entity"] = live.user_id(live.seat_of(out["entity"]))
     return out
 
 
@@ -308,8 +381,12 @@ class TitledPolicy:
 
     # ------------------------------------------------------------------ choice
     def _ruby_safe(self, raw, legal) -> np.ndarray:
-        """Per legal row, whether Ruby HEAD can go on after it (module docstring): False for a MajorTrainless
-        choice into Ruby's stale-operator dead end (unless every move is one)."""
+        """Per legal row, whether Ruby HEAD can go on after it (module docstring): 1867, False for a MajorTrainless
+        choice into Ruby's stale-operator dead end (unless every move is one). The 1822 family: every row (its
+        generator already refuses the moves Ruby raises on; a position whose every way on does is Ruby's dead end,
+        where the bots stop)."""
+        if self.title != "1867":
+            return np.ones(len(legal), dtype=bool)
         safe = np.array(
             [
                 not (w.get("type") == "choose" and raw.g1867_ruby_dead_end_choice(str(w.get("entity"))))
@@ -321,9 +398,9 @@ class TitledPolicy:
     def _keep_back(self, raw, legal, k: int, price):
         """``(k, price)`` with an auction bid keeping $5 back once every other player is below $5 (Ruby HEAD's
         SingleItemAuction crashes when a lot comes up that nobody can bid on): the bid lowered on its grid, or a
-        pass when it can't be."""
+        pass when it can't be. 1867 only (the 1822 family's bid boxes have no such crash)."""
         wire = legal.wires[k]
-        if wire.get("type") != "bid" or "company" not in wire or price is None:
+        if self.title != "1867" or wire.get("type") != "bid" or "company" not in wire or price is None:
             return k, price
         cash = {int(p.id): int(p.cash) for p in raw.players}
         me = int(wire["entity"])
@@ -417,6 +494,23 @@ class TitledPolicy:
             "visits": int(readouts),
         }
 
+    @staticmethod
+    def _check_own_trade(live: TitledGame, wire: dict, seat: int) -> None:
+        """Raise :class:`AutoplayError` when the chosen move buys a train from another player's corporation: the
+        bots never trade across players (the generators' restriction), but the 1822 family's generator falls back
+        to Ruby's full set where the restricted one has no move (seen in generated 1822CA positions)."""
+        if live.title == "1867" or wire.get("type") != "buy_train" or not wire.get("train"):
+            return
+        _, owner = live.raw.g1822_train_info(str(wire["train"]))
+        if owner in ("", "depot"):
+            return
+        president = live.owner_seat(owner)
+        if president is not None and president != seat:
+            raise AutoplayError(
+                f"The move chosen buys {owner}'s train {wire['train']} from {live.names.get(president, president)}'s "
+                "corporation: the bots don't trade with other players, so they stop here."
+            )
+
     # -------------------------------------------------------------------- move
     def move(self, live: TitledGame, site, seats) -> dict:
         """The model's move for one of ``seats`` (1-based, the site's order) where the site's engine waits for a
@@ -440,13 +534,22 @@ class TitledPolicy:
             raise AutoplayError("The engine has the game over while the site doesn't.")
         site_entity = ("player", seat) if site.entity_type == "player" else (site.entity_type, str(site.entity_id))
         engine = live.acting()
-        # Ruby's view can name a player with no actions of their own while the step's move is another entity's:
-        # 1867's HomeToken step waits for the Stock Round's player (``active_entities``) while the won minor places
-        # its home token (``pending_entity``), and that player posts it. The same step on both sides is agreement.
-        for_entity = (
-            engine is not None and site_entity[0] == "player" and not site.actions and live.step() == site.step
-        )
-        if engine != site_entity and not for_entity:
+        if live.title == "1867":
+            # Ruby's view can name a player with no actions of their own while the step's move is another
+            # entity's: 1867's HomeToken step waits for the Stock Round's player (``active_entities``) while the won
+            # minor places its home token (``pending_entity``), and that player posts it. The same step on both
+            # sides is agreement.
+            agree = engine == site_entity or (
+                engine is not None and site_entity[0] == "player" and not site.actions and live.step() == site.step
+            )
+        else:
+            # The 1822 family: the same player decides (``g1822_acting_player``, Ruby's ``active_players``) and, on
+            # a corporation's turn, the same corporation moves. A private acting on its owner's behalf may be named
+            # either way round, so only corporations are compared.
+            agree = live.acting_seat() == seat and (
+                engine is None or "corporation" not in (engine[0], site_entity[0]) or engine == site_entity
+            )
+        if not agree:
             moving = live.describe_entity(*engine) if engine else "nobody"
             raise AutoplayError(
                 f"The site's engine waits for {live.describe_entity(*site_entity)} ({site.step or '?'}) but ours has "
@@ -455,10 +558,16 @@ class TitledPolicy:
         raw = live.raw
         legal = self.play.legal(raw)
         if len(legal) == 0:
+            if live.title != "1867" and raw.g1822_ruby_dead_end():
+                raise AutoplayError(
+                    f"{live.describe_entity(*engine)} ({site.step or '?'}) has no way on that Ruby can process "
+                    "either (one of its 1822 dead ends): the game can't continue from here."
+                )
             raise AutoplayError(
                 f"Our engine has no legal move for {live.describe_entity(*engine)} ({site.step or '?'})."
             )
         choice = self.choose(raw, legal, key=(live.game_id, live.seed))
+        self._check_own_trade(live, legal.wires[choice["k"]], seat)
         after = raw.pickle_clone()
         before = len(raw.raw_actions)
         self.play.apply(after, legal, choice["k"], choice["price"])
