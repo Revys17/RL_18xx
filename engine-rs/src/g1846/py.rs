@@ -105,6 +105,11 @@ impl BaseGame {
                     "tr": c.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
                     "shares": shares,
                     "abilities": abilities,
+                    // Ruby `share_holders` (insertion order, zero entries kept)
+                    "holders": st.shares.holders.get(sym).map(|h| h.iter().map(|(o, p)| json!([o.0, p])).collect::<Vec<_>>())
+                        .unwrap_or_default(),
+                    // [price, the place in the cell's stack]
+                    "cell": cs.price.map(|at| json!([st.market.cell(at).map_or(0, |c| c.price), st.market.arrival_index(sym, at)])),
                 }),
             );
         }
@@ -305,6 +310,15 @@ impl BaseGame {
             return Vec::new();
         }
         self.g1846_draft_available()
+    }
+
+    /// Where the game left Ruby (a dead end the engine went on from by the
+    /// printed rules), None while Ruby can follow it: the port log lists the
+    /// cases (the stock round: a corporation closing in it can leave Ruby's
+    /// round with no active step). The draft's overspend Ruby raises on is
+    /// refused (and never generated), so it never gets here.
+    fn g1846_ruby_dead_end(&self) -> Option<String> {
+        self.g1846.as_ref()?.ruby_dead_end.clone()
     }
 
     /// Player value (Ruby `Player#value`) by player id.

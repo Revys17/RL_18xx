@@ -169,10 +169,10 @@ fn refused_actions_change_nothing() {
     // a pass before the last company
     assert!(g.g1846_process_action(&Action::Pass { entity_id: pid.to_string() }).is_err());
     assert_eq!(g.g1846_snapshot_value().unwrap(), before);
-    // the stock round is not ported yet
+    // the stock round waits on seat 1: another player's pass is refused
     play_draft(&mut g, 0);
     let before = g.g1846_snapshot_value().unwrap();
-    assert!(g.g1846_process_action(&Action::Pass { entity_id: "1".into() }).is_err());
+    assert!(g.g1846_process_action(&Action::Pass { entity_id: "2".into() }).is_err());
     assert_eq!(g.g1846_snapshot_value().unwrap(), before);
 }
 

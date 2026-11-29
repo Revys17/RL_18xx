@@ -82,7 +82,12 @@ def diff_states(rs: dict, rb: dict, rules: list[str]) -> list[str]:
         a, b = rs.get(f), rb.get(f)
         if f in ("corps", "minors", "draft", "removed_corps") and isinstance(a, dict) and isinstance(b, dict):
             for k in sorted(set(a) | set(b)):
-                if a.get(k) != b.get(k):
+                ak, bk = a.get(k), b.get(k)
+                if f == "corps" and isinstance(ak, dict) and isinstance(bk, dict):
+                    # (the fields Ruby's setup rows have; the snapshot's later fields — the stock round's
+                    # `holders` and `cell` — are scripts/ruby_diff.py's)
+                    ak = {x: ak.get(x) for x in bk}
+                if ak != bk:
                     out.append(f"{f}.{k}: rs={json.dumps(a.get(k))[:220]} rb={json.dumps(b.get(k))[:220]}")
         elif a != b:
             out.append(f"{f}: rs={json.dumps(a)[:220]} rb={json.dumps(b)[:220]}")

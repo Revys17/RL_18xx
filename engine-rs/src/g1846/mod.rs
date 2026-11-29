@@ -27,13 +27,17 @@
 //! constants per title, [`family::Variant`] names the subclasses that
 //! override methods (only base 1846 exists today).
 //!
-//! Status (the foundation stage): data, setup and seeding as Ruby's (the
-//! deck shuffle before `Game#setup`, the removal draws, the GREEN group, the
-//! minors' trains and tokens), the round sequence and every round's step
-//! list, and the draft (`DraftDistribution`, the blind picks and the
-//! last-company pass rule). The other steps are declared with their Ruby
-//! action lists and refuse to process ("not ported yet") until their stage
-//! lands.
+//! Status: data, setup and seeding as Ruby's (the deck shuffle before
+//! `Game#setup`, the removal draws, the GREEN group, the minors' trains and
+//! tokens), the round sequence and every round's step list, the draft
+//! (`DraftDistribution`, the blind picks and the last-company pass rule;
+//! the foundation stage), and the stock round (`stock.rs`, on the share
+//! pool's operations in `corp.rs`: par, buys from the treasury and the
+//! pool, block sales, the receivership certificate buy, the market's
+//! moves, the close cell) with the operating round's start (the privates'
+//! payout, the operating order, the Steamboat's hold). The operating
+//! round's steps are declared with their Ruby action lists and refuse to
+//! process ("not ported yet") until their stage lands.
 
 pub mod abilities;
 pub mod corp;
@@ -42,6 +46,9 @@ pub mod family;
 pub mod market;
 pub mod py;
 pub mod shares;
+pub mod stock;
+#[cfg(test)]
+mod stock_tests;
 pub mod tokens;
 #[cfg(test)]
 mod tests;
@@ -58,6 +65,7 @@ use crate::game::BaseGame;
 pub use draft::DraftSt;
 use market::Market;
 use shares::SharePool;
+pub use stock::StockSt;
 
 pub fn err<T>(msg: impl Into<String>) -> Result<T, GameError> {
     Err(GameError::new(msg.into()))
@@ -247,6 +255,14 @@ pub struct RoundSt {
     pub pass_order: Vec<u32>,
     /// DraftDistribution's state.
     pub draft: DraftSt,
+    /// BuySellParShares' round state.
+    #[serde(default)]
+    pub stock: StockSt,
+    /// The Steamboat's OR-start assignment is settled for this operating
+    /// round (its `count_per_or` abilities used: the operating round's
+    /// stage sets it).
+    #[serde(default)]
+    pub steamboat_done: bool,
 }
 
 impl RoundSt {
@@ -264,6 +280,8 @@ impl RoundSt {
             last_to_act: None,
             pass_order: Vec::new(),
             draft: DraftSt::default(),
+            stock: StockSt::default(),
+            steamboat_done: false,
         }
     }
 
@@ -353,6 +371,11 @@ pub struct G1846State {
     pub game_end_reason: Option<String>,
     /// Ruby `@final_turn`.
     pub final_turn: Option<u32>,
+    /// Set when an action took the game where Ruby cannot follow and the
+    /// engine went on by the printed rules (the port log lists each case):
+    /// what happened, at which move.
+    #[serde(default)]
+    pub ruby_dead_end: Option<String>,
     /// The live round.
     pub round: RoundSt,
 }
@@ -632,6 +655,7 @@ impl BaseGame {
             game_end_trigger: None,
             game_end_reason: None,
             final_turn: None,
+            ruby_dead_end: None,
             round: RoundSt::new(RoundKind::Draft, 1, draft_entities),
         };
         self.g1846 = Some(Box::new(state));
@@ -856,6 +880,7 @@ impl BaseGame {
         self.g1846_step_process(i, &ent, action)?;
         self.g1846_skip_steps();
         self.g1846_after_process();
+        self.g1846_action_processed(action);
         // process_single_action: game_end_check (an immediate end), then the
         // round loop.
         let trigger = self.g1846_game_end_check();
@@ -937,6 +962,8 @@ impl BaseGame {
             // Engine::Step::DiscardTrain: while a corporation is over its
             // train limit (none can be before the operating round's stage)
             Step::DiscardTrain => false,
+            // G1846::Step::Assign#active?: `blocking_for_steamboat? || super`
+            Step::Assign => self.g1846_blocking_for_steamboat() || !r.passed[i],
             _ => !r.passed[i],
         }
     }
@@ -944,11 +971,11 @@ impl BaseGame {
     /// Ruby `step.blocks?`.
     pub(crate) fn g1846_step_blocks(&self, i: usize) -> bool {
         match self.r46().steps[i] {
-            // Bankrupt, Assign (but for the Steamboat at an OR's start),
-            // SpecialToken, SpecialTrack, the first BuyCompany, IssueShares:
-            // not blocking (their stages port the exceptions)
+            // G1846::Step::Assign#blocks?: `blocking_for_steamboat?`
+            Step::Assign => self.g1846_blocking_for_steamboat(),
+            // Bankrupt, SpecialToken, SpecialTrack, the first BuyCompany,
+            // IssueShares: not blocking (their stages port the exceptions)
             Step::Bankrupt
-            | Step::Assign
             | Step::SpecialToken
             | Step::SpecialTrack
             | Step::BuyCompany
@@ -957,8 +984,12 @@ impl BaseGame {
         }
     }
 
-    /// Ruby `step.current_entity` (`active_entities[0]`).
-    pub(crate) fn g1846_step_current_entity(&self, _i: usize) -> Option<Ent> {
+    /// Ruby `step.current_entity` (`active_entities[0]`): the Steamboat
+    /// while it holds the operating round's start, else the round's entity.
+    pub(crate) fn g1846_step_current_entity(&self, i: usize) -> Option<Ent> {
+        if self.r46().steps[i] == Step::Assign && self.g1846_blocking_for_steamboat() {
+            return Some(Ent::Company(stock::STEAMBOAT.to_string()));
+        }
         self.g1846_round_entity()
     }
 
@@ -993,6 +1024,19 @@ impl BaseGame {
         let step = self.r46().steps[i];
         match step {
             Step::DraftDistribution => self.g1846_draft_actions(ent),
+            Step::BuySellParShares => self.g1846_bsps_actions(ent),
+            // Engine::Step::Assign: a company with a usable assign ability
+            // (none in a stock round: the Steamboat's player abilities are
+            // `or_start`, the others' need a corporation owner and its turn);
+            // G1846's: `assign` and `pass` for the Steamboat while it holds
+            // the operating round's start (processing: that round's stage)
+            Step::Assign => {
+                if self.g1846_blocking_for_steamboat() && self.g1846_step_current_entity(i).as_ref() == Some(ent) {
+                    vec!["assign", "pass"]
+                } else {
+                    Vec::new()
+                }
+            }
             // Not ported yet: the current entity's declared actions (so the
             // round blocks where Ruby's does), nothing for the non-blocking
             // steps.
@@ -1010,7 +1054,17 @@ impl BaseGame {
     fn g1846_step_process(&mut self, i: usize, ent: &Ent, action: &Action) -> Result<(), GameError> {
         match self.r46().steps[i] {
             Step::DraftDistribution => self.g1846_draft_process(ent, action),
+            Step::BuySellParShares => self.g1846_bsps_process(ent, action),
             s => err(format!("1846: {} is not ported yet", s.ruby_name())),
+        }
+    }
+
+    /// Ruby `step.skip!` (default: `pass!`; BuySellParShares' passes the
+    /// player too: "has no valid actions and passes").
+    fn g1846_step_skip(&mut self, i: usize) {
+        match self.r46().steps[i] {
+            Step::BuySellParShares => self.g1846_bsps_pass(),
+            _ => self.r46m().passed[i] = true,
         }
     }
 
@@ -1023,8 +1077,7 @@ impl BaseGame {
             if self.g1846_step_blocking(i) {
                 break;
             }
-            // step.skip! (default pass!)
-            self.r46m().passed[i] = true;
+            self.g1846_step_skip(i);
         }
     }
 
@@ -1032,16 +1085,23 @@ impl BaseGame {
     /// Round::Stock moves to the next player once no step is active).
     fn g1846_after_process(&mut self) {
         if self.r46().kind == RoundKind::Stock && self.g1846_active_step().is_none() {
-            // Round::Stock#next_entity! (the stock round's stage ports it)
+            self.g1846_stock_next_entity();
         }
     }
 
     /// Ruby `@round.setup` (finalize_round_setup).
     pub(crate) fn g1846_round_setup(&mut self) {
-        // Round::Stock#setup: skip_steps; next_entity! unless active_step
-        // (the stock round's stage ports next_entity!). Round::Draft and the
-        // operating round: skip_steps.
-        self.g1846_skip_steps();
+        match self.r46().kind {
+            // Round::Stock#setup: skip_steps; next_entity! unless active_step
+            RoundKind::Stock => {
+                self.g1846_skip_steps();
+                if self.g1846_active_step().is_none() {
+                    self.g1846_stock_next_entity();
+                }
+            }
+            RoundKind::Operating => self.g1846_operating_setup(),
+            RoundKind::Draft => self.g1846_skip_steps(),
+        }
     }
 
     /// Whether the live round is finished (Ruby `@round.finished?`).
@@ -1145,15 +1205,10 @@ impl BaseGame {
 
     fn g1846_new_operating_round(&mut self, round_num: u8) {
         self.g46m().round_counter += 1;
-        let order = self.g1846_operating_order();
+        // operating_round(round_num) sets @round_num before the round reads
+        // operating_order
+        let order = self.g1846_operating_order_for(round_num);
         self.g46m().round = RoundSt::new(RoundKind::Operating, round_num, order);
-    }
-
-    /// G1846#operating_order: the floated minors, then the floated
-    /// corporations (by price; ascending in OR 1.1). The operating round's
-    /// stage ports the order; the foundation lists the floated minors.
-    pub(crate) fn g1846_operating_order(&self) -> Vec<String> {
-        self.g46().minors.iter().filter(|m| self.corporations[self.g1846_ci(m)].floated).cloned().collect()
     }
 
     /// Mirror the live round into the shared `Round` / `round_state` so
