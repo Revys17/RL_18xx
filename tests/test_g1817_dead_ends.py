@@ -10,6 +10,11 @@ refuses the action that leads Ruby into the dead end, and its generator no longe
   Ruby accepts the bid and leaves J's home token pending with no hex (HomeToken waits for a place_token that every
   hex refuses: the game cannot go on). The printed rules (5.5): "A new company IPO may not occur if there are no
   open city locations to place a starting station marker".
+* acquire_bid_out_of_auction_3p (a walk of scripts/g1817_fuzz.py --pick ma, seed 503, cut where player 3 has just
+  passed in the acquisition auction of Bess): the last action is player 3's bid of $10 for Bess. Ruby's Acquire takes
+  a bid from anyone; with two bidders left, its `active_entities` then raises (NoMethodError: the highest bidder is
+  not among the active bidders). The printed rules: a player who passed is out of the auction. The engine refuses
+  the bid, and neither the generator nor the out-of-turn moves offer one by player 3.
 """
 
 from __future__ import annotations
@@ -60,6 +65,28 @@ def test_ipo_without_open_city_is_refused():
     assert not [m for m in moves if m["wire"]["type"] == "bid"]
     assert any(m["wire"]["type"] == "pass" for m in moves)
     for m in moves:
+        w = dict(m["wire"])
+        w["id"] = len(game["actions"])
+        g.pickle_clone().process_action(w)
+
+
+def test_acquisition_bid_out_of_the_auction_is_refused():
+    game = _load("acquire_bid_out_of_auction_3p")
+    last = game["actions"][-1]
+    assert last["type"] == "bid" and last["entity"] == 3 and last["corporation"] == "Bess"
+    g = _replay(game, len(game["actions"]) - 1)
+    snap = json.loads(g.g1817_snapshot())
+    assert snap["round"] == "Acquisition" and snap["step"] == "Acquire"
+    assert game["actions"][-2] == {"entity": 3, "entity_type": "player", "type": "pass", "id": 94}
+    with pytest.raises(BaseException, match="Player 3 is out of the auction for Bess"):
+        g.process_action(dict(last))
+    assert json.loads(g.g1817_snapshot()) == snap
+    # the two bidders left bid on (the acting one in the generator's moves, the other out of turn); player 3 doesn't
+    moves = json.loads(g.g1817_legal_moves_json("rules"))
+    others = json.loads(g.g1817_out_of_turn_moves_json("rules"))
+    bidders = {m["wire"]["entity"] for m in moves + others if m["wire"]["type"] == "bid"}
+    assert len(bidders) == 2 and 3 not in bidders
+    for m in moves + others:
         w = dict(m["wire"])
         w["id"] = len(game["actions"])
         g.pickle_clone().process_action(w)
