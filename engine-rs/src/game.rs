@@ -328,6 +328,11 @@ pub struct BaseGame {
     /// every 1817 branch in shared code keys off it, so the other titles
     /// never take them (docs/RUST_PORT_1817_1871_1846.md, "Port log").
     pub(crate) g1817: Option<Box<crate::g1817::G1817State>>,
+    /// 1846-family state (the step machine, the share pool, the market, the
+    /// draft). `Some` exactly for titles with `g1846::family::family_of`;
+    /// every 1846 branch in shared code keys off it, so the other titles
+    /// never take them (docs/RUST_PORT_1817_1871_1846.md, "Port log (1846)").
+    pub(crate) g1846: Option<Box<crate::g1846::G1846State>>,
     /// Site mode (docs/SITE_ENGINE_RS.md §4.2): the site's house rules where the RL engine deliberately differs
     /// from Ruby (player-to-player private purchases; train purchases from other players' corporations, and Ruby's
     /// Buy Trains step staying open while they hold trains). A runtime flag like `no_buyback_rule`, default false,
@@ -633,6 +638,7 @@ impl BaseGame {
             pending_force_next_entity: self.pending_force_next_entity,
             g1822: self.g1822.clone(),
             g1817: self.g1817.clone(),
+            g1846: self.g1846.clone(),
             site_rules: self.site_rules,
             site: self.site.clone(),
         }
@@ -654,6 +660,10 @@ impl BaseGame {
         // 1817-family games likewise (crate::g1817).
         if self.g1817.is_some() {
             return self.g1817_process_action(action);
+        }
+        // 1846-family games likewise (crate::g1846).
+        if self.g1846.is_some() {
+            return self.g1846_process_action(action);
         }
 
         // Structural dispatch gate — Python `BaseRound.process_action`'s step
@@ -2068,6 +2078,9 @@ impl BaseGame {
         if self.g1817.is_some() {
             return self.g1817_results();
         }
+        if self.g1846.is_some() {
+            return self.g1846_results();
+        }
         let mut loan_adjusted: HashMap<String, i32> = HashMap::new();
         for corp in &self.corporations {
             if corp.loans == 0 || corp.closed {
@@ -3066,6 +3079,7 @@ impl BaseGame {
             pending_force_next_entity: false,
             g1822: None,
             g1817: None,
+            g1846: None,
             site_rules: false,
             site: None,
         };
@@ -3077,6 +3091,11 @@ impl BaseGame {
         if crate::g1817::family::family_of(title.name()).is_some() {
             game.g1817_setup(seed.unwrap_or(0));
             game.g1817_sync_round_view();
+            return game;
+        }
+        if crate::g1846::family::family_of(title.name()).is_some() {
+            game.g1846_setup(seed.unwrap_or(0));
+            game.g1846_sync_round_view();
             return game;
         }
         game.setup_national();
@@ -3162,6 +3181,11 @@ impl BaseGame {
                     "{title}: unsupported player count {n}"
                 )));
             }
+        }
+        // 1846 family: Ruby's PLAYER_RANGE (1846: 3-5) and MUTEX_RULES.
+        if let Some(f) = crate::g1846::family::family_of(t.name()) {
+            crate::g1846::family::check_construction(f, player_ids.len(), &optional_rules)
+                .map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(e))?;
         }
         if t.is_g1822_family() {
             let n = player_ids.len() as u8;
