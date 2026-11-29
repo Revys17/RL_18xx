@@ -2704,9 +2704,11 @@ departures whose rollouts were clear, FPU 0.2 avoided 4 of the 6 bad ones and ke
 played the policy's move at all 9. Head-to-head, bot vs bot, FPU 0.2 is no different: .506 +- .039 vs the old search
 (4p 2v2, 162 games, 11.4 h; `~/longrun/experiments/g1867_search_1v3_20261128/`, `logs/eval/g1867_search_u2000/1v3_fpu2`).
 The departures it avoids are few, and the bots' own play may never punish them. So the test is the user's games: game
-38 (6 players, the user vs five FPU 0.2 bots) went to Bot 4 (7,353), the user second (5,736). A 1v3 of u1200 alone vs
-three searched u2000 runs in the same directory (lone u2000 vs three u1200, both policy-only: .378 +- .024, fair .25).
-Switch / rollback (to FPU at the parent):
+38 (6 players, the user vs five FPU 0.2 bots) went to Bot 4 (7,353), the user second (5,736). From the user's seat --
+one alone against three bots -- the searched bots are far stronger than the earlier ones bot vs bot: u1200 (the bots
+before 2026-11-28) alone vs three searched u2000 (FPU at the parent) scores .069 +- .020 (fair .25, 160 games); lone
+u2000 vs three u1200, both policy-only, .378 +- .024; lone u600 vs three u2000, policy-only, .122 +- .016. So what made
+them easier for the user is something other bots don't exploit. Switch / rollback (to FPU at the parent):
 `~/longrun/experiments/bots_1867fpu2_20261128/switch.sh apply|rollback <unit>`.
 
 ### Cost per searched move (CPU)
