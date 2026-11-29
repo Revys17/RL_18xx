@@ -349,3 +349,26 @@ is visibility only, everything else is behind the `site` feature (the python bui
   run (`routes.routerOnly`).
 - **Training session**: the three outside edits of §2 (E1 6276aa7, E2 55b2066, E3 in 5897a0e / ce44d3e); no rules
   change; the pins unchanged.
+
+## 11. After package C's parity (2026-11-29)
+
+Package C (living-board `rust-1817`, `test/rust/parity.cjs --title 1817` against the site's Opal snapshot over the 5
+fixtures) found the board drew no laid track on Rust pages: 1817's `Hex#lay` names a laid tile by its definition
+(`tile.name` "6") and the instance by `tile.id` ("6-0"), and the snapshot's `hexes[h].k` read the instance form from
+`tile.name`, so every laid tile was keyed as its hex's preprinted drawing ("H9@2" for "6@2": no such drawing in the
+title pack). The key (`key.rs`) was right.
+
+| Commit | File | Function | Edit |
+|---|---|---|---|
+| 2a60d41 | `engine-rs/src/site/g1817/view.rs` (inside `src/site`) | `hex_states` | a laid tile (`g1817::track::tile_laid`) keyed by its instance id's name (`tile_name(tile.id)`, else `tile.name`); a hex not laid on as before |
+| 2a60d41 | `engine-rs/src/site/g1817/view.rs` | `step_label` | Ruby's descriptions: the stock round's "Buy or Sell Shares" (Base `SELL_BUY_ORDER :sell_buy_or_buy_sell`; was "Buy and Sell Shares"), the Loan step's "Take Loans" unless it may pay off (`G1817::Step::Loan#description`; was always "Payoff Loans") |
+| 2a60d41 | `engine-rs/src/site/g1817/tests.rs` | `laid_tiles_are_keyed_by_their_supply_name` | new test: every hex's key on the 5 fixtures' last positions |
+
+No edit outside `src/site`; no rules change. The gate at 2a60d41: `cargo test --release --no-default-features --features
+site` 367 passed, 0 failed, 14 ignored (the new test with them); `--features python` 308 passed, 0 failed, 11 ignored (the
+1830, 1867, 1822 pins and the three 1817 pins, G1's check: all ok, unchanged); the wasm32 checks (`wasm,site-titles`,
+`wasm`) and default `cargo check` clean; `pytest` not re-run (the default and python builds compile no `src/site` code:
+the wheel is ce44d3e's, as §9 says). Package: `site/build-site.sh` →
+`/tmp/claude-1000/-home-revys-workspace/252285c2-5545-52b0-bcda-165a3e4e9ceb/scratchpad/site1817/c/pkg/2a60d416bd1b`
+(engine_rs_bg.wasm 3,124,248 bytes, gzip 1,120,295; `version()` titles 1830, 1867, 1822, 1822CA, 1817). B's pin should be
+2a60d41 or later.
