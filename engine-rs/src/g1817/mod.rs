@@ -791,9 +791,14 @@ impl BaseGame {
     pub(crate) fn g1817_round_setup(&mut self) {
         match self.r17().kind {
             RoundKind::Stock => {
-                // Round::Stock#setup: skip_steps; next_entity! unless active_step
+                // Round::Stock#setup: skip_steps; next_entity! unless
+                // active_step. (The skeleton's BuySellParShares always blocks;
+                // the stock round's next_entity! / finish_round land with its
+                // stage.)
                 self.g1817_skip_steps();
             }
+            // Round::Operating / Merger / Acquisition#setup (payout_companies,
+            // start_operating, the merger round's skip; their stages).
             _ => self.g1817_skip_steps(),
         }
     }
@@ -827,6 +832,8 @@ impl BaseGame {
                     self.g1817_unpass_player(p);
                 }
             }
+            // (end_now?(end_timing) comes first in Ruby; 1817's triggers —
+            // bankruptcy, the 8-train's final set — land with their stages.)
             if self.turn >= 100 {
                 self.g1817_end_game("dnf");
                 return Ok(());
