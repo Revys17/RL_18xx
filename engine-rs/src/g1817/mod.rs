@@ -781,9 +781,11 @@ impl BaseGame {
         };
         self.r17m().acted[i] = true;
         self.g1817_step_process(i, &ent, action)?;
-        if self.r17().kind == RoundKind::Acquisition {
+        if self.r17().kind == RoundKind::Acquisition && self.g1817_acquire_reached() {
             // (Acquire#active_entities' re-checks, which Ruby makes while
-            // skip_steps asks who acts)
+            // skip_steps asks who acts — only once skip_steps gets to
+            // Acquire: while ReduceTokens, CashCrisis or DiscardTrain still
+            // blocks, as in a chain of cash crises, they wait)
             self.g1817_acq_recheck()?;
         }
         self.g1817_skip_steps();
@@ -988,6 +990,18 @@ impl BaseGame {
             Step::Conversion => self.g1817_conversion_process(i, ent, action),
             Step::Acquire => self.g1817_acquire_process(ent, action),
         }
+    }
+
+    /// Whether Ruby's `skip_steps` gets to the Acquire step (and so asks its
+    /// `active_entities`): Acquire is active, and no step before it is
+    /// active and blocking. An earlier step that is active and blocks but
+    /// has nothing to do is skipped by `skip_steps`, so it doesn't stop it.
+    fn g1817_acquire_reached(&self) -> bool {
+        let Some(ai) = self.r17().step_index(Step::Acquire) else { return false };
+        if !self.g1817_step_active(ai) {
+            return false;
+        }
+        (0..ai).all(|i| !(self.g1817_step_active(i) && self.g1817_step_blocking(i)))
     }
 
     /// Ruby `Round::Base#skip_steps`.
