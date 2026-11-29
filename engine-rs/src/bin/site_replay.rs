@@ -58,6 +58,9 @@ fn main() {
     let mut authority = false;
     let mut generate: Option<usize> = None;
     let mut generate_1822: Option<usize> = None;
+    let mut generate_1817: Option<usize> = None;
+    let mut interject: f64 = 0.0;
+    let mut players_arg: Option<usize> = None;
     let mut rules_policy = false;
     let mut restricted_check = false;
     let mut gen_seed: u64 = 1;
@@ -97,6 +100,18 @@ fn main() {
                 generate_1822 = argv.get(i + 1).and_then(|x| x.parse::<usize>().ok());
                 i += 1;
             }
+            "--generate-1817" => {
+                generate_1817 = argv.get(i + 1).and_then(|x| x.parse::<usize>().ok());
+                i += 1;
+            }
+            "--interject" => {
+                interject = argv.get(i + 1).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+                i += 1;
+            }
+            "--players" => {
+                players_arg = argv.get(i + 1).and_then(|x| x.parse::<usize>().ok());
+                i += 1;
+            }
             "--rules-policy" => rules_policy = true,
             "--restricted-check" => restricted_check = true,
             "--generate" => {
@@ -126,6 +141,44 @@ fn main() {
             a => inputs.push(a.to_string()),
         }
         i += 1;
+    }
+    if restricted_check && only_title.as_deref() == Some("1817") {
+        // docs/SITE_ENGINE_RS_1817.md: the menus against the RESTRICTED set at every position, the moves out of turn,
+        // the cross-player deals left out
+        let mut r = engine_rs::site::g1817::check::Report::default();
+        for f in corpus_files(&inputs) {
+            let data: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            if data.get("title").and_then(Value::as_str) != Some("1817") {
+                continue;
+            }
+            if let Err(e) = engine_rs::site::g1817::check::check_game(&f.display().to_string(), &data, &mut r) {
+                println!("{}: {e}", f.display());
+            }
+        }
+        println!("{}", r.json());
+        return;
+    }
+    if let Some(n) = generate_1817 {
+        // docs/SITE_ENGINE_RS_1817.md: generated 1817 games (3-6 players in turn, every subset of the four rules)
+        let out = gen_out.clone().unwrap_or_else(|| ".".into());
+        std::fs::create_dir_all(&out).unwrap();
+        let sets = engine_rs::site::g1817::generate::rule_sets();
+        for k in 0..n {
+            let seed = gen_seed + k as u64;
+            let players = players_arg.unwrap_or(3 + (k % 4));
+            let rules = &sets[(k / 4) % sets.len()];
+            let t0 = Instant::now();
+            let game = engine_rs::site::g1817::generate::generate(players, rules, seed, gen_moves, 0.8, rules_policy, interject);
+            let gen_ms = t0.elapsed().as_millis() as u64;
+            let replay = engine_rs::site::g1817::generate::replays(&game);
+            let mut info = game["generated"].clone();
+            if let Some(m) = info.as_object_mut() {
+                m.remove("key");
+            }
+            std::fs::write(format!("{out}/gen-1817-{seed}.json"), game.to_string()).unwrap();
+            println!("{}", json!({"seed": seed, "players": players, "ms": gen_ms, "replay": replay.err(), "info": info}));
+        }
+        return;
     }
     if restricted_check {
         let mut r = engine_rs::site::g1822::check::Report::default();

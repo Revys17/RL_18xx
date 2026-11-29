@@ -165,6 +165,9 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
     if g.game.g1822.is_some() {
         return super::g1822::menu::menu(g, pid);
     }
+    if g.game.g1817.is_some() {
+        return super::g1817::menu::menu(g, pid);
+    }
     if g.game.title == "1867" {
         return super::g1867::menu::menu(g, pid);
     }
@@ -1072,6 +1075,9 @@ pub fn tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Result<Va
     if g.game.g1822.is_some() {
         return super::g1822::menu::tile_options(g, hex, via);
     }
+    if g.game.g1817.is_some() {
+        return super::g1817::menu::tile_options(g, hex, via);
+    }
     if g.game.title == "1867" {
         return super::g1867::menu::tile_options(g, hex);
     }
@@ -1128,6 +1134,9 @@ pub fn auto_route(g: &mut SiteGame) -> Value {
     if g.game.g1822.is_some() {
         return super::g1822::menu::auto_route(g);
     }
+    if g.game.g1817.is_some() {
+        return super::g1817::menu::auto_route(g);
+    }
     if g.game.title == "1867" {
         return super::g1867::menu::auto_route(g);
     }
@@ -1176,6 +1185,9 @@ pub fn auto_route(g: &mut SiteGame) -> Value {
 pub fn legal_actions(g: &mut SiteGame) -> Value {
     if g.game.g1822.is_some() {
         return super::g1822::menu::legal_actions(g);
+    }
+    if g.game.g1817.is_some() {
+        return super::g1817::menu::legal_actions(g);
     }
     let pids = super::view::active_players(g);
     let mut out = Vec::new();
