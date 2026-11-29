@@ -240,7 +240,7 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
             out.append(f"{sym} cash rs={ca['cash']} rb={cb['cash']}")
         if title.startswith("1822") and sorted(ca["tr"]) != sorted(cb["tr"]):
             out.append(f"{sym} trains rs={ca['tr']} rb={cb['tr']}")
-    if title.startswith("1822"):
+    if title.startswith("1822") or title == "1817":
         for sym, cb in b["corps"].items():
             if sym not in a["corps"] and (cb["fl"] or cb["cash"]):
                 out.append(f"{sym} missing in rust")
@@ -360,7 +360,7 @@ def main() -> int:
         rb_files = list(ex.map(rb, paths))
 
     results = {}
-    summary = {"no_divergence": 0, "diverges": 0, "ruby_rejects": 0, "result_differs": 0}
+    summary = {"no_divergence": 0, "diverges": 0, "ruby_rejects": 0, "rust_rejects": 0, "result_differs": 0}
     for p, rbf in zip(paths, rb_files):
         game = json.load(open(p))
         title = game.get("title", args.title)
@@ -384,6 +384,7 @@ def main() -> int:
         tags = []
         if rs_exc:
             tags.append(f"rust rejects @{rs_exc['id']}: {rs_exc['exception'][:90]}")
+            summary["rust_rejects"] += 1
         if rb_exc:
             tags.append(f"ruby rejects @{rb_exc['id']}: {rb_exc['exception'][:70]}")
             summary["ruby_rejects"] += 1
@@ -410,7 +411,9 @@ def main() -> int:
             print(f"{p.stem} DIVERGES @{fid} {json.dumps(act)[:140]} | {'; '.join(d[:4])} | {' | '.join(tags)}")
         else:
             summary["no_divergence"] += 1
-            print(f"{p.stem} no divergence | {' | '.join(tags)}")
+            # (a Rust refusal ends the compared rows: the states agreed up to it)
+            label = f"no divergence before rust rejects @{rs_exc['id']}" if rs_exc else "no divergence"
+            print(f"{p.stem} {label} | {' | '.join(tags)}")
     print(summary)
     if args.results_json:
         head = subprocess.run(["git", "-C", str(ruby_repo), "rev-parse", "HEAD"], capture_output=True, text=True)
