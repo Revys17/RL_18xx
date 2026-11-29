@@ -61,3 +61,125 @@ fn menus_equal_the_restricted_set_at_every_fixture_position() {
     assert_eq!(r.oot_equal, r.oot_positions, "{j}");
     assert_eq!(r.cross_named, r.cross_positions, "{j}");
 }
+
+/// A fixture cut just before action `at` (the stored game the server holds there), replayed.
+fn cut(name: &str, at: i64) -> SiteGame {
+    let (_, mut data) = fixtures().into_iter().find(|(n, _)| n == name).unwrap();
+    let acts: Vec<Value> = data["actions"].as_array().unwrap().iter().filter(|a| a["id"].as_i64().unwrap() < at).cloned().collect();
+    data["actions"] = json!(acts);
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert!(g.stopped.is_none());
+    g
+}
+
+#[test]
+fn an_integer_choice_is_stored_as_a_number() {
+    // 15528 @304: the auction's winner chooses J's size (2 or 5 shares); a page may post the size as a string
+    let mut g = cut("15528.json", 304);
+    let stored = super::super::authority::check(&mut g, &json!({"type": "choose", "entity": 655, "entity_type": "player", "choice": "5"})).unwrap();
+    assert_eq!(stored["choice"], json!(5));
+    let stored = super::super::authority::check(&mut g, &json!({"type": "choose", "entity": 655, "entity_type": "player", "choice": 2})).unwrap();
+    assert_eq!(stored["choice"], json!(2));
+    let e = super::super::authority::check(&mut g, &json!({"type": "choose", "entity": 655, "entity_type": "player", "choice": 10})).unwrap_err();
+    assert!(e.starts_with("refused:"), "{e}");
+    // and the menu offers the sizes with what each needs
+    let m = super::super::menu::menu(&mut g, 655);
+    let sizes: Vec<i64> = m["sizeChoice"]["options"].as_array().unwrap().iter().map(|o| o["size"].as_i64().unwrap()).collect();
+    assert_eq!(sizes, [2, 5]);
+    assert_eq!(m["sizeChoice"]["options"][1]["action"]["choice"], json!(5));
+}
+
+#[test]
+fn moves_out_of_turn_are_offered_and_accepted() {
+    // 15528 @266: A&S converted; its president buys first, but Ruby's PostConversion takes any player's buy
+    let mut g = cut("15528.json", 266);
+    assert_eq!(super::active_players(&g), vec![5159]);
+    let m = super::super::menu::menu(&mut g, 655);
+    let oot = m["outOfTurn"].as_array().unwrap();
+    assert!(oot.iter().any(|x| x["type"] == "buy_shares"), "{m}");
+    let posted = json!({"type": "buy_shares", "entity": 655, "entity_type": "player", "shares": ["A&S_1"], "percent": 20});
+    let (stored, _) = g.act(&posted).unwrap();
+    assert_eq!(stored["type"], "buy_shares");
+    assert_eq!(stored["entity"], json!(655));
+}
+
+#[test]
+fn a_ruby_dead_end_is_refused_with_the_printed_rules_words() {
+    // 15528 @302: a stock round; H was started in SR1. Ruby opens an auction on it and raises at the win
+    let mut g = cut("15528.json", 302);
+    let pid = super::menu_player(&g).unwrap();
+    let e = super::super::authority::check(&mut g, &json!({"type": "bid", "entity": pid, "entity_type": "player", "corporation": "H", "price": 200})).unwrap_err();
+    assert!(e.contains("cannot be parred"), "{e}");
+}
+
+#[test]
+fn recorded_moves_and_programs_match_the_authority() {
+    // every recorded move of the fixture with programs (share pass, merger pass) through the authority, Rust's auto
+    // actions against the recorded ones; runs other than the router's are refused (the site's rule)
+    let (_, data) = fixtures().into_iter().find(|(n, _)| n == "1817_game_end_bankrupt.json").unwrap();
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    let r = super::super::authority::corpus_check(&mut g);
+    assert_eq!(r["autos"]["checked"], r["autos"]["equal"], "{}", r["autos"]);
+    assert!(r["autos"]["checked"].as_u64().unwrap() >= 50);
+    for x in r["refused"].as_array().unwrap() {
+        assert_eq!(x["action"]["type"], "run_routes", "{x}");
+    }
+}
+
+#[test]
+fn cross_player_deals_are_accepted_but_not_offered() {
+    // the first fixture position where Ruby's set has a deal the site leaves out: the menu names it, the authority
+    // takes it (an Opal page or a bot may post it)
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if !g.finished() {
+                if let Some(pid) = super::menu_player(&g) {
+                    let m = super::super::menu::menu(&mut g, pid);
+                    if m.get("othersLeftOut").is_some() {
+                        let own = super::menu::offers(&mut g, crate::title::CrossPlayerPolicy::RESTRICTED);
+                        let all = super::menu::offers(&mut g, crate::title::CrossPlayerPolicy::RULES);
+                        let deal = all.into_iter().find(|o| !own.iter().any(|x| x.action == o.action)).unwrap();
+                        let mut a = deal.action.clone();
+                        if let Some(r) = deal.m.price {
+                            a["price"] = json!(r.lo);
+                        }
+                        assert!(!m["moves"].as_array().unwrap().iter().any(|x| x["action"] == deal.action), "{name}");
+                        let stored = super::super::authority::check(&mut g, &a).unwrap_or_else(|e| panic!("{name}: {e}"));
+                        assert_eq!(stored["type"], a["type"]);
+                        return;
+                    }
+                }
+            }
+            g.process_next();
+        }
+    }
+    panic!("no fixture position with a cross-player deal");
+}
+
+#[test]
+fn passes_say_what_they_cost() {
+    // somewhere in the fixtures a pass pays interest or liquidates: the menu says so before the move
+    let mut seen = std::collections::BTreeSet::new();
+    for (_, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if !g.finished() {
+                if let Some(pid) = super::menu_player(&g) {
+                    let m = super::super::menu::menu(&mut g, pid);
+                    if let Some(c) = m.pointer("/pass/consequence") {
+                        let w = c["words"].as_str().unwrap().to_string();
+                        seen.insert(if w.contains("liquidated") { "liquidated" } else if w.contains("loan") { "loans" } else { "interest" });
+                    }
+                }
+            }
+            g.process_next();
+        }
+    }
+    assert!(seen.contains("interest"), "{seen:?}");
+}

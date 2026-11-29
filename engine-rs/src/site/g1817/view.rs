@@ -686,7 +686,8 @@ pub fn static_info(g: &SiteGame) -> Value {
         "hexes": hexes,
         "trainTypes": trains,
         "phases": phases,
-        "bankStart": Value::Null,
+        // (BANK_CASH :unlimited: the bank starts at 0 and pays the players, so it starts below 0)
+        "bankStart": fam.bank_cash - n as i32 * (fam.starting_cash)(n),
         "bankUnlimited": fam.bank_unlimited,
         "startingCash": (fam.starting_cash)(n),
         "certLimit": game.cert_limit,

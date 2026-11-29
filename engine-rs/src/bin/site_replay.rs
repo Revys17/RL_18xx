@@ -61,6 +61,9 @@ fn main() {
     let mut generate_1817: Option<usize> = None;
     let mut interject: f64 = 0.0;
     let mut players_arg: Option<usize> = None;
+    let mut router_times = false;
+    let mut steady = false;
+    let mut at_ids: Vec<i64> = Vec::new();
     let mut rules_policy = false;
     let mut restricted_check = false;
     let mut gen_seed: u64 = 1;
@@ -112,6 +115,12 @@ fn main() {
                 players_arg = argv.get(i + 1).and_then(|x| x.parse::<usize>().ok());
                 i += 1;
             }
+            "--router-times" => router_times = true,
+            "--steady" => steady = true,
+            "--at" => {
+                at_ids.extend(argv.get(i + 1).map(|x| x.split(',').filter_map(|y| y.parse::<i64>().ok()).collect::<Vec<_>>()).unwrap_or_default());
+                i += 1;
+            }
             "--rules-policy" => rules_policy = true,
             "--restricted-check" => restricted_check = true,
             "--generate" => {
@@ -142,6 +151,46 @@ fn main() {
         }
         i += 1;
     }
+    if router_times {
+        // docs/SITE_ENGINE_RS_1817.md: the router at each recorded run's position (1817): the menu (the generator, which
+        // runs the router), the auto-route (cached by the menu) and a fresh router call, in ms
+        for f in corpus_files(&inputs) {
+            let data: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            if data.get("title").and_then(Value::as_str) != Some("1817") {
+                continue;
+            }
+            let Ok(mut g) = engine_rs::site::game::SiteGame::load(&data) else { continue };
+            g.site_log = false;
+            let mut worst: Vec<(f64, i64, String, f64, f64, bool)> = Vec::new();
+            let (mut n, mut total) = (0usize, 0f64);
+            while !g.done() {
+                let next = g.raw[g.pos].clone();
+                let id = next.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let want = at_ids.is_empty() || at_ids.contains(&id);
+                if want && g.kept[g.pos] && next.get("type").and_then(Value::as_str) == Some("run_routes") && !g.finished() {
+                    let corp = next.get("entity").and_then(Value::as_str).unwrap_or("").to_string();
+                    let t0 = Instant::now();
+                    let pid = engine_rs::site::g1817::menu_player(&g);
+                    let _ = pid.map(|p| engine_rs::site::menu::menu(&mut g, p));
+                    let menu_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let t1 = Instant::now();
+                    let _ = engine_rs::site::menu::auto_route(&mut g);
+                    let auto_ms = t1.elapsed().as_secs_f64() * 1000.0;
+                    let t2 = Instant::now();
+                    let exact = engine_rs::site::g1817::router_exact(&g, &corp);
+                    let fresh_ms = t2.elapsed().as_secs_f64() * 1000.0;
+                    n += 1;
+                    total += fresh_ms;
+                    worst.push((fresh_ms, id, corp, menu_ms, auto_ms, exact));
+                }
+                g.process_next();
+            }
+            worst.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            let top: Vec<Value> = worst.iter().take(3).map(|w| json!({"id": w.1, "corp": w.2, "router_ms": w.0, "menu_ms": w.3, "auto_route_ms": w.4, "exact": w.5})).collect();
+            println!("{}", json!({"file": f.display().to_string(), "runs": n, "mean_ms": if n > 0 { total / n as f64 } else { 0.0 }, "slowest": top}));
+        }
+        return;
+    }
     if restricted_check && only_title.as_deref() == Some("1817") {
         // docs/SITE_ENGINE_RS_1817.md: the menus against the RESTRICTED set at every position, the moves out of turn,
         // the cross-player deals left out
@@ -168,7 +217,7 @@ fn main() {
             let players = players_arg.unwrap_or(3 + (k % 4));
             let rules = &sets[(k / 4) % sets.len()];
             let t0 = Instant::now();
-            let game = engine_rs::site::g1817::generate::generate(players, rules, seed, gen_moves, 0.8, rules_policy, interject);
+            let game = engine_rs::site::g1817::generate::generate_with(players, rules, seed, gen_moves, 0.8, rules_policy, interject, steady);
             let gen_ms = t0.elapsed().as_millis() as u64;
             let replay = engine_rs::site::g1817::generate::replays(&game);
             let mut info = game["generated"].clone();

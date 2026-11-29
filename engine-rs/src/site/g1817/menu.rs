@@ -103,7 +103,7 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
     let seat = g.seat(pid);
     let acting = super::menu_player(g) == Some(pid);
     // the moves Ruby takes out of turn that are this player's own (`RESTRICTED`: none crosses players)
-    let oot: Vec<Offer> = super::act::out_of_turn(g, CrossPlayerPolicy::RESTRICTED)
+    let oot: Vec<Offer> = super::act::out_of_turn_offered(g)
         .into_iter()
         .filter(|(p, _, _)| *p == pid)
         .map(|(_, m, w)| Offer { action: w, m })
@@ -126,6 +126,10 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
         return Value::Object(m);
     }
     let mine = offers(g, CrossPlayerPolicy::RESTRICTED);
+    // (the generator's run is the router's: kept for the auto-route and the check at this position, one router call)
+    if let Some(Action::RunRoutes { entity_id, routes, .. }) = mine.iter().map(|o| &o.m.action).find(|a| matches!(a, Action::RunRoutes { .. })) {
+        g.g1817.route_cache = Some((g.engine_count, entity_id.clone(), routes.clone()));
+    }
     let left_out: Vec<Offer> = if cross_player_step(step) {
         let rules = offers(g, CrossPlayerPolicy::RULES);
         rules.into_iter().filter(|o| !mine.iter().any(|x| x.action == o.action)).collect()
@@ -377,7 +381,7 @@ fn stock_parts(g: &mut SiteGame, seat: u32, mine: &[Offer], m: &mut Map<String, 
         let my = st.bids.iter().find(|b| b.player == seat).map(|b| b.price);
         m.insert(
             "corpAuction".into(),
-            json!({"phase": if st.auctioning.is_some() { "bid" } else { "open" }, "corp": st.auctioning, "corps": corps, "high": high, "mine": my,
+            json!({"phase": if st.winning_bid.is_some() { "won" } else if st.auctioning.is_some() { "bid" } else { "open" }, "corp": st.auctioning, "corps": corps, "high": high, "mine": my,
                    "bidders": st.active_bidders.iter().map(|p| g.site_id(*p)).collect::<Vec<_>>(), "cash": cash, "privates": privates,
                    "biddingPower": game.g1817_bidding_power(seat), "maxBid": game.g1817_sr_max_bid(seat), "certs": game.g1817_num_certs(seat),
                    "certLimit": game.cert_limit, "increment": game.fam17().min_bid_increment,
@@ -783,7 +787,7 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
         }
     }
     // the interest this turn: the rate fixed for the round, what is owed, the loans it would take, liquidation if unpaid
-    if !corp.is_empty() && super::started(&g.game, &corp) {
+    if !corp.is_empty() && super::started(&g.game, &corp) && g.game.r17().kind == RoundKind::Operating {
         let game = &g.game;
         let owed = game.g1817_interest_owed(&corp);
         let cash = corp_cash(game, &corp);

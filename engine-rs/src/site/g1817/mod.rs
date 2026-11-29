@@ -230,6 +230,12 @@ pub fn depot_trains(game: &BaseGame) -> Vec<(String, String)> {
     out
 }
 
+/// A fresh router call for a corporation (debugging and timings: `site_replay --router-times`): whether it reports
+/// itself exact.
+pub fn router_exact(g: &SiteGame, corp: &str) -> bool {
+    g.game.g1817_auto_routes(corp).exact
+}
+
 /// The bot API's view facts for 1817 (`authority::bot_view`, contract K12): Ruby's `bot_view` values on the position.
 pub fn bot_view(g: &mut SiteGame, mut out: Value) -> Value {
     let game = &g.game;

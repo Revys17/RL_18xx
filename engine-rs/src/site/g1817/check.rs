@@ -155,7 +155,7 @@ pub fn check_game(name: &str, data: &Value, r: &mut Report) -> Result<(), String
                 }
             }
             // the moves out of turn: each player's menu against the engine's list
-            let oot = super::act::out_of_turn(&mut g, CrossPlayerPolicy::RESTRICTED);
+            let oot = super::act::out_of_turn_offered(&mut g);
             if !oot.is_empty() {
                 r.oot_positions += 1;
                 let mut ok = true;

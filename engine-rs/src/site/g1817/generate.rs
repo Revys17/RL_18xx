@@ -21,6 +21,14 @@ pub fn rule_sets() -> Vec<Vec<&'static str>> {
 /// aren't a pass; `rules_policy`: pick from Ruby's set (else the site's menus); `interject` the chance a move out of
 /// turn is played where one is offered.
 pub fn generate(players: usize, rules: &[&str], seed: u64, max_moves: usize, busy: f64, rules_policy: bool, interject: f64) -> Value {
+    generate_with(players, rules, seed, max_moves, busy, rules_policy, interject, false)
+}
+
+/// `generate` with `steady` picks: a corporation without a train buys one when it can, a pass that liquidates is
+/// avoided when another move is open, and a dividend is paid out (longer games: every round, mergers and
+/// acquisitions, the late phases).
+#[allow(clippy::too_many_arguments)]
+pub fn generate_with(players: usize, rules: &[&str], seed: u64, max_moves: usize, busy: f64, rules_policy: bool, interject: f64, steady: bool) -> Value {
     let mut rng = StdRng::seed_from_u64(seed);
     let ps: Vec<Value> = (1..=players).map(|i| json!({"id": i, "name": format!("Player {i}")})).collect();
     let base = json!({"id": format!("gen-{seed}"), "title": "1817", "description": "generated (engine-rs)", "status": "active",
@@ -59,7 +67,7 @@ pub fn generate(players: usize, rules: &[&str], seed: u64, max_moves: usize, bus
         }
         // moves out of turn, sometimes
         if interject > 0.0 && rng.gen_bool(interject) {
-            let oot = super::act::out_of_turn(&mut g, if rules_policy { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED });
+            let oot = if rules_policy { super::act::out_of_turn(&mut g, CrossPlayerPolicy::RULES) } else { super::act::out_of_turn_offered(&mut g) };
             if !oot.is_empty() {
                 offered.clear();
                 for (p, m, w) in oot {
@@ -73,7 +81,12 @@ pub fn generate(players: usize, rules: &[&str], seed: u64, max_moves: usize, bus
             break;
         }
         let non_pass: Vec<usize> = (0..offered.len()).filter(|&i| offered[i].0["type"] != "pass").collect();
-        let mut order: Vec<usize> = if !non_pass.is_empty() && rng.gen_bool(busy) { non_pass } else { (0..offered.len()).collect() };
+        let mut order: Vec<usize> = if !non_pass.is_empty() && rng.gen_bool(busy) { non_pass.clone() } else { (0..offered.len()).collect() };
+        if steady {
+            if let Some(i) = steady_pick(&mut g, &offered, &mut rng) {
+                order = vec![i];
+            }
+        }
         let mut done = false;
         for _ in 0..order.len().min(8) {
             let k = rng.gen_range(0..order.len());
@@ -140,4 +153,90 @@ pub fn replays(game: &Value) -> Result<(), String> {
         return Err("the replayed key differs from the walk's".into());
     }
     Ok(())
+}
+
+/// The steady pick (scripts/g1817_fuzz.py `pick_steady`, simplified): companies kept alive so that walks reach the
+/// late game and the merger and acquisition rounds' decisions come up: trains bought when a corporation has none, few
+/// shorts and sales, routes run and mostly paid out, the rounds' decisions at fixed odds. None: any move.
+fn steady_pick(g: &mut SiteGame, offered: &[(Value, Option<(i32, i32, i32)>, bool, bool, Option<u32>)], rng: &mut StdRng) -> Option<usize> {
+    use crate::g1817::{RoundKind, Step};
+    let idx = |t: &str| -> Vec<usize> { (0..offered.len()).filter(|&i| offered[i].0["type"] == t).collect() };
+    let mut chance = |kind: &str, p: f64, rng: &mut StdRng| -> Option<usize> {
+        let xs = idx(kind);
+        (!xs.is_empty() && rng.gen_bool(p)).then(|| xs[rng.gen_range(0..xs.len())])
+    };
+    let pass = idx("pass").first().copied();
+    let (_, step, ent) = super::active(&g.game)?;
+    let kind = g.game.r17().kind;
+    match kind {
+        RoundKind::Auction => chance("bid", 0.45, rng).or(pass),
+        RoundKind::Stock => {
+            for k in ["choose", "place_token"] {
+                if let Some(i) = chance(k, 1.0, rng) {
+                    return Some(i);
+                }
+            }
+            if let Some(i) = chance("assign", 0.6, rng) {
+                return Some(i);
+            }
+            for (k, p) in [("bid", 0.35), ("buy_shares", 0.45), ("short", 0.03), ("sell_shares", 0.04), ("take_loan", 0.04), ("payoff_loan", 0.35)] {
+                if let Some(i) = chance(k, p, rng) {
+                    return Some(i);
+                }
+            }
+            pass
+        }
+        RoundKind::Operating => {
+            if let Some(i) = chance("run_routes", 1.0, rng) {
+                return Some(i);
+            }
+            let divs = idx("dividend");
+            if !divs.is_empty() {
+                let want = if rng.gen_bool(0.7) { "payout" } else if rng.gen_bool(0.5) { "half" } else { "withhold" };
+                return divs.iter().copied().find(|&i| offered[i].0["kind"] == want).or(divs.first().copied());
+            }
+            if let Some(i) = chance("discard_train", 1.0, rng) {
+                return Some(i);
+            }
+            if step == Step::CashCrisis {
+                return chance("sell_shares", 1.0, rng).or(chance("bankrupt", 1.0, rng));
+            }
+            let trainless = match &ent {
+                crate::g1817::Ent::Corp(c) => g.game.corp_idx.get(c.as_str()).is_some_and(|&ci| g.game.corporations[ci].trains.is_empty()),
+                _ => false,
+            };
+            let trains = idx("buy_train");
+            if !trains.is_empty() && (trainless || rng.gen_bool(0.3)) {
+                // the cheapest train on offer
+                return trains.iter().copied().min_by_key(|&i| offered[i].1.map(|r| r.0).or(offered[i].0["price"].as_i64().map(|x| x as i32)).unwrap_or(0));
+            }
+            if trainless && trains.is_empty() {
+                if let Some(i) = chance("take_loan", 1.0, rng) {
+                    return Some(i);
+                }
+            }
+            for (k, p) in [("lay_tile", 0.7), ("place_token", 0.6), ("assign", 0.3), ("payoff_loan", 0.35)] {
+                if let Some(i) = chance(k, p, rng) {
+                    return Some(i);
+                }
+            }
+            pass
+        }
+        RoundKind::Merger => {
+            for (k, p) in [("remove_token", 1.0), ("discard_train", 1.0), ("convert", 0.35), ("merge", 0.3), ("buy_shares", 0.5), ("sell_shares", 0.04), ("take_loan", 0.5)] {
+                if let Some(i) = chance(k, p, rng) {
+                    return Some(i);
+                }
+            }
+            pass
+        }
+        RoundKind::Acquisition => {
+            for (k, p) in [("remove_token", 1.0), ("discard_train", 1.0), ("merge", 1.0), ("assign", 0.3), ("bid", 0.45), ("take_loan", 0.15), ("payoff_loan", 0.6), ("sell_shares", 1.0)] {
+                if let Some(i) = chance(k, p, rng) {
+                    return Some(i);
+                }
+            }
+            pass.or_else(|| chance("bankrupt", 1.0, rng))
+        }
+    }
 }

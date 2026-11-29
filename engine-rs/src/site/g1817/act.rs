@@ -162,6 +162,25 @@ pub fn out_of_turn(g: &mut SiteGame, policy: CrossPlayerPolicy) -> Vec<(u32, Mov
         .collect()
 }
 
+/// The moves out of turn the site's menus offer (own-only): the engine's list less the passes that do nothing while
+/// an acquisition auction runs (Ruby's Acquire takes a pass from any entity: a corporation's, or a player's who isn't
+/// one of the bidders, leaves no auction; the authority still takes them).
+pub fn out_of_turn_offered(g: &mut SiteGame) -> Vec<(u32, Move, Value)> {
+    let list = out_of_turn(g, CrossPlayerPolicy::RESTRICTED);
+    let game = &g.game;
+    let auction = game.r17().kind == crate::g1817::RoundKind::Acquisition && game.ma17().auctioning.is_some() && game.ma17().offer.is_none() && game.ma17().buyer.is_none();
+    if !auction {
+        return list;
+    }
+    let bidders = game.ma17().active_bidders.clone();
+    list.into_iter()
+        .filter(|(_, m, _)| match &m.action {
+            crate::actions::Action::Pass { entity_id } => entity_id.parse::<u32>().is_ok_and(|p| bidders.contains(&p)),
+            _ => true,
+        })
+        .collect()
+}
+
 /// Check a posted move (not a run): Ok(the action to store) or Err(refused: words).
 pub fn check_move(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
     let moves = rules_moves(g);
