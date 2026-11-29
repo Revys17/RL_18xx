@@ -125,7 +125,8 @@ pub fn key(g: &mut SiteGame, last: Option<&Value>) -> Value {
                 "par": if cs.ipoed { cell.map(|x| x.price) } else { None },
                 "floated": c.floated,
                 "closed": false,
-                "ipo": if cs.ipoed { pct(&ce) } else { 0 },
+                // (Ruby `ipo_shares`: the corporation's own certificates; an unstarted one holds its 100%)
+                "ipo": pct(&ce),
                 "market": pct(&EntityId::market()),
                 "president": president,
                 "trains": c.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),

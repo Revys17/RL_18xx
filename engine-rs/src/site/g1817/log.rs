@@ -81,6 +81,25 @@ fn ent_name(game: &BaseGame, id: &str) -> String {
     }
 }
 
+/// A hex as Ruby's log names it: "H9 (Pittsburgh)".
+fn hex_desc(game: &BaseGame, hex: &str) -> String {
+    match game.fam17().location_names.iter().find(|(h, _)| *h == hex) {
+        Some((_, loc)) => format!("{hex} ({loc})"),
+        None => hex.to_string(),
+    }
+}
+
+/// "a 20% share" or "2 shares" (ShareBundle#num_presentation).
+fn num_presentation(game: &BaseGame, corp: &str, share_ids: &[String], percent: i32) -> String {
+    let n = share_ids.len().max(1);
+    let _ = (game, corp);
+    if n == 1 {
+        format!("a {percent}% share")
+    } else {
+        format!("{n} shares")
+    }
+}
+
 fn price(game: &BaseGame, corp: &str) -> Option<i32> {
     game.g1817_price(corp)
 }
@@ -158,7 +177,13 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
     let kind_before = bg.r17().kind;
     match action {
         Action::Bid { company_sym, price, .. } => {
-            out.push(format!("{who} bids {} for {}", money(*price), coname(bg, company_sym)));
+            // SelectionAuction#add_bid: the seed money the bank would provide
+            let mut s = format!("{who} bids {} for {}", money(*price), coname(bg, company_sym));
+            if bg.r17().auction.seed_money.is_some() {
+                let value = bg.g1817_co_idx(company_sym).map_or(0, |i| bg.companies[i].value);
+                s.push_str(&format!(", bank will provide {}", money((value - price).max(0))));
+            }
+            out.push(s);
         }
         Action::CorporationBid { corporation_sym, price, .. } => match kind_before {
             RoundKind::Stock if bg.r17().stock.auctioning.is_none() => out.push(format!("{who} auctions {corporation_sym} for {}", money(*price))),
@@ -203,7 +228,7 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
                 out.push(format!("{who} builds a bridge on {target}"));
             }
         }
-        Action::BuyShares { corporation_sym, percent, .. } => {
+        Action::BuyShares { corporation_sym, percent, share_indices, .. } => {
             let buyer = action.entity_id();
             let cash_b = if let Ok(p) = buyer.parse::<u32>() { bg.g1817_player_cash(p) } else { bg.corp_idx.get(buyer).map_or(0, |&ci| bg.corporations[ci].cash) };
             let cash_a = if let Ok(p) = buyer.parse::<u32>() { ag.g1817_player_cash(p) } else { ag.corp_idx.get(buyer).map_or(0, |&ci| ag.corporations[ci].cash) };
@@ -216,8 +241,12 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             } else {
                 "the Treasury"
             };
+            let _ = share_indices;
             if buyer == corporation_sym {
-                out.push(format!("{who} redeems a {percent}% share of {corporation_sym} from {from} for {}", money(cash_b - cash_a)));
+                // (a corporation's own share in the stock round: its owner named, "share_str" without the corporation)
+                let owner = bg.g1817_president(corporation_sym).map(|p| format!(" ({})", pname(bg, p))).unwrap_or_default();
+                let sr = if kind_before == RoundKind::Stock { owner } else { String::new() };
+                out.push(format!("{who}{sr} redeems a {percent}% share from {from} for {}", money(cash_b - cash_a)));
             } else {
                 out.push(format!("{who} buys a {percent}% share of {corporation_sym} from {from} for {}", money(cash_b - cash_a)));
             }
@@ -225,11 +254,13 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
         Action::SellShares { corporation_sym, percent, .. } => {
             let seller = action.entity_id();
             let got = seller.parse::<u32>().map(|p| ag.g1817_player_cash(p) - bg.g1817_player_cash(p)).unwrap_or(0);
-            out.push(format!("{who} sells {percent}% of {corporation_sym} and receives {}", money(got)));
+            let ids: Vec<String> = raw.get("shares").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            out.push(format!("{who} sells {} of {corporation_sym} and receives {}", num_presentation(bg, corporation_sym, &ids, *percent as i32), money(got)));
         }
         Action::Short { corporation_sym, .. } => {
             let got = action.entity_id().parse::<u32>().map(|p| ag.g1817_player_cash(p) - bg.g1817_player_cash(p)).unwrap_or(0);
-            out.push(format!("{who} shorts {corporation_sym} and receives {}", money(got)));
+            let pct = bg.g17().shares.share_percent(corporation_sym);
+            out.push(format!("{who} shorts a {pct}% share of {corporation_sym} for {}", money(got)));
         }
         Action::TakeLoan { .. } => {
             let c = action.entity_id();
@@ -254,22 +285,26 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             }
         }
         Action::LayTile { hex_id, tile_id, rotation, .. } => {
-            let op = g.operator_of(action.entity_id());
+            // (the corporation a company lays for: its owner before the lay; the company may close with it)
+            let op = match bg.g1817_co_idx(action.entity_id()) {
+                Some(i) => bg.companies[i].owner.corp_sym().map(str::to_string).unwrap_or_else(|| action.entity_id().to_string()),
+                None => action.entity_id().to_string(),
+            };
             let cost = bg.corp_idx.get(op.as_str()).map_or(0, |&ci| bg.corporations[ci].cash) - ag.corp_idx.get(op.as_str()).map_or(0, |&ci| ag.corporations[ci].cash);
             let name = tile_id.rsplit_once('-').map_or(tile_id.as_str(), |x| x.0);
-            let mut s = format!("{who} lays tile #{name} with rotation {rotation} on {hex_id}");
-            if cost > 0 {
-                s = format!("{who} spends {} and lays tile #{name} with rotation {rotation} on {hex_id}", money(cost));
-            }
-            out.push(s);
+            // Tracker#pay_tile_cost!: the spender (a company's lay: its corporation, the company named)
+            let spender = if op != action.entity_id() { format!("{op} ({})", action.entity_id()) } else { op.clone() };
+            let spend = if cost > 0 { format!(" spends {} and", money(cost)) } else { String::new() };
+            out.push(format!("{spender}{spend} lays tile #{name} with rotation {rotation} on {}", hex_desc(bg, hex_id)));
         }
         Action::PlaceToken { hex_id, .. } => {
             let c = action.entity_id();
             let cost = bg.corp_idx.get(c).map_or(0, |&ci| bg.corporations[ci].cash) - ag.corp_idx.get(c).map_or(0, |&ci| ag.corporations[ci].cash);
+            let hex = bg.g1817_resolve_hex(hex_id).unwrap_or(hex_id.clone());
             if cost > 0 {
-                out.push(format!("{c} places a token on {hex_id} for {}", money(cost)));
+                out.push(format!("{c} places a token on {} for {}", hex_desc(bg, &hex), money(cost)));
             } else {
-                out.push(format!("{c} places a token on {hex_id}"));
+                out.push(format!("{c} places a token on {} ", hex_desc(bg, &hex)).trim_end().to_string());
             }
         }
         Action::RemoveToken { hex_id, .. } => out.push(format!("{who} removes token from {hex_id}")),
@@ -307,20 +342,90 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
         Action::Bankrupt { .. } => out.push(format!("{who} goes bankrupt")),
         _ => {}
     }
-    // a corporation started (its size and cash), a winner, a private won
+    // a corporation reset, a private won
+    for c in &ag.companies {
+        let o0 = bg.g1817_co_idx(&c.sym).map(|i| bg.companies[i].owner.clone());
+        if o0.as_ref().is_some_and(|o| o.is_none()) && c.owner.is_player() && kind_before == RoundKind::Auction {
+            // SelectionAuction#win_bid: the price, the seed money spent and left
+            let pid = c.owner.player_id().unwrap_or(0);
+            let paid = bg.g1817_player_cash(pid) - ag.g1817_player_cash(pid);
+            let paid = if matches!(action, Action::Bid { .. }) && action.entity_id() == pid.to_string() { paid } else { paid.max(0) };
+            let seed_before = bg.r17().auction.seed_money;
+            let seed_after = if ag.r17().kind == RoundKind::Auction { ag.r17().auction.seed_money } else { seed_before.map(|s| s - (c.value - paid).max(0)) };
+            let mut s = format!("{} wins the auction for {} with a bid of {}", holder_name(ag, &c.owner), coname(ag, &c.sym), money(paid));
+            if let (Some(b), Some(a)) = (seed_before, seed_after) {
+                if b > a {
+                    s.push_str(&format!(" spending {} seed money, {} seed money remains", money(b - a), money(a)));
+                }
+            }
+            out.push(s);
+        }
+    }
+    // the stock round's corporation auction won (BuySellParShares#win_bid)
+    if kind_before == RoundKind::Stock {
+        let won = match (&bg.r17().stock.winning_bid, &ag.r17().stock.winning_bid) {
+            (None, Some(w)) => Some((w.player, w.corp.clone(), w.price)),
+            _ => None,
+        };
+        // (an auction settled and the corporation started within this move: no winning bid kept)
+        let settled = bg.r17().stock.winning_bid.is_none() && ag.r17().stock.winning_bid.is_none() && ag.r17().kind == RoundKind::Stock;
+        let started_now: Vec<&crate::entities::Corporation> = ag
+            .corporations
+            .iter()
+            .filter(|c| !bg.g17().corps.get(&c.sym).is_some_and(|x| x.ipoed) && ag.g17().corps.get(&c.sym).is_some_and(|x| x.ipoed))
+            .collect();
+        if let Some((p, corp, price)) = won {
+            out.push(format!("{} wins bid on {corp} for {}", pname(ag, p), money(price)));
+        } else if settled {
+            for c in &started_now {
+                let p = ag.g1817_president(&c.sym).unwrap_or(0);
+                let price = match action {
+                    Action::CorporationBid { price, .. } => *price,
+                    _ => bg.r17().stock.highest_bid().map_or(0, |b| b.price),
+                };
+                out.push(format!("{} wins bid on {} for {}", pname(ag, p), c.sym, money(price)));
+            }
+        }
+        // BuySellParShares#par_corporation: the size and the subsidiaries settled
+        let done: Option<String> = match (&bg.r17().stock.winning_bid, &ag.r17().stock.winning_bid) {
+            (Some(w), None) => Some(w.corp.clone()),
+            (None, None) if settled => started_now.first().map(|c| c.sym.clone()),
+            _ => None,
+        };
+        if let Some(c) = done {
+            let cash = ag.corp_idx.get(c.as_str()).map_or(0, |&ci| ag.corporations[ci].cash);
+            out.push(format!("{c} starts with {} and {} shares", money(cash), ag.g17().shares.total_shares(&c)));
+        }
+    }
     for c in &ag.corporations {
         let (s0, s1) = (bg.g17().corps.get(&c.sym).is_some_and(|x| x.ipoed), ag.g17().corps.get(&c.sym).is_some_and(|x| x.ipoed));
-        if !s0 && s1 {
-            out.push(format!("{} starts with {} and {} shares", c.sym, money(c.cash), ag.g17().shares.total_shares(&c.sym)));
-        }
         if s0 && !s1 {
             out.push(format!("{} is reset", c.sym));
         }
     }
-    for c in &ag.companies {
-        let o0 = bg.g1817_co_idx(&c.sym).map(|i| bg.companies[i].owner.clone());
-        if o0.as_ref().is_some_and(|o| o.is_none()) && c.owner.is_player() && kind_before == RoundKind::Auction {
-            out.push(format!("{} wins the auction for {}", holder_name(ag, &c.owner), coname(ag, &c.sym)));
+    // interest (G1817 pay_interest!: after the corporation's BuyTrain step)
+    if ag.r17().kind == RoundKind::Operating && kind_before == RoundKind::Operating {
+        for c in ag.r17().oper.paid_loans.iter().filter(|c| !bg.r17().oper.paid_loans.contains(c)) {
+            let owed = bg.g1817_interest_owed(c);
+            let n = bg.g17().corps.get(c).map_or(0, |x| x.loans.len());
+            if owed > 0 {
+                out.push(format!("{c} pays {} interest for {n} loan{}", money(owed), if n == 1 { "" } else { "s" }));
+            }
+        }
+    }
+    // Dividend#skip!: an operating corporation whose turn passed its dividend without revenue "does not run"
+    if kind_before == RoundKind::Operating && !matches!(action, Action::Dividend { .. }) {
+        if let Some(corp) = bg.g1817_or_entity() {
+            let di = bg.r17().step_index(crate::g1817::Step::Dividend);
+            let pending = di.is_some_and(|i| !bg.r17().passed[i]);
+            let still = ag.r17().kind == RoundKind::Operating
+                && ag.g1817_or_entity().as_deref() == Some(corp.as_str())
+                && (ag.turn, ag.r17().round_num) == (bg.turn, bg.r17().round_num)
+                && di.is_some_and(|i| !ag.r17().passed[i]);
+            let revenue = if let Action::RunRoutes { .. } = action { 0 } else { bg.g1817_total_revenue() };
+            if pending && !still && revenue == 0 && super::started(ag, &corp) {
+                out.push(format!("{corp} does not run"));
+            }
         }
     }
     price_moves(bg, ag, &mut out);

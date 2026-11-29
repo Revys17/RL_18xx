@@ -513,7 +513,7 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
         cm.insert("floated".into(), json!(c.floated));
         cm.insert("toFloat".into(), json!(0));
         cm.insert("closed".into(), json!(false));
-        cm.insert("ipoPct".into(), json!(if cs.ipoed { treasury } else { 0 }));
+        cm.insert("ipoPct".into(), json!(treasury));
         cm.insert("poolPct".into(), json!(pool));
         cm.insert("president".into(), json!(president));
         cm.insert("trains".into(), json!(c.trains.iter().map(|t| json!({"id": t.id, "name": t.name})).collect::<Vec<_>>()));
