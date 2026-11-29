@@ -659,17 +659,11 @@ pub fn all_titles() -> &'static [&'static dyn GameTitle] {
 /// them, so registering one leaves the training's per-title tables and pins
 /// untouched by construction). 1817 (docs/RUST_PORT_1817_1871_1846.md:
 /// bots later, at Caleb's discretion). The site's trimmed wasm package
-/// (`site-titles`) leaves them out until the site layer offers them.
+/// (`site-titles`) has them too: the site layer offers 1817
+/// (docs/SITE_ENGINE_RS_1817.md).
 pub fn rules_titles() -> &'static [&'static dyn GameTitle] {
-    #[cfg(any(test, not(feature = "site-titles")))]
-    {
-        static TITLES: [&'static dyn GameTitle; 1] = [&g1817::G1817];
-        &TITLES
-    }
-    #[cfg(all(not(test), feature = "site-titles"))]
-    {
-        &[]
-    }
+    static TITLES: [&'static dyn GameTitle; 1] = [&g1817::G1817];
+    &TITLES
 }
 
 /// Whether `name` is a title this build can construct: the RL registry
