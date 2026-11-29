@@ -265,6 +265,23 @@ pub enum Action {
         entity_id: String,
         amount: i32,
     },
+    /// A corporation takes a loan (Ruby `Action::TakeLoan`; 1817). `loan`
+    /// is the id the record names (1817 pops the bank's last loan whatever
+    /// it says).
+    TakeLoan {
+        entity_id: String,
+        loan: Option<u32>,
+    },
+    /// A corporation pays off a loan (Ruby `Action::PayoffLoan`; 1817).
+    PayoffLoan {
+        entity_id: String,
+        loan: Option<u32>,
+    },
+    /// A player shorts a corporation (Ruby `Action::Short`; 1817).
+    Short {
+        entity_id: String,
+        corporation_sym: String,
+    },
 }
 
 impl Action {
@@ -295,6 +312,9 @@ impl Action {
             Action::HexToken { entity_id, .. } => entity_id,
             Action::PayoffPlayerDebt { entity_id } => entity_id,
             Action::PayoffPlayerDebtPartial { entity_id, .. } => entity_id,
+            Action::TakeLoan { entity_id, .. } => entity_id,
+            Action::PayoffLoan { entity_id, .. } => entity_id,
+            Action::Short { entity_id, .. } => entity_id,
         }
     }
 
@@ -325,6 +345,9 @@ impl Action {
             Action::HexToken { .. } => "hex_token",
             Action::PayoffPlayerDebt { .. } => "payoff_player_debt",
             Action::PayoffPlayerDebtPartial { .. } => "payoff_player_debt_partial",
+            Action::TakeLoan { .. } => "take_loan",
+            Action::PayoffLoan { .. } => "payoff_loan",
+            Action::Short { .. } => "short",
         }
     }
 
@@ -520,7 +543,11 @@ impl Action {
             "convert" => Ok(Action::Convert { entity_id }),
 
             "choose" => {
-                let choice = extract_string(dict, "choice")?;
+                // (1817's corporation size is an integer choice: `{"choice": 5}`)
+                let choice = match extract_optional_i32(dict, "choice") {
+                    Ok(Some(n)) => n.to_string(),
+                    _ => extract_string(dict, "choice")?,
+                };
                 Ok(Action::Choose { entity_id, choice })
             }
 
@@ -558,6 +585,21 @@ impl Action {
             "payoff_player_debt_partial" => {
                 let amount = extract_i32(dict, "amount")?;
                 Ok(Action::PayoffPlayerDebtPartial { entity_id, amount })
+            }
+
+            "take_loan" => {
+                let loan = extract_optional_i32(dict, "loan")?.map(|l| l as u32);
+                Ok(Action::TakeLoan { entity_id, loan })
+            }
+
+            "payoff_loan" => {
+                let loan = extract_optional_i32(dict, "loan")?.map(|l| l as u32);
+                Ok(Action::PayoffLoan { entity_id, loan })
+            }
+
+            "short" => {
+                let corporation_sym = extract_string(dict, "corporation")?;
+                Ok(Action::Short { entity_id, corporation_sym })
             }
 
             "remove_token" => {
@@ -712,6 +754,14 @@ impl Action {
             Action::PayoffPlayerDebt { .. } => {}
             Action::PayoffPlayerDebtPartial { amount, .. } => {
                 map.insert("amount".to_string(), amount.to_string());
+            }
+            Action::TakeLoan { loan, .. } | Action::PayoffLoan { loan, .. } => {
+                if let Some(l) = loan {
+                    map.insert("loan".to_string(), l.to_string());
+                }
+            }
+            Action::Short { corporation_sym, .. } => {
+                map.insert("corporation".to_string(), corporation_sym.clone());
             }
         }
 

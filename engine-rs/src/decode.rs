@@ -419,6 +419,14 @@ impl BaseGame {
             Action::PayoffPlayerDebtPartial { amount, .. } => {
                 m.insert("amount".to_string(), json!(amount));
             }
+            // 1817 action families (no 1817 decode exists; serialized for
+            // completeness).
+            Action::TakeLoan { loan, .. } | Action::PayoffLoan { loan, .. } => {
+                m.insert("loan".to_string(), json!(loan));
+            }
+            Action::Short { corporation_sym, .. } => {
+                m.insert("corporation".to_string(), json!(corporation_sym));
+            }
         }
         serde_json::Value::Object(m)
     }
