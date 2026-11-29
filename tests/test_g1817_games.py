@@ -31,8 +31,9 @@ GAMES = [json.loads(line) for line in gzip.open(RUBY, "rt").read().splitlines()]
 # generator walks (scripts/g1817_fuzz.py) that once diverged from Ruby, kept with Ruby's rows
 # (scripts/g1817_vendor_ruby_rows.py --regression): a corporation's trains left with its old object when the bank
 # liquidates it (Depot#available still counts them: the buyer's BuyTrain step stays open), the round loop that
-# keeps the end check of the action that started it (every corporation gone: Ruby cycles to turn 100, dnf), and
-# a lay refused against the connected hexes Ruby kept from before a liquidation (no Graph#clear)
+# keeps the end check of the action that started it (every corporation gone: Ruby cycles to turn 100, dnf), a lay
+# refused against the connected hexes Ruby kept from before a liquidation (no Graph#clear), and the exported 2s
+# rusting on the first 4 (an exported train stays the depot's: its rust pays the Inventor's corporation)
 REGRESSION = HERE / "fixtures" / "1817_games" / "regression"
 REG_RUBY = HERE / "fixtures" / "1817_games" / "regression_rows.jsonl.gz"
 REG_GAMES = [json.loads(line) for line in gzip.open(REG_RUBY, "rt").read().splitlines()] if REG_RUBY.exists() else []
@@ -106,3 +107,8 @@ def test_the_regression_walks_cover_their_quirks():
     assert ends["dnf_after_bankruptcies_5p.json"][0]["game_end_reason"] == "dnf"
     refused = next(r for r in by["stale_connected_hexes_6p.json"]["rows"] if "exception" in r)
     assert "not legally rotated" in refused["exception"]
+    # the first 4 exported (WT, owning the Inventor, gets $40) rusts the 2s the depot exported before WT owned it:
+    # $20 more
+    rows = {r["id"]: r for r in by["exported_trains_inventor_3p.json"]["rows"] if "id" in r}
+    assert (rows[361]["corps"]["WT"]["cash"], rows[362]["corps"]["WT"]["cash"]) == (5, 65)
+    assert (rows[361]["phase"], rows[362]["phase"]) == ("3", "4")
