@@ -567,6 +567,10 @@ pub fn bot_view(g: &mut SiteGame) -> Value {
 /// phase): every player not bankrupt (the finished round has no active entity). Checked on production's 31 games'
 /// bot views (read-only).
 fn finished_acting(g: &SiteGame) -> Vec<u32> {
+    // (1817: Ruby's rule itself, from the position: docs/SITE_ENGINE_RS_1817.md)
+    if g.game.g1817.is_some() {
+        return super::g1817::finished_acting(g);
+    }
     if let Some(a) = &g.acting_at_end {
         if !a.is_empty() {
             return a.clone();

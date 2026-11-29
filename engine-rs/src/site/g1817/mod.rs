@@ -113,6 +113,38 @@ pub fn active_players(g: &SiteGame) -> Vec<u32> {
     }
 }
 
+/// Ruby's `@round.current_entity`, also once the game is over: then Ruby's Message step blocks (its `blocks?` is
+/// `@game.finished`), and it acts for players only, so the round's entity at its index (`round.entities[entity_index]`;
+/// the merger round's are the players while a converted corporation's shares are dealt) is the current entity when it
+/// is a player; otherwise the active step's, as before the end. Before the end: the active step's.
+pub fn ruby_current_entity(game: &BaseGame) -> Option<Ent> {
+    if game.finished {
+        let r = game.r17();
+        let at = if r.kind == RoundKind::Merger && r.ma.converted.is_some() {
+            game.players.get(r.entity_index).map(|p| Ent::Player(p.id))
+        } else {
+            game.g1817_round_entity()
+        };
+        if let Some(Ent::Player(p)) = at {
+            return Some(Ent::Player(p));
+        }
+    }
+    let bi = game.g1817_active_step()?;
+    game.g1817_step_current_entity(bi)
+}
+
+/// Ruby's `active_players_id` once the game is over (set_game_state's `acting` of a finished game, the bot view's): the
+/// player of Ruby's current entity then (`ruby_current_entity`), else every player not bankrupt. (The shared rule's
+/// "who was to act" of a manual end, and the bankrupt president, don't hold for 1817: in an acquisition round, Ruby's
+/// Message step names the round's player at its index.)
+pub fn finished_acting(g: &SiteGame) -> Vec<u32> {
+    let game = &g.game;
+    match ruby_current_entity(game).and_then(|e| acting_for(game, &e)) {
+        Some(p) => vec![g.site_id(p)],
+        None => game.players.iter().filter(|p| !p.bankrupt).map(|p| g.site_id(p.id)).collect(),
+    }
+}
+
 /// The players the site's menu offers the active step's moves to: the acting entity's player. A corporation without a
 /// president: in the stock round (its home station, placed when its auction opens) the player who opened the auction
 /// (Ruby lets anyone, `active_players`; the site gives it to the one whose turn it is); elsewhere (a bankrupt

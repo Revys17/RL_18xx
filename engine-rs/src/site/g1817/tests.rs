@@ -275,3 +275,28 @@ fn the_key_after_actions_the_engine_does_not_process() {
     let after = super::key::key(&mut g, None);
     assert_eq!(after["cash_crisis"], json!(president), "after a message at {}", id + 1);
 }
+
+/// Who acts once a game is over (set_game_state's `acting`, the bot view's) and the priority deal then, as Ruby's: its
+/// Message step blocks once the game is over and names the round's player at its index (an acquisition round's, a
+/// stock round's), else the active step's entity's player (rl18xx-next's authority_replay found the first two).
+#[test]
+fn a_finished_games_acting_and_priority_are_rubys() {
+    // (Ruby's active_players_id and priority_deal_player at each fixture's end)
+    let want = [
+        ("15528.json", 1594, 1594),
+        ("16281.json", 289, 524),
+        ("16852.json", 642, 642),
+        ("1817_game_end_bankrupt.json", 4738, 4738),
+        ("20758.json", 4227, 5472),
+    ];
+    for (name, data) in fixtures() {
+        let (_, acting, priority) = want.iter().find(|w| w.0 == name).unwrap();
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        g.run_to(None);
+        assert!(g.finished(), "{name}");
+        assert_eq!(super::finished_acting(&g), vec![*acting], "{name}: acting");
+        assert_eq!(super::key::priority(&g), Some(*priority), "{name}: priority");
+        assert_eq!(super::super::authority::bot_view(&mut g)["acting"], json!([acting]), "{name}: the bot view");
+    }
+}

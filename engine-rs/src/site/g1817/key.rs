@@ -49,16 +49,14 @@ fn token_places(g: &SiteGame, sym: &str) -> Vec<String> {
 
 /// Ruby `priority_deal_player`: in a round of players (its current entity a player) the one after the last to act
 /// (the first when nobody has), otherwise the first player. Ruby asks the round's current entity also once the game
-/// is over (a game ended by hand in a stock round: the player up then), so this asks the active step's entity whether
-/// or not the game is finished.
+/// is over (`super::ruby_current_entity`: a game ended by hand in a stock round, the player up then).
 pub fn priority(g: &SiteGame) -> Option<u32> {
     let game = &g.game;
     let players: Vec<u32> = game.players.iter().filter(|p| !p.bankrupt).map(|p| p.id).collect();
     if players.is_empty() {
         return None;
     }
-    let current = game.g1817_active_step().and_then(|bi| game.g1817_step_current_entity(bi));
-    let player_now = matches!(current, Some(crate::g1817::Ent::Player(_)));
+    let player_now = matches!(super::ruby_current_entity(game), Some(crate::g1817::Ent::Player(_)));
     let p = if player_now {
         match game.r17().last_to_act.and_then(|l| players.iter().position(|x| *x == l)) {
             Some(i) => players[(i + 1) % players.len()],
