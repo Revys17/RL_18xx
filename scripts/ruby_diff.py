@@ -215,6 +215,14 @@ def rust_dump(game: dict) -> list[dict]:
                 "depot": snap["depot"][:3],
                 "finished": snap["finished"],
                 "bank": snap["bank"],
+                # (the stock round's stage)
+                "shares": {s: [[i, pct, _owner_seat(o, base)] for i, pct, o, _pres in v["shares"]]
+                           for s, v in snap["corps"].items()},
+                "holders": {s: [[_owner_seat(o, base), pct] for o, pct in v["holders"]] for s, v in snap["corps"].items()},
+                "corp_owner": {s: _owner_seat(v["owner"], base) if v["owner"] else None for s, v in snap["corps"].items()},
+                "corp_tokens": {s: v["tokens"] for s, v in snap["corps"].items()},
+                "ipoed": [s for s in snap["corporations"] if snap["corps"][s]["ipoed"]],
+                "cells": {s: v["cell"] for s, v in snap["corps"].items() if v["cell"] is not None},
             }
         else:
             rt, _, step, _ = rust.debug_state()
@@ -315,7 +323,8 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
         # (the draft's deck and picks, the removals and Ruby's RNG state from the first action on: one draw out of
         # place changes the whole game, docs §8.8 R13)
         for k in ("deck", "choices", "removals", "rand", "companies", "prices", "minors", "order", "passed",
-                  "cert_limit", "train_ids", "depot", "phase"):
+                  "cert_limit", "train_ids", "depot", "phase", "shares", "holders", "corp_owner", "corp_tokens", "ipoed",
+                  "cells"):
             if k in b and a.get(k) != b.get(k):
                 if isinstance(b[k], dict):
                     d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}

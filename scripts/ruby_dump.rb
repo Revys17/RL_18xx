@@ -111,6 +111,21 @@ def snap(g, id, seat, title)
     row['cert_limit'] = g.cert_limit
     row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
     row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
+    # the stock round's stage: each corporation's certificates (Ruby's ids, percents, owners), its share_holders hash
+    # (which the receivership certificate buy, R17, can make drift from the certificates), its president, tokens and
+    # par state, and its place in its market cell's stack (the operating order's tie-break)
+    row['shares'] = g.corporations.to_h do |c|
+      [c.name, g.shares_for_corporation(c).map { |sh| [sh.id, sh.percent, own.call(sh.owner)] }]
+    end
+    row['holders'] = g.corporations.to_h { |c| [c.name, c.share_holders.map { |k, v| [own.call(k), v] }] }
+    row['corp_owner'] = g.corporations.to_h { |c| [c.name, own.call(c.owner)] }
+    row['corp_tokens'] = g.corporations.to_h do |c|
+      [c.name, c.tokens.map { |t| t.city ? "#{t.city.hex.id}-#{t.city.index}" : nil }]
+    end
+    row['ipoed'] = g.corporations.select(&:ipoed).map(&:name)
+    row['cells'] = g.corporations.select(&:share_price).to_h do |c|
+      [c.name, [c.share_price.price, c.share_price.corporations.index(c)]]
+    end
   end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
