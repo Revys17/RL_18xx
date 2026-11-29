@@ -133,10 +133,12 @@ impl BaseGame {
         }
         // (the generator's own questions leave Ruby's graph caches as the
         // replay's would be)
-        let memo = (self.g17().rb_tokens.snapshot(), self.g17().rb_routes.snapshot());
+        let memo =
+            (self.g17().rb_tokens.snapshot(), self.g17().rb_routes.snapshot(), self.g17().rb_graphs.snapshot());
         let out = self.g1817_legal_moves_inner(policy);
         self.g17().rb_tokens.restore(memo.0);
         self.g17().rb_routes.restore(memo.1);
+        self.g17().rb_graphs.restore(memo.2);
         out
     }
 

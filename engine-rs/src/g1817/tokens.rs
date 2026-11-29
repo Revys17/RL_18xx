@@ -33,8 +33,9 @@ impl BaseGame {
             .any(|n| n.kind == NodeKind::City && self.g1817_city_tokenable(corp, n.hex, n.index));
         self.g17().rb_tokens.insert(corp, b);
         if !b {
-            // a compute that found nothing ran to its end: route_info stored
-            self.g1817_note_routes(corp, &g);
+            // a compute that found nothing ran to its end: the connected
+            // sets and route_info stored
+            self.g1817_note_compute(corp, std::sync::Arc::new(g));
         }
         b
     }
@@ -61,8 +62,9 @@ impl BaseGame {
                 if ci >= self.hexes[hi].tile.cities.len() {
                     return err(format!("{hex} has no city {ci}"));
                 }
-                let g = self.g1817_graph(&c);
-                self.g1817_note_routes(&c, &g);
+                // available_hex (reachable_hexes) and check_connected
+                // (connected_nodes): the kept compute
+                let g = self.g1817_rb_graph(&c);
                 if !g.connected_paths.iter().any(|(h, _)| *h == hi) {
                     return err(format!("{c} cannot place token in City {hex}-{ci} on hex {hex}"));
                 }

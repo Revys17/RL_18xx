@@ -283,13 +283,10 @@ impl BaseGame {
                 if self.fam17().ranch_companies.contains(&co.as_str()) && self.g1817_next_to_b_city(hi) {
                     return None;
                 }
-                self.g1817_graph(corp).connected_hexes.get(&hi).cloned()
+                self.g1817_rb_graph(corp).connected_hexes.get(&hi).cloned()
             }
-            _ => {
-                let g = self.g1817_graph(corp);
-                self.g1817_note_routes(corp, &g);
-                g.connected_hexes.get(&hi).cloned()
-            }
+            // Tracker#hex_neighbors: `connected_hexes` (the kept compute)
+            _ => self.g1817_rb_graph(corp).connected_hexes.get(&hi).cloned(),
         }
     }
 
@@ -399,8 +396,7 @@ impl BaseGame {
         }
         // check_track_restrictions! (a corporation's own lay)
         if let Ent::Corp(c) = entity {
-            let g = self.g1817_graph(c);
-            self.g1817_note_routes(c, &g);
+            let g = self.g1817_rb_graph(c);
             let paths: Vec<usize> = g.connected_paths.iter().filter(|(h, _)| *h == hi).map(|(_, p)| *p).collect();
             if !g1817_track_restrictions_ok_for(&old_tile, &self.hexes[hi].tile, &paths) {
                 return err("Must use new track or change city value");

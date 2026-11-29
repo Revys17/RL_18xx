@@ -64,10 +64,13 @@ impl Memo17 {
     pub fn get(&self, k: &str) -> Option<bool> {
         self.0.lock().ok().and_then(|v| v.iter().find(|(x, _)| x == k).map(|(_, b)| *b))
     }
+    /// Store `b` (a kept answer is OR-ed with it: Ruby's compute sets the
+    /// cached `routes` hash's flags in place, only ever to true).
     pub fn insert(&self, k: &str, b: bool) {
         if let Ok(mut v) = self.0.lock() {
-            if !v.iter().any(|(x, _)| x == k) {
-                v.push((k.to_string(), b));
+            match v.iter_mut().find(|(x, _)| x == k) {
+                Some((_, old)) => *old |= b,
+                None => v.push((k.to_string(), b)),
             }
         }
     }
@@ -107,6 +110,56 @@ impl serde::Serialize for Memo17 {
 impl<'de> serde::Deserialize<'de> for Memo17 {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         Ok(Memo17(std::sync::Mutex::new(Vec::<(String, bool)>::deserialize(de)?)))
+    }
+}
+
+/// Ruby's `@connected_hexes` / `@connected_nodes` / `@connected_paths` /
+/// `@reachable_hexes`: each corporation's last full `Graph#compute` since the
+/// last `Graph#clear` (a `can_token?` that finds a city stops its compute
+/// early and stores none of them). The lay checks (`hex_neighbors`,
+/// `check_track_restrictions!`) and the token checks (`available_hex`,
+/// `check_connected`) read them, so a token removed without a clear (the
+/// bank liquidating a corporation) leaves a stale frontier until the next
+/// clear. Not serialized (a deserialized state recomputes).
+#[derive(Debug, Default)]
+pub struct GraphMemo(std::sync::Mutex<Vec<(String, std::sync::Arc<CorpGraph>)>>);
+
+impl GraphMemo {
+    pub fn get(&self, k: &str) -> Option<std::sync::Arc<CorpGraph>> {
+        self.0.lock().ok().and_then(|v| v.iter().find(|(x, _)| x == k).map(|(_, g)| g.clone()))
+    }
+    /// Store (replace) `k`'s graph: a compute overwrites what was kept.
+    pub fn set(&self, k: &str, g: std::sync::Arc<CorpGraph>) {
+        if let Ok(mut v) = self.0.lock() {
+            match v.iter_mut().find(|(x, _)| x == k) {
+                Some((_, old)) => *old = g,
+                None => v.push((k.to_string(), g)),
+            }
+        }
+    }
+    pub fn clear(&self) {
+        if let Ok(mut v) = self.0.lock() {
+            v.clear();
+        }
+    }
+    pub fn remove(&self, k: &str) {
+        if let Ok(mut v) = self.0.lock() {
+            v.retain(|(x, _)| x != k);
+        }
+    }
+    pub fn snapshot(&self) -> Vec<(String, std::sync::Arc<CorpGraph>)> {
+        self.0.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+    pub fn restore(&self, s: Vec<(String, std::sync::Arc<CorpGraph>)>) {
+        if let Ok(mut v) = self.0.lock() {
+            *v = s;
+        }
+    }
+}
+
+impl Clone for GraphMemo {
+    fn clone(&self) -> Self {
+        GraphMemo(std::sync::Mutex::new(self.snapshot()))
     }
 }
 
@@ -319,15 +372,34 @@ impl BaseGame {
         let st = self.g17();
         st.rb_tokens.clear(false);
         st.rb_routes.clear(true);
+        st.rb_graphs.clear();
         if let Some(c) = corp {
             st.rb_routes.remove(c);
         }
     }
 
-    /// A full `Graph#compute(corp)` stores the corporation's route_info
-    /// unless one is cached.
-    pub(crate) fn g1817_note_routes(&self, corp: &str, g: &CorpGraph) {
+    /// What a full `Graph#compute(corp)` stores: the connected sets and the
+    /// corporation's route_info.
+    pub(crate) fn g1817_note_compute(&self, corp: &str, g: std::sync::Arc<CorpGraph>) {
         self.g17().rb_routes.insert(corp, g.route_available);
+        self.g17().rb_graphs.set(corp, g);
+    }
+
+    /// A full `Graph#compute(corp)` now (`can_token?` finding no city,
+    /// `route_info`), stored.
+    pub(crate) fn g1817_compute_graph(&self, corp: &str) -> std::sync::Arc<CorpGraph> {
+        let g = std::sync::Arc::new(self.g1817_graph(corp));
+        self.g1817_note_compute(corp, g.clone());
+        g
+    }
+
+    /// `connected_hexes(corp)` / `connected_nodes` / `connected_paths` /
+    /// `reachable_hexes`: the kept compute, else a new one (stored).
+    pub(crate) fn g1817_rb_graph(&self, corp: &str) -> std::sync::Arc<CorpGraph> {
+        match self.g17().rb_graphs.get(corp) {
+            Some(g) => g,
+            None => self.g1817_compute_graph(corp),
+        }
     }
 
     /// `can_run_route?` (`route_info(corp)[:route_available]`, cached).
@@ -335,9 +407,7 @@ impl BaseGame {
         if let Some(b) = self.g17().rb_routes.get(corp) {
             return b;
         }
-        let g = self.g1817_graph(corp);
-        self.g1817_note_routes(corp, &g);
-        g.route_available
+        self.g1817_compute_graph(corp).route_available
     }
 
     /// The token cities of `corp` (Ruby `city_tokened_by?`), with hex

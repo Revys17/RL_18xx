@@ -413,6 +413,10 @@ pub struct G1817State {
     pub rb_tokens: graph::Memo17,
     #[serde(default)]
     pub rb_routes: graph::Memo17,
+    /// ... and the connected sets of each corporation's last full compute
+    /// (graph::GraphMemo).
+    #[serde(skip)]
+    pub rb_graphs: graph::GraphMemo,
     /// The live round.
     pub round: RoundSt,
 }
@@ -702,6 +706,7 @@ impl BaseGame {
             ghost_trains: Vec::new(),
             rb_tokens: graph::Memo17::default(),
             rb_routes: graph::Memo17::default(),
+            rb_graphs: graph::GraphMemo::default(),
             round: RoundSt::new(RoundKind::Auction, 1, players),
         };
         self.g1817 = Some(Box::new(state));

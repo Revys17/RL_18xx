@@ -313,6 +313,7 @@ impl BaseGame {
         // a new corporation object: no cached graph answers of its own
         self.g17().rb_tokens.remove(corp);
         self.g17().rb_routes.remove(corp);
+        self.g17().rb_graphs.remove(corp);
         self.clear_graph_cache();
     }
 

@@ -118,7 +118,8 @@ impl BaseGame {
     /// Track: the corporation's lays.
     fn g1817_gen_track(&self, corp: &str, out: &mut Vec<Move>) {
         let Some(tl) = self.g1817_get_tile_lay(corp) else { return };
-        let g = self.g1817_graph(corp);
+        // (Ruby's kept compute: what `hex_neighbors` checks the lay against)
+        let g = self.g1817_rb_graph(corp);
         let nbs = self.g1817_neighbors();
         for (&hi, edges) in &g.connected_hexes {
             let hex = &self.hexes[hi];
@@ -226,7 +227,8 @@ impl BaseGame {
 
     /// Token: every connected, tokenable city.
     fn g1817_gen_token(&self, corp: &str, out: &mut Vec<Move>) {
-        let g = self.g1817_graph(corp);
+        // (Ruby's kept compute: what `check_connected` checks against)
+        let g = self.g1817_rb_graph(corp);
         let mut nodes: Vec<_> = g.connected_nodes.iter().copied().filter(|n| n.kind == NodeKind::City).collect();
         nodes.sort();
         for n in nodes {
