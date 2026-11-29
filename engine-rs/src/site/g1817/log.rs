@@ -212,11 +212,7 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             };
             out.push(line.trim_end().to_string());
         }
-        Action::Choose { choice, .. } => {
-            if let Some(w) = &bg.r17().stock.winning_bid {
-                out.push(format!("{who} chooses {choice} shares for {}", w.corp));
-            }
-        }
+        // (process_choose writes no line: par_corporation's "starts with" follows)
         Action::Assign { target, target_type, .. } => {
             if target_type == "company" {
                 let corp = bg.r17().stock.winning_bid.as_ref().map(|w| w.corp.clone()).unwrap_or_default();
@@ -309,25 +305,58 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
         }
         Action::RemoveToken { hex_id, .. } => out.push(format!("{who} removes token from {hex_id}")),
         Action::RunRoutes { routes, .. } => {
-            for r in raw.get("routes").and_then(Value::as_array).into_iter().flatten() {
+            // Route#process_run_routes: each route's revenue and Ruby's revenue_str (a record without them: the engine's
+            // price of the route on the position before, its stops in turn)
+            let prices = g.last_run_prices.as_ref().filter(|(id, _)| Some(*id) == raw.get("id").and_then(Value::as_i64)).map(|(_, p)| p.clone());
+            for (k, (r, rd)) in raw.get("routes").and_then(Value::as_array).into_iter().flatten().zip(routes.iter()).enumerate() {
                 let train = r.get("train").and_then(Value::as_str).unwrap_or("");
                 let tname = train.rsplit_once('-').map_or(train, |x| x.0);
-                let rev = r.get("revenue").and_then(Value::as_i64).unwrap_or(0);
-                let s = r.get("revenue_str").and_then(Value::as_str).map(str::to_string).unwrap_or_default();
-                out.push(format!("{who} runs a {tname} train for {}: {s}", money(rev as i32)));
+                let rev = r.get("revenue").and_then(Value::as_i64).map(|x| x as i32).or_else(|| prices.as_ref().and_then(|p| p.get(k)).copied()).unwrap_or(0);
+                let s = r.get("revenue_str").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| super::super::g1822::act::visited(rd).join("-"));
+                out.push(format!("{who} runs a {tname} train for {}: {s}", money(rev)));
             }
-            let _ = routes;
         }
         Action::Dividend { kind, .. } => {
+            // Dividend#log_run_payout and #payout_shares (G1817's HalfPay: a 2-share corporation withholds revenue / 2.0)
             let c = action.entity_id();
-            let total = bg.g1817_total_revenue();
-            match kind {
-                DividendKind::Withhold => out.push(format!("{c} withholds {}", money(total))),
-                DividendKind::Payout => {
-                    let size = bg.g17().shares.total_shares(c).max(1);
-                    out.push(format!("{c} pays out {} = {} per share", money(total), money(total / size)));
+            let revenue = bg.g1817_total_revenue();
+            let size = bg.g17().shares.total_shares(c).max(1);
+            let withheld: i32 = match kind {
+                DividendKind::Withhold => revenue,
+                DividendKind::Payout => 0,
+                DividendKind::Half if size == 2 => revenue / 2,
+                DividendKind::Half => (revenue / 2 / size) * size,
+            };
+            let paid = revenue - withheld;
+            if withheld > 0 {
+                out.push(format!("{c} withholds {}", money(withheld)));
+            } else if paid == 0 {
+                out.push(format!("{c} does not run"));
+            }
+            if paid > 0 {
+                let per_share = paid as f64 / size as f64;
+                let per = if per_share.fract() == 0.0 { money(per_share as i32) } else { format!("${per_share}") };
+                // the receivers: each player's and corporation's cash moved by the payout, the paying one's less what it withheld
+                let mut rec: Vec<(i32, String)> = Vec::new();
+                for (p0, p1) in bg.players.iter().zip(ag.players.iter()) {
+                    let d = p1.cash - p0.cash;
+                    if d != 0 {
+                        rec.push((d, p1.name.clone()));
+                    }
                 }
-                DividendKind::Half => out.push(format!("{c} pays half {}", money(total))),
+                for (c0, c1) in bg.corporations.iter().zip(ag.corporations.iter()) {
+                    let d = c1.cash - c0.cash - if c1.sym == c { withheld } else { 0 };
+                    if d != 0 {
+                        rec.push((d, c1.sym.clone()));
+                    }
+                }
+                rec.sort_by_key(|x| -x.0);
+                let receivers: Vec<String> = rec.iter().map(|(d, n)| format!("{} to {n}", money(*d))).collect();
+                let mut msg = format!("{c} pays out {} = {per} per share", money(paid));
+                if !receivers.is_empty() {
+                    msg.push_str(&format!(" ({})", receivers.join(", ")));
+                }
+                out.push(msg);
             }
         }
         Action::BuyTrain { train_name, price, .. } => {
