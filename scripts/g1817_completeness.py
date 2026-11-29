@@ -13,9 +13,11 @@ Every recorded decision of every round (`g1817_round_ported`) is replayed throug
     the same kind; merge: the same corporation; remove_token: the same city and slot;
   * take_loan / payoff_loan / short / convert / bankrupt / pass: the same entity (and corporation).
 
-A recorded action whose entity is not the one acting (the generator offers the acting entity's moves; Ruby's
-Acquire and PostConversion steps check no turn, so the server took auction passes and bids, and post-conversion
-passes, out of turn) is counted `out_of_turn`, replay-only. `run_routes` is not matched here (the generator offers
+A recorded action whose entity is not the one acting (the generator offers the acting entity's moves, and while
+DiscardTrain blocks also those of the acting president's other corporations; Ruby's Acquire and PostConversion
+steps check no turn, so the server took auction passes and bids, and post-conversion passes, out of turn; its
+DiscardTrain takes another president's discard or operating corporation's loan) is counted `out_of_turn`,
+replay-only, unless a generated move matches it. `run_routes` is not matched here (the generator offers
 the router's run; scripts/g1817_router_check.py checks it against every recorded run). Programmed passes the server
 recorded (auto actions) count as decisions too.
 
