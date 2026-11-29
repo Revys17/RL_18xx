@@ -323,6 +323,11 @@ pub struct BaseGame {
     /// titles with `GameTitle::is_g1822_family()`; every 1822 branch in
     /// shared code keys off it, so 1830/1867 never take them.
     pub(crate) g1822: Option<Box<crate::g1822::G1822State>>,
+    /// 1817-family state (the step machine, the share pool, the market,
+    /// loans). `Some` exactly for titles with `g1817::family::family_of`;
+    /// every 1817 branch in shared code keys off it, so the other titles
+    /// never take them (docs/RUST_PORT_1817_1871_1846.md, "Port log").
+    pub(crate) g1817: Option<Box<crate::g1817::G1817State>>,
     /// Site mode (docs/SITE_ENGINE_RS.md §4.2): the site's house rules where the RL engine deliberately differs
     /// from Ruby (player-to-player private purchases; train purchases from other players' corporations, and Ruby's
     /// Buy Trains step staying open while they hold trains). A runtime flag like `no_buyback_rule`, default false,
@@ -627,6 +632,7 @@ impl BaseGame {
             paid_borders: self.paid_borders.clone(),
             pending_force_next_entity: self.pending_force_next_entity,
             g1822: self.g1822.clone(),
+            g1817: self.g1817.clone(),
             site_rules: self.site_rules,
             site: self.site.clone(),
         }
@@ -644,6 +650,10 @@ impl BaseGame {
         // 1822-family games run their own Ruby-faithful step machine.
         if self.g1822.is_some() {
             return self.g1822_process_action(action);
+        }
+        // 1817-family games likewise (crate::g1817).
+        if self.g1817.is_some() {
+            return self.g1817_process_action(action);
         }
 
         // Structural dispatch gate — Python `BaseRound.process_action`'s step
@@ -2055,6 +2065,9 @@ impl BaseGame {
         if self.g1822.is_some() {
             return self.g1822_results();
         }
+        if self.g1817.is_some() {
+            return self.g1817_results();
+        }
         let mut loan_adjusted: HashMap<String, i32> = HashMap::new();
         for corp in &self.corporations {
             if corp.loans == 0 || corp.closed {
@@ -3052,12 +3065,18 @@ impl BaseGame {
             paid_borders: Vec::new(),
             pending_force_next_entity: false,
             g1822: None,
+            g1817: None,
             site_rules: false,
             site: None,
         };
         if title.is_g1822_family() {
             game.g1822_setup(seed.unwrap_or(0));
             game.g1822_sync_round_view();
+            return game;
+        }
+        if crate::g1817::family::family_of(title.name()).is_some() {
+            game.g1817_setup(seed.unwrap_or(0));
+            game.g1817_sync_round_view();
             return game;
         }
         game.setup_national();
@@ -3112,7 +3131,7 @@ impl BaseGame {
         optional_rules: Option<Vec<String>>,
         seed: Option<u64>,
     ) -> PyResult<Self> {
-        if !crate::title::all_titles().iter().any(|t| t.name() == title) {
+        if !crate::title::is_registered(title) {
             return Err(crate::pyerr::exceptions::PyValueError::new_err(format!(
                 "unknown game title: {title}"
             )));
@@ -3134,6 +3153,15 @@ impl BaseGame {
                 "1867: unsupported player count {}",
                 player_ids.len()
             )));
+        }
+        // 1817 family: Ruby's PLAYER_RANGE (1817: 3-12).
+        if let Some(f) = crate::g1817::family::family_of(t.name()) {
+            let n = player_ids.len() as u8;
+            if !(f.player_range.0..=f.player_range.1).contains(&n) {
+                return Err(crate::pyerr::exceptions::PyValueError::new_err(format!(
+                    "{title}: unsupported player count {n}"
+                )));
+            }
         }
         if t.is_g1822_family() {
             let n = player_ids.len() as u8;

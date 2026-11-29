@@ -51,6 +51,39 @@ def snap(g, id, seat, title)
     'finished' => g.finished,
     'bank' => g.bank.cash,
   }
+  if title == '1817'
+    # 1817 (scripts/ruby_diff.py's 1817 arm): sizes, signed certificates with Ruby's ids, the rate, the loans
+    # left, the companies' owners, the auction's seed money.
+    own = lambda do |o|
+      if o.respond_to?(:player?) && o.player? then "player:#{seat[o.id]}"
+      elsif o.respond_to?(:corporation?) && o.corporation? then "corp:#{o.id}"
+      elsif o.is_a?(Engine::SharePool) then 'market'
+      else o&.name end
+    end
+    g.corporations.each do |c|
+      corps[c.name]['size'] = c.total_shares
+      corps[c.name]['shares'] = g.shares_for_corporation(c).map { |sh| [sh.id, sh.percent, own.call(sh.owner)] }
+    end
+    row['interest'] = g.interest_rate
+    row['loans_left'] = g.loans.size
+    auc = g.round.steps.find { |st| st.is_a?(Engine::Game::G1817::Step::SelectionAuction) }
+    row['seed_money'] = auc&.seed_money
+    row['companies'] = g.companies.reject(&:closed?).select(&:owner).to_h { |c| [c.id, own.call(c.owner)] }
+    # the stock round's stage: each corporation's tokens (where each stands), its president, the players' order
+    # and passes
+    row['corp_tokens'] = g.corporations.to_h do |c|
+      [c.name, c.tokens.map { |t| t.city ? "#{t.city.hex.id}-#{t.city.index}" : nil }]
+    end
+    row['corp_owner'] = g.corporations.to_h { |c| [c.name, c.owner ? own.call(c.owner) : nil] }
+    row['order'] = g.players.map { |p| seat[p.id] }
+    row['passed'] = g.players.select(&:passed?).map { |p| seat[p.id] }
+    # the operating round's stage: the laid tiles (name and rotation), the hexes' assignments (mines, ranches,
+    # bridges), each corporation's trains by id, the depot's head and discards
+    row['tiles'] = g.hexes.reject { |h| h.tile.preprinted }.to_h { |h| [h.id, "#{h.tile.name}@#{h.tile.rotation}"] }
+    row['assigned'] = g.hexes.reject { |h| h.assignments.empty? }.to_h { |h| [h.id, h.assignments.keys.map(&:to_s).sort] }
+    row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
+    row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
+  end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
     row['order'] = g.players.map { |p| seat[p.id] }

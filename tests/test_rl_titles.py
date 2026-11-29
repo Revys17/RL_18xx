@@ -11,9 +11,13 @@ from rl18xx.rust_adapter import RustGameAdapter
 
 NEW_TITLES = ("1867", "1822", "1822PNW", "1822MX", "1822CA")
 
+# Rules titles: the engine plays and replays them, but they are not in the RL registry and the pipeline has no
+# spec for them until bots are wanted (engine-rs `title::rules_titles`; docs/RUST_PORT_1817_1871_1846.md §0.1).
+RULES_ONLY_TITLES = {"1817"}
+
 
 def test_every_engine_title_has_a_spec():
-    assert set(titles()) == set(engine_rs.supported_titles_py())
+    assert set(titles()) == set(engine_rs.supported_titles_py()) - RULES_ONLY_TITLES
     assert titles()[0] == "1830"
     with pytest.raises(ValueError, match="unknown title"):
         title_spec("1899")
