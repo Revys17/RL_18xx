@@ -33,7 +33,10 @@ GAMES = [json.loads(line) for line in gzip.open(RUBY, "rt").read().splitlines()]
 # liquidates it (Depot#available still counts them: the buyer's BuyTrain step stays open), the round loop that
 # keeps the end check of the action that started it (every corporation gone: Ruby cycles to turn 100, dnf), a lay
 # refused against the connected hexes Ruby kept from before a liquidation (no Graph#clear), and the exported 2s
-# rusting on the first 4 (an exported train stays the depot's: its rust pays the Inventor's corporation)
+# rusting on the first 4 (an exported train stays the depot's: its rust pays the Inventor's corporation), and two
+# bankruptcies in the acquisition round while the bank auctions a liquidated corporation: Acquire's re-checks (a
+# bankrupt next bidder passes; all passed, the bank liquidates) wait until no cash crisis is left (a chain of four
+# at 10 players; one that ends the game at 5)
 REGRESSION = HERE / "fixtures" / "1817_games" / "regression"
 REG_RUBY = HERE / "fixtures" / "1817_games" / "regression_rows.jsonl.gz"
 REG_GAMES = [json.loads(line) for line in gzip.open(REG_RUBY, "rt").read().splitlines()] if REG_RUBY.exists() else []
@@ -112,3 +115,14 @@ def test_the_regression_walks_cover_their_quirks():
     rows = {r["id"]: r for r in by["exported_trains_inventor_3p.json"]["rows"] if "id" in r}
     assert (rows[361]["corps"]["WT"]["cash"], rows[362]["corps"]["WT"]["cash"]) == (5, 65)
     assert (rows[361]["phase"], rows[362]["phase"]) == ("3", "4")
+    # UR, liquidated, up for the bank's auction: kept at $0 in the market with its trains and token through the
+    # chain's first three bankruptcies; the bank liquidates it at the last
+    rows = {r["id"]: r for r in by["bankruptcy_chain_acquisition_10p.json"]["rows"] if "id" in r}
+    for fid in (203, 204, 205):
+        ur = rows[fid]["corps"]["UR"]
+        assert (rows[fid]["step"], ur["p"], ur["shares"][0][2], len(ur["tr"])) == ("CashCrisis", 0, "market", 3)
+    assert rows[206]["corps"]["UR"]["p"] is None and rows[206]["corps"]["UR"]["tr"] == []
+    rows = {r["id"]: r for r in by["bankruptcy_ends_in_acquisition_5p.json"]["rows"] if "id" in r}
+    pw = rows[270]["corps"]["PW"]
+    assert rows[270]["finished"] and (pw["p"], pw["shares"][0][2]) == (0, "market")
+    assert ends["bankruptcy_ends_in_acquisition_5p.json"][0]["game_end_reason"] == "bankrupt"
