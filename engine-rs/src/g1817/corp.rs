@@ -40,21 +40,6 @@ impl BaseGame {
 
     // -- cash ------------------------------------------------------------------
 
-    /// The cash of a holder (a player, a corporation; the bank; the share pool
-    /// has none: Ruby `SharePool#cash` is 0).
-    pub(crate) fn g1817_cash_of(&self, who: &EntityId) -> i32 {
-        if let Some(p) = who.player_id() {
-            return self.g1817_player_cash(p);
-        }
-        if let Some(c) = who.corp_sym() {
-            return self.corporations[self.g1817_ci(c)].cash;
-        }
-        if who.0 == "bank" {
-            return self.bank.cash;
-        }
-        0
-    }
-
     fn g1817_add_cash(&mut self, who: &EntityId, delta: i32) {
         if let Some(p) = who.player_id() {
             self.g1817_player_mut(p).cash += delta;
@@ -216,11 +201,6 @@ impl BaseGame {
     /// `@game.cert_limit`.
     pub(crate) fn g1817_cert_limit(&self) -> i32 {
         self.cert_limit as i32
-    }
-
-    /// The player's open companies (Ruby `player.companies`).
-    pub(crate) fn g1817_companies_of(&self, owner: &EntityId) -> Vec<String> {
-        self.companies.iter().filter(|c| !c.closed && &c.owner == owner).map(|c| c.sym.clone()).collect()
     }
 
     /// G1817#bidding_power: cash + the face value of the player's companies.
@@ -569,7 +549,9 @@ impl BaseGame {
 
     /// G1817#convert: 2 → 5 shares (as sizing), or 5 → 10 (every
     /// certificate 10%, shorts −10%, the president's 20%, plus 5 × 10%
-    /// numbered 4..8); returns the new certificates' indices.
+    /// numbered 4..8); returns the new certificates' indices. (Called by the
+    /// merger and conversion round's stage; tested here.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn g1817_convert(&mut self, corp: &str) -> Result<Vec<u32>, crate::actions::GameError> {
         let total = self.g17().shares.total_shares(corp);
         let sp = &mut self.g17m().shares;
@@ -742,7 +724,9 @@ impl BaseGame {
     }
 
     /// G1817#payoff_loan: the corporation's last loan back to the bank; the
-    /// price moves right unless `adjust_share_price` is false.
+    /// price moves right unless `adjust_share_price` is false. (Called by the
+    /// operating and acquisition rounds' stages; tested here.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn g1817_payoff_loan(&mut self, corp: &str, adjust_share_price: bool) -> Result<(), crate::actions::GameError> {
         let Some(loan) = self.g17m().corps.get_mut(corp).and_then(|c| c.loans.pop()) else {
             return super::err(format!("{corp} does not have any loans"));
