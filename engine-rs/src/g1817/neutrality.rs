@@ -4,10 +4,12 @@
 //! optional-rule combinations and both cross-player policies, and hashes every position's moves (sorted 18xx.games
 //! dicts and price ranges), the move and price chosen, and the state where the walk ends (`g1817_snapshot`).
 //!
-//! The walks stop at the first operating round, so the stages still to come (the operating, merger and
-//! acquisition rounds) leave these digests unchanged; a change to what the auction or the stock round
-//! offers or does moves them. Like `crate::neutrality`'s pins: nothing here depends on hash-map order, and a
-//! digest is re-pinned only for an intended change, said so in its commit. Each walk prints its line to paste:
+//! The first pin's walks stop at the first operating round, so the later stages leave its digests unchanged;
+//! a change to what the auction or the first stock round offers or does moves them. The full-game pin
+//! (`training_neutrality_1817_full_walks`, added with the operating, merger and acquisition rounds) walks the same
+//! cases (seeds + 1000) through every round to the game's end: any rules or generator change moves it. Like
+//! `crate::neutrality`'s pins: nothing here depends on hash-map order, and a digest is re-pinned only for an
+//! intended change, said so in its commit. Each walk prints its line to paste:
 //!
 //!   cargo test --release --no-default-features --features python neutrality_1817 -- --nocapture
 
@@ -54,11 +56,25 @@ enum Pick {
 
 /// One walk: its digest, the moves applied, and the round it ended in.
 fn walk_1817(players: u32, seed: u64, rules: &[&str], policy: CrossPlayerPolicy, pick: Pick, max_moves: usize) -> (u64, usize, String) {
+    walk_1817_rounds(players, seed, rules, policy, pick, max_moves, false)
+}
+
+/// A walk; `all_rounds`: through every round (the operating, merger and acquisition rounds too) to the game's
+/// end or `max_moves`, else only the auction and the first stock round.
+fn walk_1817_rounds(
+    players: u32,
+    seed: u64,
+    rules: &[&str],
+    policy: CrossPlayerPolicy,
+    pick: Pick,
+    max_moves: usize,
+    all_rounds: bool,
+) -> (u64, usize, String) {
     let mut g = new_game(players, seed, rules);
     let mut rng = StdRng::seed_from_u64(seed);
     let mut h = Fnv::new();
     let mut moves = 0usize;
-    while moves < max_moves && !g.finished && matches!(g.r17().kind, RoundKind::Auction | RoundKind::Stock) {
+    while moves < max_moves && !g.finished && (all_rounds || matches!(g.r17().kind, RoundKind::Auction | RoundKind::Stock)) {
         let legal = g.g1817_legal_moves_with(policy);
         let mut rows: Vec<(String, Option<(i32, i32, i32)>, usize)> = legal
             .iter()
@@ -188,6 +204,60 @@ fn training_neutrality_1817_walks() {
     assert_eq!(got.len(), PINNED_1817.len(), "the pinned 1817 list and the cases differ: re-pin (module doc)");
     for (g, p) in got.iter().zip(PINNED_1817) {
         assert_eq!((g.0, g.1, g.2, g.3), (p.0, p.1, p.2, p.3), "the pinned 1817 list's order changed");
+        assert_eq!(
+            g.5, p.5,
+            "1817's generator or rules changed: {}p seed {} rules {:?} policy rules {} {:?}",
+            g.0, g.1, RULES_1817[g.2], g.3, g.4
+        );
+    }
+}
+
+const MAX_MOVES_1817_FULL: usize = 1500;
+
+/// (players, seed, rule combination, rules policy?, pick, digest) of the full-game walks: pinned at the
+/// operating, merger and acquisition rounds' stage of the 1817 port (branch port/g1817). Each walks every round
+/// to the game's end or 1,500 moves.
+#[rustfmt::skip]
+const PINNED_1817_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
+    use Pick::*;
+    &[
+        (3, 2817, 0, false, Busy, 0xf112e71e08e44026), // 79 moves, ends in Operating
+        (4, 2818, 0, true, Uniform, 0xabc4d71288853078), // 94 moves, ends in Stock
+        (5, 2819, 0, false, Busy, 0x81bab030d4f99e1b), // 131 moves, ends in Stock
+        (6, 2820, 0, true, Uniform, 0x3cb03ec818137a6b), // 198 moves, ends in Stock
+        (3, 2821, 1, true, Busy, 0xf99b908a51e0e353), // 72 moves, ends in Operating
+        (4, 2822, 1, false, Uniform, 0x9dfbbc7a4cbf4bde), // 171 moves, ends in Operating
+        (5, 2823, 1, true, Busy, 0x4199a4b90409a65e), // 101 moves, ends in Stock
+        (6, 2824, 1, false, Uniform, 0xbf2032d3753beda7), // 244 moves, ends in Acquisition
+        (3, 2825, 2, false, Busy, 0x44b9ab59e0a8413f), // 61 moves, ends in Stock
+        (4, 2826, 2, true, Uniform, 0xff5397e5418ce4de), // 348 moves, ends in Acquisition
+        (5, 2827, 2, false, Busy, 0xc781a713c42161f0), // 79 moves, ends in Stock
+        (6, 2828, 2, true, Uniform, 0x39874b737babb781), // 140 moves, ends in Stock
+        (3, 2829, 3, true, Busy, 0xce8d37e671b33767), // 98 moves, ends in Acquisition
+        (4, 2830, 3, false, Uniform, 0xd4d0ac58c905f7ed), // 218 moves, ends in Acquisition
+        (5, 2831, 3, true, Busy, 0xaf6e313819d6d182), // 88 moves, ends in Stock
+        (6, 2832, 3, false, Uniform, 0x3266050b4d265391), // 182 moves, ends in Stock
+    ]
+};
+
+/// The full-game pin: the same 16 cases (seeds + 1000) through every round.
+#[test]
+fn training_neutrality_1817_full_walks() {
+    let mut got = Vec::new();
+    let mut total = 0;
+    for (players, seed, combo, rules, pick) in cases_1817() {
+        let seed = seed + 1000;
+        let policy = if rules { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED };
+        let (digest, n, round) =
+            walk_1817_rounds(players, seed, RULES_1817[combo], policy, pick, MAX_MOVES_1817_FULL, true);
+        total += n;
+        eprintln!("        ({players}, {seed}, {combo}, {rules}, {pick:?}, 0x{digest:016x}), // {n} moves, ends in {round}");
+        got.push((players, seed, combo, rules, pick, digest));
+    }
+    eprintln!("training neutrality 1817 (full games): {} walks, {total} moves", got.len());
+    assert_eq!(got.len(), PINNED_1817_FULL.len(), "the pinned 1817 full-game list and the cases differ: re-pin (module doc)");
+    for (g, p) in got.iter().zip(PINNED_1817_FULL) {
+        assert_eq!((g.0, g.1, g.2, g.3), (p.0, p.1, p.2, p.3), "the pinned 1817 full-game list's order changed");
         assert_eq!(
             g.5, p.5,
             "1817's generator or rules changed: {}p seed {} rules {:?} policy rules {} {:?}",
