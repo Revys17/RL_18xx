@@ -77,6 +77,12 @@ def snap(g, id, seat, title)
     row['corp_owner'] = g.corporations.to_h { |c| [c.name, c.owner ? own.call(c.owner) : nil] }
     row['order'] = g.players.map { |p| seat[p.id] }
     row['passed'] = g.players.select(&:passed?).map { |p| seat[p.id] }
+    # the operating round's stage: the laid tiles (name and rotation), the hexes' assignments (mines, ranches,
+    # bridges), each corporation's trains by id, the depot's head and discards
+    row['tiles'] = g.hexes.reject { |h| h.tile.preprinted }.to_h { |h| [h.id, "#{h.tile.name}@#{h.tile.rotation}"] }
+    row['assigned'] = g.hexes.reject { |h| h.assignments.empty? }.to_h { |h| [h.id, h.assignments.keys.map(&:to_s).sort] }
+    row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
+    row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
   end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
