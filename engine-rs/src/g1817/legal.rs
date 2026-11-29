@@ -315,7 +315,11 @@ impl BaseGame {
                 }
                 None => {
                     for c in &self.corporations {
-                        if !self.g17().corps.get(&c.sym).map_or(false, |s| s.ipoed) {
+                        // (no IPO without an open city location: the printed
+                        // rules 5.5, where Ruby dead-ends)
+                        if !self.g17().corps.get(&c.sym).map_or(false, |s| s.ipoed)
+                            && !self.g1817_home_token_locations(&c.sym).is_empty()
+                        {
                             self.g1817_corp_bid_moves(pid, &c.sym, MIN_BID, out);
                         }
                     }

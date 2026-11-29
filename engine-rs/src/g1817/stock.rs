@@ -19,6 +19,10 @@
 //! auction's win passes the step for the player whose turn it is; the
 //! corporate actions are offered to the current bidder too (Ruby does not
 //! close them during an auction).
+//!
+//! Printed rules over a Ruby dead end: a bid that would open an IPO while no
+//! city has an open slot is refused (rules 5.5); Ruby opens the auction and
+//! its HomeToken step then waits for a token no hex can take.
 
 use std::collections::BTreeMap;
 
@@ -587,6 +591,14 @@ impl BaseGame {
                     // Ruby raises at the win (process_par: can_par?)
                     return err(format!("{corp} cannot be parred"));
                 }
+                if self.g1817_home_token_locations(corp).is_empty() {
+                    // Ruby opens the auction and leaves a pending home token
+                    // with no hex (a dead end: HomeToken refuses every
+                    // place_token); the printed rules (5.5): "A new company
+                    // IPO may not occur if there are no open city locations
+                    // to place a starting station marker".
+                    return err(format!("1817: no open city location for {corp}'s starting station marker"));
+                }
                 self.r17m().last_to_act = Some(pid);
                 self.srm().current_actions.clear();
                 self.g1817_place_home_token(corp);
@@ -945,11 +957,17 @@ impl BaseGame {
         if self.sr().pending_tokens.iter().any(|p| p.corp == corp) {
             return;
         }
-        let hexes: Vec<String> = (0..self.hexes.len())
+        let hexes = self.g1817_home_token_locations(corp);
+        self.srm().pending_tokens.push(PendingToken { corp: corp.to_string(), hexes });
+    }
+
+    /// G1817#home_token_locations: every hex with a city the corporation
+    /// could token for free (map order).
+    pub(crate) fn g1817_home_token_locations(&self, corp: &str) -> Vec<String> {
+        (0..self.hexes.len())
             .filter(|&hi| (0..self.hexes[hi].tile.cities.len()).any(|c| self.g1817_city_tokenable(corp, hi, c)))
             .map(|hi| self.hexes[hi].id.clone())
-            .collect();
-        self.srm().pending_tokens.push(PendingToken { corp: corp.to_string(), hexes });
+            .collect()
     }
 
     /// The open slot of a city (Ruby `get_slot`; 1817 has no reservations).

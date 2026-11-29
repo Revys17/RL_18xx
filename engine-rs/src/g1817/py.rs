@@ -316,10 +316,21 @@ impl BaseGame {
     }
 
     /// Whether the live state is one where Ruby cannot go on (a dead end
-    /// the engine resolves by the printed rules): none in the stages
-    /// ported so far.
+    /// the engine resolves by the printed rules). None: the engine refuses
+    /// the actions that lead Ruby into its dead ends (a new IPO with no open
+    /// city, an acquisition bid on another corporation than the one up), so
+    /// its games never reach one.
     fn g1817_ruby_dead_end(&self) -> bool {
         false
+    }
+
+    /// `home_token_locations(corporation)`: the hexes with a city the
+    /// corporation could token for free (a new IPO needs one).
+    fn g1817_home_token_hexes(&self, corp: &str) -> Vec<String> {
+        if self.g1817.is_none() {
+            return Vec::new();
+        }
+        self.g1817_home_token_locations(corp)
     }
 
     /// Whether the live round is one whose steps are not ported yet (the
