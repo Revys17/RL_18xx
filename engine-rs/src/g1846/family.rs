@@ -68,6 +68,15 @@ pub struct Family {
     /// TILE_COST (every lay costs at least this).
     pub tile_cost: i32,
 
+    // -- shares -------------------------------------------------------------------
+    /// MARKET_SHARE_LIMIT (the pool's cap per corporation, percent).
+    pub market_share_limit: i32,
+    /// `Corporation#max_ownership_percent` (`corporation_opts`: 70 in the 2p
+    /// variant, else the default 60).
+    pub max_ownership_percent: i32,
+    /// The corporations' `float_percent` (entities.rb: 20 each).
+    pub float_percent: i32,
+
     // -- market, trains, phases, map ------------------------------------------
     pub market: &'static [&'static [&'static str]],
     pub trains: fn() -> Vec<TrainDef>,

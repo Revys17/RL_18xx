@@ -36,6 +36,7 @@
 //! lands.
 
 pub mod abilities;
+pub mod corp;
 pub mod draft;
 pub mod family;
 pub mod market;

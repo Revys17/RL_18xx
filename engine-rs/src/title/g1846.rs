@@ -311,6 +311,13 @@ pub static FAMILY: Family = Family {
     steamboat_hexes: data::STEAMBOAT_HEXES,
     tile_cost: data::TILE_COST,
 
+    // Game::Base MARKET_SHARE_LIMIT (G1846 keeps the default)
+    market_share_limit: 50,
+    // Corporation's default (G1846#corporation_opts sets 70 for the 2p variant only)
+    max_ownership_percent: 60,
+    // CORPORATIONS' `float_percent: 20`
+    float_percent: 20,
+
     market: data::MARKET,
     trains: data::trains,
     train_variants: data::TRAIN_VARIANTS,
