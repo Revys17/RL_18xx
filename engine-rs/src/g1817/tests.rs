@@ -155,10 +155,10 @@ fn auction_with_seed_money_runs_to_the_stock_round() {
     // priority: the player after the last to act in the auction
     assert_eq!(g.players[0].id, 2);
     assert_eq!(acting(&g), Some(2));
-    // the stock round's steps are not ported yet: the action is refused and
-    // the game is unchanged
+    // a pass by a player whose turn it is not is refused, and the game is
+    // unchanged
     let before = g.g1817_snapshot_value();
-    assert!(g.g1817_process_action(&Action::Pass { entity_id: "2".into() }).is_err());
+    assert!(g.g1817_process_action(&Action::Pass { entity_id: "3".into() }).is_err());
     assert_eq!(before, g.g1817_snapshot_value());
 }
 
@@ -171,4 +171,200 @@ fn a_refused_action_changes_nothing() {
     let a = Action::Bid { entity_id: "1".into(), company_sym: "NOPE".into(), price: 0 };
     assert!(g.g1817_process_action(&a).is_err());
     assert_eq!(before, g.g1817_snapshot_value());
+}
+
+// ---------------------------------------------------------------------------
+// The share pool's operations (corp.rs), on hand-built positions: each
+// expectation is what Ruby's G1817 / SharePool code does there.
+// ---------------------------------------------------------------------------
+
+use crate::entities::EntityId;
+
+/// A started corporation: price at the $100 cell, the president's
+/// certificate with player `pres`, floated.
+fn start(g: &mut BaseGame, corp: &str, pres: u32) {
+    let at = g.g17().market.find_price(100).unwrap();
+    g.g1817_move_to(corp, at, true);
+    let c = g.g17m().corps.get_mut(corp).unwrap();
+    c.ipoed = true;
+    let b = super::corp::Bundle { corp: corp.into(), shares: vec![0], percent: 100 };
+    g.g1817_pool_buy_shares(&EntityId::player(pres), &b).unwrap();
+}
+
+fn ids(g: &BaseGame, corp: &str) -> Vec<(String, i32, String)> {
+    let sp = &g.g17().shares;
+    sp.of_corp(corp).into_iter().map(|i| (sp.all[i].id(), sp.all[i].percent, sp.all[i].owner.0.clone())).collect()
+}
+
+fn give(g: &mut BaseGame, corp: &str, index: u32, to: u32) {
+    let pct = g.g1817_share(corp, index).unwrap().percent;
+    let b = super::corp::Bundle { corp: corp.into(), shares: vec![index], percent: pct };
+    g.g1817_transfer_shares(&b, &EntityId::player(to), None, true, false);
+}
+
+#[test]
+fn starting_a_corporation_pays_par_and_floats() {
+    let mut g = new_game(3, 1, &[]);
+    let cash = g.g1817_player_cash(1);
+    start(&mut g, "A&S", 1);
+    assert_eq!(g.g1817_player_cash(1), cash - 200);
+    assert_eq!(g.corporations[g.g1817_ci("A&S")].cash, 200);
+    assert!(g.corporations[g.g1817_ci("A&S")].floated);
+    assert_eq!(g.g1817_president("A&S"), Some(1));
+    assert_eq!(ids(&g, "A&S"), [("A&S_0".to_string(), 100, "player:1".to_string())]);
+}
+
+#[test]
+fn sizing_and_conversion_change_the_certificates_in_place() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    g.g1817_size_corporation("A&S", 5).unwrap();
+    let want5 = [("A&S_0", 40, "player:1"), ("A&S_1", 20, "corp:A&S"), ("A&S_2", 20, "corp:A&S"), ("A&S_3", 20, "corp:A&S")];
+    let got: Vec<(String, i32, String)> = ids(&g, "A&S");
+    assert_eq!(got, want5.iter().map(|(a, b, c)| (a.to_string(), *b, c.to_string())).collect::<Vec<_>>());
+    assert_eq!(g.g17().shares.total_shares("A&S"), 5);
+    assert_eq!(g.g17().corps["A&S"].max_ownership_percent, 60);
+    assert!(g.g1817_size_corporation("A&S", 10).is_err(), "only a 2-share corporation is sized");
+    // a 5-share corporation with a short converts: every share 10%, the short
+    // -10%, the president's 20%, five new 10% shares numbered 4..8
+    give(&mut g, "A&S", 1, 2);
+    g.g17m().corps.get_mut("A&S").unwrap().operated = true;
+    g.g1817_short(3, "A&S");
+    let new = g.g1817_convert("A&S").unwrap();
+    assert_eq!(new, [4, 5, 6, 7, 8]);
+    let got = ids(&g, "A&S");
+    let pct: Vec<(String, i32)> = got.iter().map(|(a, b, _)| (a.clone(), *b)).collect();
+    assert_eq!(
+        pct,
+        [("A&S_0", 20), ("A&S_1", 10), ("A&S_2", 10), ("A&S_3", 10), ("A&S_11", -10), ("A&S_10", 10), ("A&S_4", 10),
+         ("A&S_5", 10), ("A&S_6", 10), ("A&S_7", 10), ("A&S_8", 10)]
+            .iter()
+            .map(|(a, b)| (a.to_string(), *b))
+            .collect::<Vec<_>>()
+    );
+    assert!(g.g1817_convert("A&S").is_err(), "a 10-share corporation cannot convert");
+}
+
+#[test]
+fn a_short_is_a_pool_share_and_its_negative_twin() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    g.g1817_size_corporation("A&S", 5).unwrap();
+    let bank = g.bank.cash;
+    let cash = g.g1817_player_cash(2);
+    g.g1817_short(2, "A&S");
+    // Ruby: index max(top, 9) + 1 into the pool, + 2 for the player; the bank
+    // pays the market price
+    assert_eq!(g.g1817_share("A&S", 10).map(|s| (s.percent, s.owner.0.clone(), s.buyable)), Some((20, "market".into(), true)));
+    assert_eq!(
+        g.g1817_share("A&S", 11).map(|s| (s.percent, s.owner.0.clone(), s.buyable, s.counts_for_limit)),
+        Some((-20, "player:2".into(), false, false))
+    );
+    assert_eq!(g.g1817_player_cash(2), cash + 100);
+    assert_eq!(g.bank.cash, bank - 100);
+    assert_eq!(g.g1817_num_certs(2), 0, "a short does not count for the limit");
+    // the next short numbers from the new top
+    g.g1817_short(3, "A&S");
+    assert!(g.g1817_share("A&S", 12).is_some() && g.g1817_share("A&S", 13).is_some());
+    // buying the pool share back cancels it against the short
+    let b = super::corp::Bundle { corp: "A&S".into(), shares: vec![10], percent: 20 };
+    g.g1817_pool_buy_shares(&EntityId::player(2), &b).unwrap();
+    g.g1817_unshort(&EntityId::player(2), "A&S", 10);
+    assert!(g.g1817_share("A&S", 10).is_none() && g.g1817_share("A&S", 11).is_none());
+    assert_eq!(g.g1817_percent_of(&EntityId::player(2), "A&S"), 0);
+    // the market cancels its own shorts against its long shares
+    let pool = EntityId::market();
+    let s13 = g.g17().shares.find("A&S", 13).unwrap();
+    g.g17m().shares.transfer(s13, &pool);
+    g.g1817_close_market_shorts();
+    assert!(g.g1817_entity_shorts(&pool, "A&S").is_empty());
+    assert_eq!(g.g1817_percent_of(&pool, "A&S"), 0);
+}
+
+#[test]
+fn the_bank_closes_the_pools_shorts_with_treasury_shares() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    g.g1817_size_corporation("A&S", 5).unwrap();
+    g.g1817_short(2, "A&S");
+    // a bankrupt player's short goes to the pool (later stage): simulate it
+    let s11 = g.g17().shares.find("A&S", 11).unwrap();
+    g.g17m().shares.transfer(s11, &EntityId::market());
+    let corp_cash = g.corporations[g.g1817_ci("A&S")].cash;
+    g.g1817_close_bank_shorts();
+    // the pool bought A&S_1 from the treasury (the bank paid the market
+    // price to the corporation) and cancelled it against the short
+    assert_eq!(g.corporations[g.g1817_ci("A&S")].cash, corp_cash + 100);
+    assert!(g.g1817_share("A&S", 1).is_none() && g.g1817_share("A&S", 11).is_none());
+    assert!(g.g1817_entity_shorts(&EntityId::market(), "A&S").is_empty());
+}
+
+#[test]
+fn selling_part_of_the_presidents_certificate_swaps_the_presidency() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    g.g1817_size_corporation("A&S", 5).unwrap();
+    give(&mut g, "A&S", 1, 2);
+    give(&mut g, "A&S", 2, 2);
+    g.g17m().corps.get_mut("A&S").unwrap().operated = true;
+    // player 1's bundles: the 40% president's certificate and its 20% part
+    let bundles = g.g1817_bundles_for_corporation(&EntityId::player(1), "A&S");
+    assert_eq!(bundles.iter().map(|b| b.percent).collect::<Vec<_>>(), [20, 40]);
+    let part = bundles[0].clone();
+    assert!(g.g1817_can_dump(&EntityId::player(1), &part), "player 2 holds 40%");
+    g.g1817_sell_shares_and_change_price(&part, true);
+    // Ruby: player 2 presides with the president's certificate; their two
+    // 20% shares went to the pool; one of them came back to player 1 (the
+    // partial sale)
+    assert_eq!(g.g1817_president("A&S"), Some(2));
+    let got = ids(&g, "A&S");
+    assert_eq!(got[0], ("A&S_0".to_string(), 40, "player:2".to_string()));
+    assert_eq!(g.g1817_percent_of(&EntityId::player(1), "A&S"), 20);
+    assert_eq!(g.g1817_percent_of(&EntityId::market(), "A&S"), 20);
+    let holders = g.g17().shares.holders["A&S"].clone();
+    let h = |o: &str| holders.iter().find(|(e, _)| e.0 == o).map(|x| x.1);
+    assert_eq!((h("player:1"), h("player:2"), h("market")), (Some(20), Some(40), Some(20)));
+}
+
+#[test]
+fn loans_move_the_price_and_follow_the_size() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    let at = g.g1817_at("A&S").unwrap();
+    g.g1817_take_loan("A&S").unwrap();
+    assert_eq!(g.g1817_at("A&S"), Some((at.0, at.1 - 1)));
+    assert_eq!(g.g17().corps["A&S"].loans, [69]);
+    assert_eq!(g.corporations[g.g1817_ci("A&S")].cash, 300);
+    g.g1817_take_loan("A&S").unwrap();
+    assert!(g.g1817_take_loan("A&S").is_err(), "a 2-share corporation takes at most 2 loans");
+    g.g1817_payoff_loan("A&S", true).unwrap();
+    assert_eq!(g.g1817_at("A&S"), Some((at.0, at.1 - 1)));
+    assert_eq!(g.g17().loans.last(), Some(&68));
+    // a price never moves into the liquidation cell, but liquidation forces it
+    g.g1817_liquidate("A&S");
+    assert!(g.g1817_cell("A&S").unwrap().liquidation());
+}
+
+#[test]
+fn the_stock_rounds_end_moves_sold_out_and_pool_shares() {
+    let mut g = new_game(3, 1, &["short_squeeze"]);
+    start(&mut g, "A&S", 1);
+    g.g1817_size_corporation("A&S", 5).unwrap();
+    for i in 1..=3 {
+        give(&mut g, "A&S", i, 2);
+    }
+    g.g17m().corps.get_mut("A&S").unwrap().operated = true;
+    // players hold 120% (one short in the pool's twin): sold out, squeezed
+    g.g1817_short(3, "A&S");
+    let s10 = g.g17().shares.find("A&S", 10).unwrap();
+    g.g17m().shares.transfer(s10, &EntityId::player(1));
+    let at = g.g1817_at("A&S").unwrap();
+    g.g1817_stock_finish_round();
+    assert_eq!(g.g1817_at("A&S"), Some((at.0, at.1 + 2)), "sold out with short_squeeze: two right");
+    // a pool share drops it one left per share
+    let s10 = g.g17().shares.find("A&S", 10).unwrap();
+    g.g17m().shares.transfer(s10, &EntityId::market());
+    let at = g.g1817_at("A&S").unwrap();
+    g.g1817_stock_finish_round();
+    assert_eq!(g.g1817_at("A&S"), Some((at.0, at.1 + 1 - 1)), "sold out (100%) right, one pool share left");
 }

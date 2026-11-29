@@ -42,6 +42,7 @@ pub mod family;
 pub mod market;
 pub mod py;
 pub mod shares;
+pub mod stock;
 #[cfg(test)]
 mod tests;
 
@@ -57,6 +58,7 @@ use crate::game::BaseGame;
 pub use auction::AuctionSt;
 use market::Market;
 use shares::SharePool;
+pub use stock::StockSt;
 
 pub fn err<T>(msg: impl Into<String>) -> Result<T, GameError> {
     Err(GameError::new(msg.into()))
@@ -249,6 +251,8 @@ pub struct RoundSt {
     pub offering: Vec<String>,
     /// SelectionAuction's state.
     pub auction: AuctionSt,
+    /// The stock round's steps' state (BuySellParShares, HomeToken).
+    pub stock: StockSt,
 }
 
 impl RoundSt {
@@ -267,6 +271,7 @@ impl RoundSt {
             pass_order: Vec::new(),
             offering: Vec::new(),
             auction: AuctionSt::default(),
+            stock: StockSt::default(),
         }
     }
 
@@ -715,23 +720,37 @@ impl BaseGame {
     pub(crate) fn g1817_step_active(&self, i: usize) -> bool {
         let r = self.r17();
         match r.steps[i] {
-            // Engine::Step::DiscardTrain / HomeToken: active only while a
-            // corporation is over its train limit / a home token is pending
-            // (none yet: the stages that create them land with them).
-            Step::DiscardTrain | Step::HomeToken => false,
+            // HomeToken#active?: a home token is pending (whatever `passed`)
+            Step::HomeToken => !r.stock.pending_tokens.is_empty(),
+            // Engine::Step::DiscardTrain: active while a corporation is over
+            // its train limit (no train is bought before the operating
+            // round's stage)
+            Step::DiscardTrain => false,
+            // G1817 Bankrupt / CashCrisis#active?: a cash crisis player (set
+            // by the operating round's after_process; its stage)
+            Step::Bankrupt | Step::CashCrisis => false,
             _ => !r.passed[i],
         }
     }
 
     /// Ruby `step.blocks?`.
-    pub(crate) fn g1817_step_blocks(&self, _i: usize) -> bool {
-        true
+    pub(crate) fn g1817_step_blocks(&self, i: usize) -> bool {
+        match self.r17().steps[i] {
+            // Not ported yet (the operating round's stage), as Ruby answers
+            // at an operating turn's start: Loan#blocks? needs the turn's
+            // interest paid; SpecialTrack#blocks? a company acting; Assign
+            // never blocks.
+            Step::Loan | Step::SpecialTrack | Step::Assign => false,
+            _ => true,
+        }
     }
 
     /// Ruby `step.current_entity` (`active_entities[0]`).
     pub(crate) fn g1817_step_current_entity(&self, i: usize) -> Option<Ent> {
         match self.r17().steps[i] {
             Step::SelectionAuction => self.g1817_auction_current_entity(),
+            Step::HomeToken => self.r17().stock.pending_tokens.first().map(|p| Ent::Corp(p.corp.clone())),
+            Step::BuySellParShares => self.g1817_bsps_current(),
             _ => self.g1817_round_entity(),
         }
     }
@@ -767,6 +786,14 @@ impl BaseGame {
         let step = self.r17().steps[i];
         match step {
             Step::SelectionAuction => self.g1817_auction_actions(ent),
+            Step::HomeToken => {
+                if self.g1817_step_current_entity(i).as_ref() == Some(ent) {
+                    vec!["place_token"]
+                } else {
+                    Vec::new()
+                }
+            }
+            Step::BuySellParShares => self.g1817_bsps_actions(ent),
             // Not ported yet: the step answers its class's ACTIONS for the
             // round's current entity, so the round blocks where Ruby's would
             // (and `process` refuses).
@@ -783,6 +810,8 @@ impl BaseGame {
     fn g1817_step_process(&mut self, i: usize, ent: &Ent, action: &Action) -> Result<(), GameError> {
         match self.r17().steps[i] {
             Step::SelectionAuction => self.g1817_auction_process(ent, action),
+            Step::HomeToken => self.g1817_home_token_process(ent, action),
+            Step::BuySellParShares => self.g1817_bsps_process(ent, action),
             step => err(format!(
                 "1817: {} is not ported yet (action {} by {})",
                 step.ruby_name(),
@@ -807,12 +836,20 @@ impl BaseGame {
 
     /// Ruby `step.skip!` (default `pass!`).
     fn g1817_step_skip(&mut self, i: usize) {
-        self.r17m().passed[i] = true;
+        match self.r17().steps[i] {
+            Step::BuySellParShares => {
+                let _ = self.g1817_bsps_pass();
+            }
+            _ => self.r17m().passed[i] = true,
+        }
     }
 
-    /// Ruby `@round.after_process(action)` (Round::Auction has none; the
-    /// stock round's moves to the next player once no step is active).
+    /// Ruby `@round.after_process(action)` (Round::Auction has none;
+    /// Round::Stock moves to the next player once no step is active).
     fn g1817_after_process(&mut self, _action: &Action) -> Result<(), GameError> {
+        if self.r17().kind == RoundKind::Stock && self.g1817_active_step().is_none() {
+            self.g1817_stock_next_entity();
+        }
         Ok(())
     }
 
@@ -821,10 +858,11 @@ impl BaseGame {
         match self.r17().kind {
             RoundKind::Stock => {
                 // Round::Stock#setup: skip_steps; next_entity! unless
-                // active_step. (The skeleton's BuySellParShares always blocks;
-                // the stock round's next_entity! / finish_round land with its
-                // stage.)
+                // active_step.
                 self.g1817_skip_steps();
+                if self.g1817_active_step().is_none() {
+                    self.g1817_stock_next_entity();
+                }
             }
             // Round::Operating / Merger / Acquisition#setup (payout_companies,
             // start_operating, the merger round's skip; their stages).
@@ -839,10 +877,7 @@ impl BaseGame {
         }
         match self.r17().kind {
             // Round::Stock#finished?: every player passed
-            RoundKind::Stock => {
-                let r = self.r17();
-                r.entities.iter().all(|e| e.parse().map_or(false, |p| self.g1817_player_passed(p)))
-            }
+            RoundKind::Stock => self.g1817_stock_finished(),
             _ => self.g1817_active_step().is_none(),
         }
     }
@@ -932,8 +967,8 @@ impl BaseGame {
 
     fn g1817_new_stock_round(&mut self) {
         self.g17m().round_counter += 1;
-        // stock_round: close_bank_shorts (none before the first short);
-        // @interest_fixed = nil.
+        // stock_round: close_bank_shorts; @interest_fixed = nil.
+        self.g1817_close_bank_shorts();
         self.g17m().interest_fixed = None;
         let players: Vec<String> = self.players.iter().filter(|p| !p.bankrupt).map(|p| p.id.to_string()).collect();
         self.g17m().round = RoundSt::new(RoundKind::Stock, 1, players);

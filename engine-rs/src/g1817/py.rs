@@ -55,8 +55,28 @@ impl BaseGame {
             })
             .collect();
         let mut corps = Map::new();
+        let mut corp_tokens = Map::new();
+        let mut corp_owner = Map::new();
         for c in &self.corporations {
             let cs = st.corps.get(&c.sym).cloned().unwrap_or_default();
+            // each token: "<hex>-<city index>" where it stands, or null
+            let tokens: Vec<Value> = c
+                .tokens
+                .iter()
+                .map(|t| {
+                    if !t.used || t.city_hex_id.is_empty() {
+                        return Value::Null;
+                    }
+                    let ci = self.hex_idx.get(t.city_hex_id.as_str()).and_then(|&hi| {
+                        self.hexes[hi]
+                            .tile
+                            .cities
+                            .iter()
+                            .position(|city| city.tokens.iter().flatten().any(|x| x.corporation_id == c.sym))
+                    });
+                    json!(format!("{}-{}", t.city_hex_id, ci.unwrap_or(0)))
+                })
+                .collect();
             let shares: Vec<Value> = st
                 .shares
                 .of_corp(&c.sym)
@@ -66,6 +86,8 @@ impl BaseGame {
                     json!([s.id(), s.percent, s.owner.0, s.president])
                 })
                 .collect();
+            corp_tokens.insert(c.sym.clone(), json!(tokens));
+            corp_owner.insert(c.sym.clone(), owner(&cs.owner));
             corps.insert(
                 c.sym.clone(),
                 json!({
@@ -150,6 +172,16 @@ impl BaseGame {
             "phase": self.phase.name,
             "operating_rounds": st.operating_rounds,
             "players": players,
+            "order": self.players.iter().map(|p| p.id).collect::<Vec<_>>(),
+            "corp_tokens": Value::Object(corp_tokens),
+            "corp_owner": Value::Object(corp_owner),
+            "stock": json!({
+                "auctioning": r.stock.auctioning,
+                "bids": r.stock.bids.iter().map(|x| json!([x.player, x.price])).collect::<Vec<_>>(),
+                "active_bidders": r.stock.active_bidders,
+                "winning_bid": r.stock.winning_bid.as_ref().map(|w| json!([w.player, w.corp, w.price])),
+                "pending_tokens": r.stock.pending_tokens.iter().map(|p| json!([p.corp, p.hexes])).collect::<Vec<_>>(),
+            }),
             "bank": self.bank.cash,
             "cert_limit": self.cert_limit,
             "companies": companies,
