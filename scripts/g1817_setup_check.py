@@ -36,9 +36,9 @@ sys.path.insert(0, str(REPO))
 
 from tests.title_replay_harness import replay_game, ruby_filtered_actions  # noqa: E402
 
-# Set to True once G1817::Step::BuySellParShares is ported: the auction's end is then compared even where the
-# auction's last action carries the stock round's programmed passes.
-STOCK_ROUND_PORTED = False
+# True since the stock round's stage (G1817::Step::BuySellParShares ported): the auction's end is compared even
+# where the auction's last action carries the stock round's programmed passes (226024, 259306).
+STOCK_ROUND_PORTED = True
 
 FIELDS = (
     "map", "round", "round_num", "step", "ent", "turn", "phase", "operating_rounds", "players", "bank", "cert_limit",
