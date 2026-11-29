@@ -226,6 +226,6 @@ impl BaseGame {
     /// The president of a 1817 corporation: the holder of its president's
     /// certificate, when a player holds it.
     pub(crate) fn g1817_president(&self, corp: &str) -> Option<u32> {
-        self.g17().shares.presidents_share(corp)?.owner.player_id()
+        self.g1817_corp_owner(corp).player_id()
     }
 }

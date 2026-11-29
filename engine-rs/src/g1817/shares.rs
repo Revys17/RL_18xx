@@ -171,6 +171,16 @@ impl SharePool {
         self.holders_add(&corp, to, pct);
     }
 
+    /// SharePool#move_share: the share changes owner (appended to the new
+    /// owner's list); `share_holders` is NOT touched (the caller's bundle
+    /// transfer, or a presidency swap that nets to zero, accounts for it).
+    pub fn move_share(&mut self, i: usize, to: &EntityId) {
+        let seq = self.bump();
+        let s = &mut self.all[i];
+        s.owner = to.clone();
+        s.seq = seq;
+    }
+
     /// Ruby `add_new_share(share)`: appended to `@_shares` and its owner's
     /// list.
     pub fn add_new_share(&mut self, mut share: Share) -> usize {

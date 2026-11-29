@@ -37,6 +37,7 @@
 
 pub mod abilities;
 pub mod auction;
+pub mod corp;
 pub mod family;
 pub mod market;
 pub mod py;
@@ -279,7 +280,7 @@ impl RoundSt {
 // ---------------------------------------------------------------------------
 
 /// Per-corporation state the shared `Corporation` has no field for.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CorpSt {
     /// Ruby `ipoed` (started by the stock round's auction).
     pub ipoed: bool,
@@ -293,6 +294,22 @@ pub struct CorpSt {
     pub max_ownership_percent: i32,
     /// Its loans (ids from the bank's pool, Ruby `entity.loans`).
     pub loans: Vec<u32>,
+    /// Ruby `Corporation#owner` (the president: set by `transfer_shares`;
+    /// none before its start).
+    pub owner: EntityId,
+}
+
+impl Default for CorpSt {
+    fn default() -> Self {
+        CorpSt {
+            ipoed: false,
+            operated: false,
+            price: None,
+            max_ownership_percent: 100,
+            loans: Vec::new(),
+            owner: EntityId::none(),
+        }
+    }
 }
 
 /// The 1817 family's own state (see the module docs).
@@ -331,6 +348,15 @@ pub struct G1817State {
     pub round_counter: u32,
     /// Ruby `@game_end_trigger`: (reason, timing).
     pub game_end_trigger: Option<(String, String)>,
+    /// Ruby `@owner_when_liquidated` (corporation → its president then).
+    pub owner_when_liquidated: BTreeMap<String, EntityId>,
+    /// Ruby `@stock_prices_start_merger` (corporation → its market cell
+    /// before the merger round; None for no price).
+    pub stock_prices_start_merger: BTreeMap<String, Option<(usize, usize)>>,
+    /// The company abilities used up (company, ability type): Ruby's
+    /// `ability.use!` with `remove_when_used_up` (the Train Station's
+    /// `additional_token`).
+    pub used_abilities: Vec<(String, String)>,
     pub game_end_reason: Option<String>,
     /// The live round.
     pub round: RoundSt,
@@ -608,6 +634,9 @@ impl BaseGame {
             final_operating_rounds: None,
             round_counter: 0,
             game_end_trigger: None,
+            owner_when_liquidated: BTreeMap::new(),
+            stock_prices_start_merger: BTreeMap::new(),
+            used_abilities: Vec::new(),
             game_end_reason: None,
             round: RoundSt::new(RoundKind::Auction, 1, players),
         };
