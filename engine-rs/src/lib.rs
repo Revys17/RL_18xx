@@ -4,11 +4,12 @@
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-/// The titles this engine build can construct (`BaseGame.new_titled`).
+/// The titles this engine build can construct (`BaseGame.new_titled`): the
+/// RL registry, then the rules titles (`title::rules_titles`).
 #[cfg(feature = "python")]
 #[pyfunction]
 fn supported_titles_py() -> Vec<&'static str> {
-    title::all_titles().iter().map(|t| t.name()).collect()
+    title::all_titles().iter().chain(title::rules_titles()).map(|t| t.name()).collect()
 }
 
 pub mod pyerr;
@@ -21,6 +22,7 @@ pub mod decode;
 pub mod encoder;
 pub mod entities;
 pub mod factored;
+pub mod g1817;
 pub mod g1822;
 pub mod g1867;
 pub mod game;

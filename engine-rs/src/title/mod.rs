@@ -1,3 +1,5 @@
+pub mod g1817;
+pub mod g1817_data;
 pub mod g1822;
 pub mod g1822ca;
 pub mod g1822ca_data;
@@ -652,12 +654,37 @@ pub fn all_titles() -> &'static [&'static dyn GameTitle] {
     }
 }
 
+/// RULES titles: titles the engine plays and replays that are NOT in the RL
+/// registry `all_titles()` (no RL layout, encoder or vocabulary iterates
+/// them, so registering one leaves the training's per-title tables and pins
+/// untouched by construction). 1817 (docs/RUST_PORT_1817_1871_1846.md:
+/// bots later, at Caleb's discretion). The site's trimmed wasm package
+/// (`site-titles`) leaves them out until the site layer offers them.
+pub fn rules_titles() -> &'static [&'static dyn GameTitle] {
+    #[cfg(any(test, not(feature = "site-titles")))]
+    {
+        static TITLES: [&'static dyn GameTitle; 1] = [&g1817::G1817];
+        &TITLES
+    }
+    #[cfg(all(not(test), feature = "site-titles"))]
+    {
+        &[]
+    }
+}
+
+/// Whether `name` is a title this build can construct: the RL registry
+/// (`all_titles`) or a rules title (`rules_titles`).
+pub fn is_registered(name: &str) -> bool {
+    all_titles().iter().chain(rules_titles()).any(|t| t.name() == name)
+}
+
 /// The title impl for a game's `title` string. Unknown names panic — the
 /// string is engine-internal (set from `GameTitle::name` at construction),
 /// so a miss is a bug, not user input.
 pub fn resolve(name: &str) -> &'static dyn GameTitle {
     all_titles()
         .iter()
+        .chain(rules_titles())
         .copied()
         .find(|t| t.name() == name)
         .unwrap_or_else(|| panic!("unknown game title: {name}"))
