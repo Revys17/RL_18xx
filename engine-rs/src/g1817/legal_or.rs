@@ -20,7 +20,7 @@
 //! * While DiscardTrain blocks, also what Ruby takes then from the acting
 //!   president's other corporations: another crowded corporation's discards
 //!   and the operating corporation's loan (`g1817_discard_others`; another
-//!   president's are out of turn, replay-only).
+//!   president's are out of turn: `g1817_out_of_turn_moves_with`).
 
 use crate::actions::{Action, DividendKind};
 use crate::entities::EntityId;

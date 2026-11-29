@@ -264,17 +264,7 @@ impl BaseGame {
     fn g1817_acting_player(&self) -> Option<u32> {
         self.g1817.as_ref()?;
         let bi = self.g1817_active_step()?;
-        match self.g1817_step_current_entity(bi)? {
-            Ent::Player(p) => Some(p),
-            Ent::Corp(c) => self.g1817_president(&c),
-            Ent::Company(co) => {
-                let o = self.companies[self.g1817_co_idx(&co)?].owner.clone();
-                match o.corp_sym() {
-                    Some(c) => self.g1817_president(c),
-                    None => o.player_id(),
-                }
-            }
-        }
+        self.g1817_ent_player(&self.g1817_step_current_entity(bi)?)
     }
 
     /// The legal moves (`g1817::legal`) as JSON: a list of `{"wire": <the
@@ -297,6 +287,31 @@ impl BaseGame {
         let out: Vec<Value> = moves
             .iter()
             .map(|m| json!({"wire": self.g1817_move_wire(m), "range": m.price.map(|r| vec![r.lo, r.hi, r.step])}))
+            .collect();
+        Ok(Value::Array(out).to_string())
+    }
+
+    /// The moves another player than the acting one may make now
+    /// (`g1817::legal::g1817_out_of_turn_moves_with`) as JSON: a list of
+    /// `{"player": <id>, "wire": ..., "range": ...}` in the shape of
+    /// `g1817_legal_moves_json`, under the same `policy` argument.
+    #[pyo3(signature = (policy=None))]
+    pub(crate) fn g1817_out_of_turn_moves_json(&mut self, policy: Option<&str>) -> PyResult<String> {
+        if self.g1817.is_none() {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1817-family game"));
+        }
+        let policy = match policy {
+            None | Some("title") => self.title_def().generator_cross_player(),
+            Some("rules") => crate::title::CrossPlayerPolicy::RULES,
+            Some("restricted") => crate::title::CrossPlayerPolicy::RESTRICTED,
+            Some(p) => return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown policy {p:?}"))),
+        };
+        let moves = self.g1817_out_of_turn_moves_with(policy);
+        let out: Vec<Value> = moves
+            .iter()
+            .map(|(pid, m)| {
+                json!({"player": pid, "wire": self.g1817_move_wire(m), "range": m.price.map(|r| vec![r.lo, r.hi, r.step])})
+            })
             .collect();
         Ok(Value::Array(out).to_string())
     }

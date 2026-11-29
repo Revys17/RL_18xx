@@ -90,7 +90,8 @@ pub fn g1817_generator_status(step: Step, action_type: &str) -> GenStatus {
         (Step::Route, "run_routes") => Generated,
         (Step::Dividend, "dividend") => Generated,
         // (also the acting president's other crowded corporations':
-        // `g1817_discard_others`)
+        // `g1817_discard_others`; another president's, and the other moves
+        // Ruby takes out of turn: `g1817_out_of_turn_moves_with`)
         (Step::DiscardTrain, "discard_train") => Generated,
         (Step::BuyTrain, "buy_train" | "pass") => Generated,
         (Step::BuyTrain, "sell_shares") => {
@@ -173,6 +174,101 @@ impl BaseGame {
         cands.into_iter().filter(|m| self.g1817_move_applies(m)).collect()
     }
 
+    /// The moves Ruby takes now out of turn, from an entity the generator
+    /// (`g1817_legal_moves`) doesn't move for: its Acquire, PostConversion
+    /// and PostConversionLoans steps check no turn, and while DiscardTrain
+    /// blocks it takes any crowded corporation's discard and the operating
+    /// corporation's loan. The generator moves for the acting entity (and
+    /// its companies in the operating round, and while DiscardTrain blocks
+    /// the acting president's other corporations, `g1817_discard_others`);
+    /// these are the other entities' moves, of any player, the acting one's
+    /// included: per player in Ruby's order, the player's own moves, then
+    /// those of the corporations they preside (the corporations' order),
+    /// each with the deciding player and applied to a clone as the
+    /// generator's are; not the acting entity's own decisions, which Ruby
+    /// also takes from anyone (Acquire's offer, and its pass outside an
+    /// auction). They are what a table may let a player interject; the
+    /// generator's moves take turns, so RL and the pins never see them.
+    pub fn g1817_out_of_turn_moves_with(&mut self, policy: CrossPlayerPolicy) -> Vec<(u32, Move)> {
+        if self.finished || self.g1817.is_none() {
+            return Vec::new();
+        }
+        let memo =
+            (self.g17().rb_tokens.snapshot(), self.g17().rb_routes.snapshot(), self.g17().rb_graphs.snapshot());
+        let out = self.g1817_out_of_turn_inner(policy);
+        self.g17().rb_tokens.restore(memo.0);
+        self.g17().rb_routes.restore(memo.1);
+        self.g17().rb_graphs.restore(memo.2);
+        out
+    }
+
+    fn g1817_out_of_turn_inner(&mut self, policy: CrossPlayerPolicy) -> Vec<(u32, Move)> {
+        let Some(bi) = self.g1817_active_step() else { return Vec::new() };
+        let Some(ent) = self.g1817_step_current_entity(bi) else { return Vec::new() };
+        let kind = self.r17().kind;
+        // (the auction's and the stock round's steps check the turn)
+        if !matches!(kind, super::RoundKind::Operating | super::RoundKind::Merger | super::RoundKind::Acquisition) {
+            return Vec::new();
+        }
+        // the entities the generator moves for
+        let mut own = vec![ent.clone()];
+        own.extend(self.g1817_discard_others(bi, &ent));
+        let pids: Vec<u32> = self.players.iter().map(|p| p.id).collect();
+        let mut out = Vec::new();
+        for pid in pids {
+            let mut ents = vec![Ent::Player(pid)];
+            ents.extend(
+                self.corporations.iter().filter(|c| self.g1817_president(&c.sym) == Some(pid)).map(|c| Ent::Corp(c.sym.clone())),
+            );
+            for e in ents {
+                if own.contains(&e) {
+                    continue;
+                }
+                let mut cands = Vec::new();
+                if kind == super::RoundKind::Operating {
+                    self.g1817_gen_or_entity(bi, &e, policy, &mut cands);
+                } else {
+                    self.g1817_gen_ma(bi, &e, policy, &mut cands);
+                }
+                // Ruby's Acquire also takes from anyone the decisions that
+                // are the acting entity's: the offer of a corporation for
+                // sale (assign), and a pass, which while a corporation is
+                // offered declines the offer for its owner and while a buyer
+                // decides its loans passes them for it. Those are no
+                // interjections; a pass is one while the auction runs (that
+                // player leaves it).
+                if kind == super::RoundKind::Acquisition {
+                    let ma = self.ma17();
+                    let auction = ma.auctioning.is_some() && ma.offer.is_none() && ma.buyer.is_none();
+                    cands.retain(|m| match m.action {
+                        Action::Assign { .. } => false,
+                        Action::Pass { .. } => auction,
+                        _ => true,
+                    });
+                }
+                out.extend(cands.into_iter().filter(|m| self.g1817_move_applies(m)).map(|m| (pid, m)));
+            }
+        }
+        out
+    }
+
+    /// The player who decides for an entity: a player itself, a
+    /// corporation's president, a company's owner (or its corporation's
+    /// president).
+    pub(crate) fn g1817_ent_player(&self, ent: &Ent) -> Option<u32> {
+        match ent {
+            Ent::Player(p) => Some(*p),
+            Ent::Corp(c) => self.g1817_president(c),
+            Ent::Company(co) => {
+                let o = self.companies[self.g1817_co_idx(co)?].owner.clone();
+                match o.corp_sym() {
+                    Some(c) => self.g1817_president(c),
+                    None => o.player_id(),
+                }
+            }
+        }
+    }
+
     /// While DiscardTrain blocks (`bi`) for a crowded corporation, the other
     /// entities whose moves Ruby also takes then, among those of the same
     /// president: Ruby's DiscardTrain takes any crowded corporation's
@@ -180,8 +276,8 @@ impl BaseGame {
     /// and in the operating round the Loan step before it takes the
     /// operating corporation's loan (it doesn't block). The operating
     /// corporation first, then the crowded ones in Ruby's order. Those of
-    /// another president are moves out of turn, replay-only (as in Acquire
-    /// and PostConversion): the generator's moves are the acting player's.
+    /// another president are moves out of turn (`g1817_out_of_turn_moves`):
+    /// the generator's moves are the acting player's.
     pub(crate) fn g1817_discard_others(&self, bi: usize, ent: &Ent) -> Vec<Ent> {
         if self.r17().steps[bi] != Step::DiscardTrain {
             return Vec::new();

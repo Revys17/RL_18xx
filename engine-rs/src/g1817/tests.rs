@@ -572,3 +572,52 @@ fn discard_train_offers_the_acting_presidents_other_moves_only() {
     assert_eq!(count(&m, "A&S", "take_loan"), 0);
     assert_eq!(m.len(), 2 * over);
 }
+
+#[test]
+fn out_of_turn_moves_are_the_other_entities_moves_ruby_takes() {
+    // the position of `discard_train_offers_the_acting_presidents_other_moves_only`
+    let setup = |pres: [u32; 3]| {
+        let mut g = new_game(3, 1, &[]);
+        for (corp, p) in ["A&S", "Belt", "PW"].into_iter().zip(pres) {
+            start(&mut g, corp, p);
+        }
+        g.g17m().round = super::RoundSt::new(RoundKind::Operating, 1, vec!["A&S".into(), "Belt".into(), "PW".into()]);
+        for s in [Step::Track, Step::Token, Step::Route, Step::Dividend] {
+            let i = g.r17().step_index(s).unwrap();
+            g.r17m().passed[i] = true;
+        }
+        let over = g.g1817_train_limit() + 1;
+        hand_trains(&mut g, "Belt", over);
+        hand_trains(&mut g, "PW", over);
+        g
+    };
+    let oot = |g: &mut BaseGame| -> Vec<(u32, String, &'static str)> {
+        g.g1817_out_of_turn_moves_with(crate::title::CrossPlayerPolicy::RESTRICTED)
+            .into_iter()
+            .map(|(p, m)| (p, m.action.entity_id().to_string(), m.action.action_type()))
+            .collect()
+    };
+    let over = (setup([1, 1, 2]).g1817_train_limit() + 1) as usize;
+    // Belt discards (president 1, who also runs A&S): another president's
+    // crowded PW may discard out of turn, by player 2
+    let mut g = setup([1, 1, 2]);
+    let o = oot(&mut g);
+    assert_eq!(o.len(), over);
+    assert!(o.iter().all(|(p, e, t)| *p == 2 && e == "PW" && *t == "discard_train"));
+    // Belt and PW share player 2; A&S's loan (Ruby's Loan step, which
+    // doesn't block) is player 1's interjection
+    let mut g = setup([1, 2, 2]);
+    let o = oot(&mut g);
+    assert_eq!(o, vec![(1, "A&S".to_string(), "take_loan")]);
+    // each one applies, and the generator's own moves are not among them
+    let own = gen_moves(&mut g);
+    for m in g.g1817_out_of_turn_moves_with(crate::title::CrossPlayerPolicy::RULES) {
+        assert!(!own.contains(&(m.1.action.entity_id().to_string(), m.1.action.action_type())));
+        let mut c = g.clone_for_search_without_log();
+        c.g1817_process_action(&m.1.action).unwrap();
+    }
+    // nobody interjects in the initial auction (its steps check the turn)
+    let mut g = new_game(3, 1, &[]);
+    assert_eq!(g.r17().kind, RoundKind::Auction);
+    assert!(oot(&mut g).is_empty());
+}
