@@ -53,7 +53,7 @@ def _walk(players: int, seed: int, rules: list[str], policy: str | None) -> tupl
     g = engine_rs.BaseGame.new_titled("1817", {i: f"Player {i}" for i in range(1, players + 1)}, rules or None, seed)
     rng = random.Random(seed)
     n = 0
-    while g.g1817_round_ported() and not g.finished:
+    while g.g1817_round_ported() and not g.finished and n < 6000:
         moves = json.loads(g.g1817_legal_moves_json(policy))
         assert moves, f"no move at {n}"
         busy = [m for m in moves if m["wire"]["type"] != "pass"]
@@ -70,14 +70,19 @@ def _walk(players: int, seed: int, rules: list[str], policy: str | None) -> tupl
 @pytest.mark.parametrize("players", [3, 4, 5, 6, 8, 12])
 @pytest.mark.parametrize("rules", [[], ["volatility"], ["short_squeeze", "five_shorts", "modern_trains"]])
 def test_generated_moves_apply_through_the_wire(players, rules):
+    # (every round is ported since the operating round's stage: the walks play whole games)
     for policy in (None, "rules"):
         g, n = _walk(players, 1817 + players, rules, policy)
-        assert json.loads(g.g1817_snapshot())["round"] == "Operating", n
+        assert g.finished, n
 
 
 def test_generator_status_table():
     assert engine_rs.BaseGame.g1817_generator_status("BuySellParShares", "short") == "generated"
     assert engine_rs.BaseGame.g1817_generator_status("HomeToken", "place_token") == "generated"
     assert engine_rs.BaseGame.g1817_generator_status("SelectionAuction", "bid") == "generated"
-    assert engine_rs.BaseGame.g1817_generator_status("BuyTrain", "buy_train") == "not_ported"
+    # every round is ported since the operating round's stage
+    for step, kind in [("BuyTrain", "buy_train"), ("Track", "lay_tile"), ("Route", "run_routes"),
+                       ("Dividend", "dividend"), ("Conversion", "merge"), ("Acquire", "bid"), ("Bankrupt", "bankrupt")]:
+        assert engine_rs.BaseGame.g1817_generator_status(step, kind) == "generated", (step, kind)
+    assert engine_rs.BaseGame.g1817_generator_status("BuyTrain", "sell_shares").startswith("replay_only")
     assert engine_rs.BaseGame.g1817_generator_status("BuySellParShares", "par").startswith("replay_only")
