@@ -180,3 +180,134 @@ fn fuzz_synthetic_later_stock_round() {
         assert!(types.iter().any(|x| x == t), "the synthetic walks never offered {t}: {types:?}");
     }
 }
+
+/// Walk through the private auction, the first stock round and the first
+/// operating round, up to the merger round (its stage comes next).
+pub(crate) fn walk_through_or(
+    g: &mut BaseGame,
+    seed: u64,
+    policy: CrossPlayerPolicy,
+    busy: f64,
+    max_moves: usize,
+    types: &mut Vec<String>,
+) -> usize {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut n = 0;
+    while n < max_moves && !g.finished && matches!(g.r17().kind, RoundKind::Auction | RoundKind::Stock | RoundKind::Operating) {
+        let moves = g.g1817_legal_moves_with(policy);
+        if moves.is_empty() {
+            // the candidates and why each was refused
+            let bi = g.g1817_active_step().unwrap();
+            let ent = g.g1817_step_current_entity(bi).unwrap();
+            let mut cands = Vec::new();
+            g.g1817_gen_or(bi, &ent, policy, &mut cands);
+            let why: Vec<String> = cands
+                .iter()
+                .map(|m| {
+                    let mut c = g.clone_for_search_without_log();
+                    format!("{:?} -> {:?}", m.action, c.g1817_process_action(&m.action).err().map(|e| e.message))
+                })
+                .collect();
+            panic!(
+                "seed {seed}: no move in {:?} (step {:?}, entity {ent:?}): {why:?}",
+                g.r17().kind,
+                g.r17().steps[bi]
+            );
+        }
+        let m = pick_price(pick(&moves, &mut rng, busy), &mut rng);
+        let t = m.action.action_type().to_string();
+        if g.r17().kind == RoundKind::Operating && !types.contains(&t) {
+            types.push(t);
+        }
+        g.g1817_process_action(&m.action)
+            .unwrap_or_else(|e| panic!("seed {seed}: generated {:?} refused: {}", m.action, e.message));
+        n += 1;
+    }
+    n
+}
+
+#[test]
+fn fuzz_walks_through_the_first_operating_round() {
+    let mut types: Vec<String> = Vec::new();
+    let mut walks = 0;
+    let mut total = 0;
+    for players in 3..=6u32 {
+        for (ri, rules) in RULES.iter().enumerate() {
+            for (pi, policy) in [CrossPlayerPolicy::RESTRICTED, CrossPlayerPolicy::RULES].into_iter().enumerate() {
+                let seed = 21817 + 100 * players as u64 + 10 * ri as u64 + pi as u64;
+                let mut g = new_game(players, seed, rules);
+                let n = walk_through_or(&mut g, seed, policy, 0.8, 6000, &mut types);
+                assert!(
+                    g.finished || matches!(g.r17().kind, RoundKind::Merger | RoundKind::Acquisition),
+                    "{players}p seed {seed} {rules:?}: stopped in {:?} after {n}",
+                    g.r17().kind
+                );
+                walks += 1;
+                total += n;
+            }
+        }
+    }
+    eprintln!("1817 OR fuzz: {walks} walks, {total} moves, OR types {types:?}");
+    // (no train runs in the first operating round: trains are bought at a
+    // turn's end; the synthetic walks run them)
+    for t in ["lay_tile", "place_token", "buy_train", "pass", "take_loan"] {
+        assert!(types.iter().any(|x| x == t), "the OR walks never offered {t}: {types:?}");
+    }
+}
+
+/// The first operating round in a later phase: at its start the depot's
+/// trains up to the first `head` are exported (each as if bought: the
+/// phases change, trains rust), so corporations buy later trains, upgrade
+/// tiles, discard and default on interest.
+#[test]
+fn fuzz_synthetic_later_operating_round() {
+    let mut types: Vec<String> = Vec::new();
+    for (hi, head) in ["3", "4", "5", "6", "8"].iter().enumerate() {
+        for players in 3..=6u32 {
+            for (ri, rules) in RULES.iter().enumerate() {
+                let seed = 31817 + 1000 * hi as u64 + players as u64 * 10 + ri as u64;
+                let mut g = new_game(players, seed, rules);
+                let mut rng = StdRng::seed_from_u64(seed);
+                while matches!(g.r17().kind, RoundKind::Auction | RoundKind::Stock) {
+                    let moves = g.g1817_legal_moves();
+                    let m = pick_price(pick(&moves, &mut rng, 0.8), &mut rng);
+                    g.g1817_process_action(&m.action).unwrap();
+                }
+                // export up to the head train (phases, rusting), give every
+                // corporation some money for later trains
+                while g.depot.trains.first().map_or(false, |t| t.name != *head) {
+                    let t = g.depot.trains[0].clone();
+                    g.g1817_remove_train(&t);
+                    g.g1817_phase_buying_train(&t);
+                }
+                // every floated corporation has money and the head train (as
+                // if bought: the operating round's trains are bought last, so
+                // the first round runs no train otherwise)
+                let floated: Vec<String> = g.corporations.iter().filter(|c| c.floated).map(|c| c.sym.clone()).collect();
+                for c in floated {
+                    let ci = g.g1817_ci(&c);
+                    g.corporations[ci].cash += 900;
+                    if g.corporations[ci].trains.len() < g.g1817_train_limit() as usize {
+                        if let Some(t) = g.depot.trains.first().cloned() {
+                            g.g1817_remove_train(&t);
+                            let mut t2 = t.clone();
+                            t2.owner = crate::entities::EntityId::corporation(&c);
+                            g.corporations[ci].trains.push(t2);
+                            g.g1817_phase_buying_train(&t);
+                        }
+                    }
+                }
+                let n = walk_through_or(&mut g, seed, CrossPlayerPolicy::RULES, 0.85, 4000, &mut types);
+                assert!(
+                    g.finished || matches!(g.r17().kind, RoundKind::Merger | RoundKind::Acquisition),
+                    "{head} {players}p seed {seed}: stopped in {:?} after {n}",
+                    g.r17().kind
+                );
+            }
+        }
+    }
+    eprintln!("synthetic later operating round: {types:?}");
+    for t in ["lay_tile", "buy_train", "run_routes", "dividend", "payoff_loan"] {
+        assert!(types.iter().any(|x| x == t), "the synthetic OR walks never offered {t}: {types:?}");
+    }
+}
