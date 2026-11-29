@@ -8,7 +8,11 @@ generated move, or a state with no moves; it stops at the game's end, at a Ruby 
 or after ``--moves`` moves (every round is ported: ``g1817_round_ported`` is kept as a guard). ``--pick steady`` keeps
 companies alive (trains bought when a corporation has none, loans only when two or three cover one, few shorts and
 sales, a reserve kept): its walks reach the 8 phase and end there; ``--pick ma`` is steady with the merger and
-acquisition rounds' decisions (convert, merge, offer, bid, the post-conversion buys) taken often. Each walk is written
+acquisition rounds' decisions (convert, merge, offer, bid, the post-conversion buys) taken often. ``--interject P``
+plays, with probability P where there are any, a move by another entity than the acting one: the acting president's
+other corporations' moves while DiscardTrain blocks (in the generator's list) and the moves Ruby takes out of turn
+from any other entity (``g1817_out_of_turn_moves_json``: another president's discard or the operating corporation's
+loan while DiscardTrain blocks, Acquire's and PostConversion's passes, bids and buys). Each walk is written
 to ``--out``/<name>.json (players 1..N, seed and optional rules in settings) so
 
     uv run python scripts/ruby_diff.py --title 1817 --ruby-repo ~/workspace/18xx-next --corpus-dir <out> <out>
@@ -22,6 +26,7 @@ our engine accepts that Ruby refuses) or an engine divergence.
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import random
 import sys
@@ -83,6 +88,8 @@ STEADY = {
 TRAIN_PRICE = {"2": 100, "2+": 100, "3": 250, "4": 400, "5": 600, "6": 750, "7": 900, "8": 1100}
 MA = dict(STEADY, convert=0.45, merge=0.4, pc_buy=0.6, pc_sell=0.15, offer=0.45, bid_ar=0.55, ar_take_loan=0.3,
           ar_payoff=0.4)
+# "trains": steady, extra trains bought often, so that the phase changes leave corporations crowded (DiscardTrain)
+TRAINS = dict(STEADY, buy_extra_train=0.9)
 
 
 def pick_steady(moves: list[dict], rng: random.Random, snap: dict, odds: dict) -> dict:
@@ -209,17 +216,32 @@ def pick_steady(moves: list[dict], rng: random.Random, snap: dict, odds: dict) -
     return _price(rng.choice(real), rng)
 
 
+def interjection(g, moves: list[dict], policy: str | None, rng: random.Random) -> dict | None:
+    """A move by another entity than the acting one (``--interject``): one Ruby takes out of turn, or while
+    DiscardTrain blocks one of the acting president's other corporations; None when there is none."""
+    snap = json.loads(g.g1817_snapshot())
+    others = json.loads(g.g1817_out_of_turn_moves_json(policy))
+    if snap["step"] == "DiscardTrain":
+        acting = str(snap["ent"])
+        others += [m for m in moves if str(m["wire"]["entity"]) != acting]
+    if not others:
+        return None
+    return pick(others, rng)
+
+
 def walk(players: int, seed: int, rules: list[str], max_moves: int, policy: str | None = None,
-         style: str = "random") -> dict:
+         style: str = "random", interject: float = 0.0) -> dict:
     ids = {i + 1: f"Player {i + 1}" for i in range(players)}
     g = engine_rs.BaseGame.new_titled("1817", ids, rules or None, seed)
     rng = random.Random(seed * 1_000_003 + players)
     actions: list[dict] = []
-    odds = MA if style == "ma" else STEADY
+    odds = MA if style == "ma" else TRAINS if style == "trains" else STEADY
     if {"short_squeeze", "five_shorts"} & set(rules):
         odds = dict(odds, short=0.12)  # shorts often where their rules play
     error = None
     stop = "cut"
+    interjected = 0
+    kinds: collections.Counter = collections.Counter()
     for n in range(max_moves):
         if g.finished:
             stop = "finished"
@@ -238,9 +260,15 @@ def walk(players: int, seed: int, rules: list[str], max_moves: int, policy: str 
             else:
                 error = f"move {n}: no legal moves ({g.g1817_snapshot()[:300]})"
             break
-        if style == "random":
+        wire = None
+        if interject > 0 and rng.random() < interject:
+            wire = interjection(g, moves, policy, rng)
+            if wire is not None:
+                interjected += 1
+                kinds[f"{json.loads(g.g1817_snapshot())['step']}:{wire['type']}"] += 1
+        if wire is None and style == "random":
             wire = pick(moves, rng)
-        else:
+        elif wire is None:
             wire = pick_steady(moves, rng, json.loads(g.g1817_snapshot()), odds)
         wire["id"] = len(actions) + 1
         try:
@@ -262,6 +290,8 @@ def walk(players: int, seed: int, rules: list[str], max_moves: int, policy: str 
         "error": error,
         "stop": stop,
         "moves": len(actions),
+        "interjected": interjected,
+        "interjected_kinds": dict(kinds),
         "end": json.loads(g.g1817_snapshot()).get("game_end_reason"),
         "phase": json.loads(g.g1817_snapshot()).get("phase"),
     }
@@ -285,11 +315,15 @@ def main() -> int:
     ap.add_argument("--moves", type=int, default=5000)
     ap.add_argument("--rules", nargs="+", choices=sorted(RULE_SETS), default=sorted(RULE_SETS))
     ap.add_argument("--out", default=None, help="directory for the recorded games")
-    ap.add_argument("--pick", choices=["random", "steady", "ma"], default="random",
+    ap.add_argument("--pick", choices=["random", "steady", "ma", "trains"], default="random",
                     help="random (the stage-3 walks), steady (companies kept alive: walks reach the late game and "
                          "the final phase's end) or ma (steady, the merger and acquisition rounds' decisions often)")
     ap.add_argument("--policy", choices=["title", "rules", "restricted", "both"], default="both",
                     help="cross-player policy: the title's, the rules' (all Ruby allows), none, or both by seed parity")
+    ap.add_argument("--interject", type=float, default=0.0,
+                    help="probability of playing another entity's move (out of turn, or the acting president's other "
+                         "corporations' while DiscardTrain blocks) where there is one; 0 (default) keeps the walks as "
+                         "they were")
     args = ap.parse_args()
     out = Path(args.out) if args.out else None
     if out:
@@ -302,15 +336,18 @@ def main() -> int:
                     policy = "rules" if seed % 2 else None
                 else:
                     policy = None if args.policy == "title" else args.policy
-                rep = walk(players, seed, RULE_SETS[rname], args.moves, policy, args.pick)
+                rep = walk(players, seed, RULE_SETS[rname], args.moves, policy, args.pick, args.interject)
                 style = "" if args.pick == "random" else f"_{args.pick}"
+                if args.interject:
+                    style += "_oot"
                 name = f"fuzz{style}_{players}p_s{seed}_{rname}{'_rules' if policy == 'rules' else ''}"
                 if out:
                     (out / f"{name}.json").write_text(json.dumps(rep["game"]))
                 status = rep["stop"] + f" ({rep['end']}, phase {rep['phase']})"
                 if rep["error"]:
                     status = "ERROR " + rep["error"]
-                print(f"{name}: {rep['moves']} moves, {status}", flush=True)
+                oot = f", {rep['interjected']} interjected {rep['interjected_kinds']}" if args.interject else ""
+                print(f"{name}: {rep['moves']} moves{oot}, {status}", flush=True)
                 failures += bool(rep["error"])
     print(f"{failures} failing walks")
     return 1 if failures else 0

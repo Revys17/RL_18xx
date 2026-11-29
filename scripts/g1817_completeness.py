@@ -13,13 +13,17 @@ Every recorded decision of every round (`g1817_round_ported`) is replayed throug
     the same kind; merge: the same corporation; remove_token: the same city and slot;
   * take_loan / payoff_loan / short / convert / bankrupt / pass: the same entity (and corporation).
 
-A recorded action whose entity is not the one acting (the generator offers the acting entity's moves, and while
+A recorded action whose entity is not the one acting (the generator offers the acting player's moves, and while
 DiscardTrain blocks also those of the acting president's other corporations; Ruby's Acquire and PostConversion
 steps check no turn, so the server took auction passes and bids, and post-conversion passes, out of turn; its
-DiscardTrain takes another president's discard or operating corporation's loan) is counted `out_of_turn`,
-replay-only, unless a generated move matches it. `run_routes` is not matched here (the generator offers
-the router's run; scripts/g1817_router_check.py checks it against every recorded run). Programmed passes the server
-recorded (auto actions) count as decisions too.
+DiscardTrain takes another president's discard or operating corporation's loan) is counted `out_of_turn`, and
+must then be in the out-of-turn moves (`g1817_out_of_turn_moves_json`, the other entities') exactly once:
+`out_of_turn_matched`, else `out_of_turn_unmatched` or `out_of_turn_ambiguous` (failures). One class is replay-only,
+`out_of_turn_replay_only`: Ruby's Acquire takes a pass from anyone, which during an offer declines it for the
+corporation's owner and while a buyer decides its loans passes them for it; that decision is the acting entity's, so
+the out-of-turn moves don't offer it. `run_routes` is not
+matched here (the generator offers the router's run; scripts/g1817_router_check.py checks it against every
+recorded run). Programmed passes the server recorded (auto actions) count as decisions too.
 
     uv run python scripts/g1817_completeness.py --games-dir human_games/scrape_2026_10/1817 [--limit N]
 """
@@ -120,12 +124,31 @@ def check_game(game: dict, stats: collections.Counter, misses: list) -> None:
         if n == 1:
             stats["matched"] += 1
         elif n == 0 and str(action["entity"]) not in {str(m["wire"]["entity"]) for m in moves}:
-            # Ruby's step took it from an entity that is not the one acting
+            # Ruby's step took it from another player than the one acting
             # (Acquire and PostConversion check no turn: an auction pass or
-            # bid out of turn, a post-conversion pass): replay-only
+            # bid out of turn, a post-conversion pass; DiscardTrain takes any
+            # crowded corporation's discard and the operating corporation's
+            # loan): it must be one of the out-of-turn moves
             snap = json.loads(g.g1817_snapshot())
             stats["out_of_turn"] += 1
             stats[f"out_of_turn:{snap['round']}:{snap['step']}:{action['type']}"] += 1
+            others = json.loads(g.g1817_out_of_turn_moves_json("rules"))
+            k = sum(1 for m in others if matches(g, m, action))
+            kinds = {m["wire"]["type"] for m in moves}
+            if k == 1:
+                stats["out_of_turn_matched"] += 1
+            elif k == 0 and action["type"] == "pass" and snap["step"] == "Acquire" and "bid" not in kinds:
+                # Ruby's Acquire takes a pass from anyone: during an offer it
+                # declines the offer for the corporation's owner, while a
+                # buyer decides its loans it passes them for the buyer. That
+                # is the acting entity's decision, which the out-of-turn moves
+                # leave to it: a Ruby leniency, replay-only
+                stats["out_of_turn_replay_only"] += 1
+                stats[f"out_of_turn_replay_only:{sorted(kinds)}"] += 1
+            else:
+                stats["out_of_turn_unmatched" if k == 0 else "out_of_turn_ambiguous"] += 1
+                if len(misses) < 40:
+                    misses.append((game.get("id"), i, action, k, [m["wire"] for m in others][:12]))
         else:
             stats["unmatched" if n == 0 else "ambiguous"] += 1
             if len(misses) < 40:
@@ -174,7 +197,8 @@ def main() -> int:
     print(dict(stats))
     if args.json:
         json.dump({"stats": stats, "misses": misses}, open(args.json, "w"), indent=1, default=str)
-    return 0 if stats["unmatched"] == 0 and stats["ambiguous"] == 0 and stats["replay_errors"] == 0 else 1
+    bad = ("unmatched", "ambiguous", "replay_errors", "out_of_turn_unmatched", "out_of_turn_ambiguous")
+    return 0 if all(stats[k] == 0 for k in bad) else 1
 
 
 if __name__ == "__main__":
