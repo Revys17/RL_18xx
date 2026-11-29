@@ -240,6 +240,19 @@ fn records(g: &mut SiteGame, b: &Before, raw: &Value, action: &Action) {
             g.game.site_note_operated_at(corp, b.key.turn, b.key.round_num, revenue, kind, !ran && revenue == 0);
         }
     }
+    // a corporation whose turn began in this move with its dividend already skipped (a corporation without trains
+    // starts its turn at BuyTrain: Ruby's skip_steps runs `Dividend#skip!`, a withhold of nothing, as the turn starts)
+    if turn_key(g) != b.key {
+        if let Some(corp) = g.game.g1817_or_entity() {
+            let r = g.game.r17();
+            let skipped = r.step_index(Step::Dividend).is_some_and(|di| r.passed[di]);
+            let other = b.div_pending.as_ref().map_or(true, |(c, _, _)| c != &corp);
+            if skipped && other && super::started(&g.game, &corp) {
+                let (turn, num) = (g.game.turn, g.game.r17().round_num);
+                g.game.site_note_operated_at(&corp, turn, num, 0, "withhold", true);
+            }
+        }
+    }
     // a corporation reset (liquidated, acquired, or its merger partner): Ruby's new object has no history
     for sym in &b.started {
         if !super::started(&g.game, sym) {
