@@ -558,6 +558,15 @@ impl BaseGame {
                 if price % 10 != 0 {
                     return err(format!("Bid {price} is not a multple of 10"));
                 }
+                // A Ruby dead end (docs/RUST_PORT_1817_1871_1846.md §11.24,
+                // 5): Ruby's Acquire takes a bid from anyone, also from a
+                // player who passed or couldn't bid; while two or more
+                // bidders remain, its `active_entities` then raises (the
+                // highest bidder isn't among them). The printed rules: a
+                // player out of the auction bids no more.
+                if !self.ma17().active_bidders.contains(&p) {
+                    return err(format!("Player {p} is out of the auction for {corporation_sym}"));
+                }
                 let min = self.g1817_acq_min_bid(corporation_sym);
                 if *price < min {
                     return err(format!("Minimum bid is {min} for {corporation_sym}"));
