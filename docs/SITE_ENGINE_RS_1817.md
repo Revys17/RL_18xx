@@ -1,0 +1,351 @@
+# The site on engine-rs: 1817 (package A, the engine site layer)
+
+Status: **package A built, 2026-11-29** (branch `site/engine-rs-1817`, RL_18xx worktree
+`.claude/worktrees/site-engine-1817`, from `port/g1817` 5649d7f; nothing pushed, nothing merged). Base 1817 joins
+1830, 1867, 1822 and 1822CA on the site's Rust engine: human play only (no bot seat; `BOT_TITLES` unchanged), 3-6
+players, the four optional rules in any combination. This is the record of what was built: the commits, every edit
+outside `src/site` function by function, the API for packages B (server) and C (client), the verification, the
+RESTRICTED-vs-menu comparison, the router's timings, and the gaps.
+
+Read with: `docs/RUST_PORT_1817_1871_1846.md` (§5 the site layer per title, §5.2 every 1817 decision, §11 the port
+log, §11.47 the final record), `docs/SITE_ENGINE_RS_1822.md` (step 4, the template), `docs/SITE_ENGINE_RS.md`,
+`_1867.md`, `_STEP3.md`. Scratch: `$A=/tmp/claude-1000/-home-revys-workspace/252285c2-5545-52b0-bcda-165a3e4e9ceb/scratchpad/site1817/a`.
+Every build, test and sweep ran under `taskset -c 24-31,56-63 nice -n 19`, no GPU.
+
+---
+
+## 0. In one page
+
+| Question | Answer |
+|---|---|
+| What the site plays | `1817` (base, Ruby `G1817`), **3-6 players** (the engine keeps Ruby's 3-12; the site refuses others `unsupported:`), the optional rules `short_squeeze`, `five_shorts`, `modern_trains`, `volatility` in any of their 16 combinations (any other rule `unsupported:`). Ruby's seed (`settings.seed`, else the id's digits): volatility's draws. 1817NA / WO / 18DE / 18USA are other titles: `unsupported:`. |
+| Own companies only | Menus from the generator's **RESTRICTED** set (no train from another president's corporation, no merger with another president's corporation; **hostile acquisitions stay**: the acquisition round's offers, bids on any offered corporation and the winner's buying corporation are the generator's unrestricted moves). **No fallback** to Ruby's set: where only cross-player deals are left the menu says so (`deadEnd`, `othersLeftOut`). `act` / `check` take Ruby's set (`RULES`), so an Opal page or a bot posting a cross-player move is accepted, as Ruby accepts it. |
+| Out of turn | **Offered.** The moves Ruby takes from a player who isn't the one to act (the generator's separate list, `g1817_out_of_turn_moves_with`): Acquire's bids and passes by the auction's bidders, PostConversion's buys, sales and passes by any player, PostConversionLoans', and while DiscardTrain blocks the operating corporation's loan and another crowded corporation's discard. A player who may act out of turn gets a menu (`outOfTurn`, the moves flagged `outOfTurn: true`); `act` / `check` accept them. Left out (refused): the acting entity's own decisions that Ruby also takes from anyone (another player's pass declining an offer), and passes that do nothing while an acquisition auction runs (a corporation's, a non-bidder's). |
+| Ruby's dead ends | The engine follows the printed rules (port §11.47's five): it refuses the move that would lead Ruby into one, so no position is one. A page posting such a move gets the engine's words (`refused: …`, e.g. "H cannot be parred", "1817: no open city location for X's starting station marker"); the menus never offer them. |
+| The integer size | `choose {choice}` is an integer in and out: `site/json.rs` reads a number (Ruby compares `choices.include?(size)`), every stored and checked 1817 `choose` carries the number (the generator's wire form), as Ruby's pages post it; the fixtures store integers. |
+| Runs | The router's only (the same trains over the same stops), stored in a form Ruby rebuilds as the router's run, `revenue_str` Ruby's (`visited_hexes`), `extra_revenue` / `subsidy` 0. |
+| Programs | Step 3a's Programmer for 1817's stock round (`program_share_pass`, `program_buy_shares`, G1817's shenanigans: "Short bought", 60% secure, the auction win's Par) and **`program_merger_pass`** in the merger and acquisition rounds (Ruby `ProgrammerMergerPass`: `disable_others`, `corporations_by_round` MR / AR). On the fixture with programs every recorded auto action equals Ruby's (52 / 52 groups). |
+| Verification | 5 / 5 site fixtures replay to their stored results; menus = RESTRICTED (both directions, every fact an offered move, every move a fact) at **4,751 / 4,751** fixture positions, **503,292 / 503,292** positions of the 477 scrape games of 3-6 players, and **39,765 / 39,765** positions of 96 final generated games (both policies, out-of-turn moves interjected; 83,474 / 83,474 with a first batch), out-of-turn menus = the engine's list everywhere, the cross-player deals named at every position Ruby's set has them; every non-run recorded move accepted by the authority (fixtures and 33 scrape games), the programs' auto actions = Ruby's (52 / 52 and 1,370 / 1,370 groups); 96 / 96 final generated games (39,765 moves, 412 out of turn, 517 cross-player) with 0 refusals replay to the walk's key; title pack = StaticInfo 640 / 640; wasm = native on the fixtures. The scrape: §8.2. |
+| Router | Natively the worst scrape position (229015 @1766) takes 1.8 s (menu 1.9 s); in the browser's wasm (in the worker: the page never freezes) **9.5-14.5 s** there on this machine's loaded cores (load 45-58; 3.6-8× native), 1.5-5 s at the next two, and on the fixtures' 263 run positions p50 1 ms / p99 53-163 ms / max 70-253 ms (menu + autoRoute: one router call, the menu keeps its run for autoRoute). `site_engine move` at the worst position 3.2 s; on 200 sampled fixture moves p50 72 / p95 191 / max 280 ms. **`ENGINE_RS_MOVE_TIMEOUT_1817` 25 s** recommended (= UNICORN_TIMEOUT 30 − 5 in production). |
+| Edits outside `src/site` | Three commits: the `site-titles` registry offers 1817 (`title/mod.rs` `rules_titles`), three acquisition helpers visible to the crate (`g1817/acquisition.rs`, visibility only), and site tooling flags in `bin/site_replay.rs`. No rules fix was needed in `src/g1817`. §2. |
+| Neutrality | 1830, 1867, 1822 pins (`src/neutrality.rs`) and the three 1817 pins (`src/g1817/neutrality.rs`) unchanged at every commit (§9). |
+
+---
+
+## 1. Commits
+
+| Commit | What |
+|---|---|
+| 6276aa7 | **E1** (outside `src/site`): the `site-titles` registry offers 1817 |
+| fc45ddc | `site/json.rs`: an integer `choice`; `take_loan`, `payoff_loan`, `short` |
+| 55b2066 | **E2** (outside `src/site`): `g1817_max_bid_for_corporation`, `g1817_can_acquire`, `g1817_starting_bid` visible to the crate |
+| 5897a0e | the 1817 site layer, first cut (`src/site/g1817/*`, the shared entry points' dispatch, the site fixtures `engine-rs/site/fixtures/g1817/`, tests); **E3** site tooling (`bin/site_replay.rs`) |
+| ce44d3e | the router's run cached per position, `site_replay --router-times`, steady generated games, the out-of-turn passes that do nothing left out, interest in operating rounds only, StaticInfo's `bankStart`; tests |
+| 147cbd6 | log lines in Ruby's words; Ruby's `ipo_shares` for an unstarted corporation |
+| 04750fe | the shared version test lists 1817 |
+| d7b89fa | a presidentless corporation finishing its operating turn offered to every player (`menu_players`); a vendored generated game (`engine-rs/site/fixtures/g1817_gen/`, test data) and its test |
+| 207b16e | log: Ruby's dividend lines, a run's revenue and string from the engine where the record has none |
+| (this) | this record |
+
+## 2. Every edit outside `src/site`, function by function (for the training session)
+
+| # | Commit | File | Function(s) | Edit |
+|---|---|---|---|---|
+| E1 | 6276aa7 | `engine-rs/src/title/mod.rs` | `rules_titles` | the two cfg arms (`#[cfg(any(test, not(feature = "site-titles")))]` → `[G1817]`, `#[cfg(all(not(test), feature = "site-titles"))]` → `[]`) become one body `[&g1817::G1817]` for every build; the doc comment says the site offers 1817. `all_titles` (the RL registry) and every other function unchanged: only the browser's `site-titles` wasm build now constructs 1817 too. |
+| E2 | 55b2066 | `engine-rs/src/g1817/acquisition.rs` | `g1817_max_bid_for_corporation`, `g1817_can_acquire`, `g1817_starting_bid` | `fn` → `pub(crate) fn`, bodies unchanged (the acquisition menu shows each buying corporation's maximum and the starting bid with Ruby's own numbers) |
+| E3 | 5897a0e, ce44d3e | `engine-rs/src/bin/site_replay.rs` (the `site` feature's own binary, site tooling, not engine code) | `main` | flags `--generate-1817 N [--steady] [--interject P] [--players n] [--rules-policy]`, `--restricted-check --title 1817`, `--router-times [--at ids]` |
+| (data) | 5897a0e, d7b89fa | `engine-rs/site/fixtures/g1817/*.json` (the 5 site fixtures, copies of rl18xx-next `public/fixtures/1817`), `engine-rs/site/fixtures/g1817_gen/gen-1817-4027-140.json` (a generated game, no user data) | | test data read only by `src/site/g1817/tests.rs` |
+
+No `site_rules` branch, no record hook in `src/g1817` (the site layer observes the records), no rules fix (none was
+found: every fixture and scrape game replays as the port left it). Nothing touches policy layouts, `mcts*.rs`, the
+encoder, `action_index.rs`, `src/rl`, `src/neutrality.rs`, `src/g1817/neutrality.rs`, `map.rs` (G1's reference walk and
+its check unchanged), Python or Ruby. Inside `src/site` but shared with the other titles: `json.rs` (fc45ddc, its own
+commit), the dispatch arms (`game.rs`, `view.rs`, `menu.rs`, `shadow.rs`, `authority.rs`, `details.rs`,
+`programs.rs`, `mod.rs`), and `g1822/act.rs`'s run helpers made `pub(crate)` (`visited`, `with_ruby_hexes`,
+`is_local`, `hex_of`, `ruby_form`, `stop_hexes`, `node_hexes`: bodies unchanged, reused for 1817's runs). 1830, 1867,
+1822 and 1822CA keep their paths: every step-1 to step-4 site test passes unchanged.
+
+## 3. What the site layer does (`src/site/g1817/*`)
+
+| Module | |
+|---|---|
+| `mod.rs` | title `1817`, 3-6 players (`PLAYERS`), Ruby's seed (the 1822 helper); the active step and entity (`g1817_active_step`, `g1817_step_current_entity`), Ruby's step class names and round names ("Auction Round", "Stock Round", "Operating Round", "Merger and Conversion Round", "Acquisition Round"; short ISR / SR / OR / MR / AR), `active_players` (Ruby's: the entity's player, else every player not bankrupt: a corporation whose auction just opened has no president while its home station is placed; a bankrupt president's corporation finishing its operating turn), `menu_players` (the site gives the home station to the player who opened the auction, a presidentless corporation's operating moves to every player not bankrupt, as Ruby), Ruby's actions, members (all twenty: 1817 resets, never closes), the end reason, the run's prices, the bot view. Seat ids: the site's (1817's syms are letters) |
+| `apply.rs` | one engine action and the records around it: operating history (each corporation's dividend: an action, or `Dividend#skip!`'s withhold with the run's revenue; a reset corporation's history gone), players' values for every round a move finished (several rounds in one move walked through 1817's cycle), the programs each new round drops (Ruby `disable?`: buy shares in a stock round, a share pass in a stock round unless indefinite, a merger pass in MR or AR), the turn in progress, the companies' order, the share holders' order, the Programmer's history (the auction win's Par with the settling move's id), last runs and lays, the log |
+| `act.rs` | the authority's check: the posted move must match a move of the generator's Ruby set or of the moves out of turn (Ruby's), compared on what decides it (type, entity, company / corporation, the bundle's holders and size, hex / tile / rotation, city / slot, train type and seller, choice, kind, target), a ranged move by range and step; stored as the generator's wire with the posted price (an integer `choice`). Refusals say why: the engine's own words where it refuses (Ruby's dead ends), else what isn't on offer. A run must be the router's (`checked_run`, 1822's forms reused). `router_run`: the router once per position |
+| `autos.rs` | the Programmer: `stock_programs` (G1817's `normal_pass?`, `should_stop_applying_program` via `programs::should_stop_1817`), `merger_pass` (Conversion: the corporation; Acquire: the offer's owner; `disable_others` with `others_acted?` = converts / acquired, unless the program is the last action) |
+| `menu.rs` | RawMenu (§4.3) |
+| `view.rs` | the Snapshot (shared fields, players in Ruby's `@players` order, signed certificates) + `g1817`; StaticInfo's engine part; round info, Ruby's step descriptions and pass descriptions; details (last run, tiles, liquidity, the Auto tab) |
+| `key.rs` | the shadow key: v2 + 1817's fields (§4.5; the Ruby expression of each in the module doc) |
+| `log.rs` | Ruby's templates for the main beats (§7 gaps) |
+| `generate.rs`, `check.rs` | generated games (random or steady picks, out-of-turn interjections, both policies); the RESTRICTED-vs-menu check |
+
+Shared entry points dispatch by `g1817.is_some()`: `SiteGame::load / apply / apply_engine / log_start / end_reason`,
+the manual end's player info, `view::snapshot / static_info / step_json`, `menu::menu / tile_options / auto_route /
+legal_actions`, `shadow::key`, `authority::check / entity_player / ruby_active_players / bot_view / finished_acting /
+check_program` (the merger pass offered), `details::meta / restart_info / last_run_info / details (tiles) / liquidity /
+program_info`, `programs::stock_turn / observe ("short", "take_loan", the win's Par) / owner / percent_of / sale_timing
+(`operated?`) / shenanigan / auto_actions`, `json::action_from_json`.
+
+## 4. API additions (contracts K1'/K3'/K4/K10/K12 for B and C)
+
+### 4.1 Version
+
+`titles` = `["1830","1867","1822","1822CA","1817"]`; api 3 and key 2 unchanged; WasmGame's methods unchanged.
+`SiteGame::load` refuses `unsupported:` for 1817 with fewer than 3 or more than 6 players, or any rule but the four.
+
+### 4.2 Snapshot
+
+- Shared fields as 1822's, with 1817's meanings: `players[].certs` signed (a short is negative), `players[].biddingPower`
+  (cash + privates' value); `corps[]` for all twenty with `size` (2 / 5 / 10), `loans`, `zone` (`liquidation`,
+  `acquisition`, `safe_par`, `par` or null), `ipoed` (started), `ipoPct` (the treasury's percent), `poolPct`, `par` (the
+  market price once started: Ruby's `always_market_price`); `companies[]` in Ruby's `@companies` order;
+  `hexes[h].asg` (`mine`, `ranch`, `bridge`); `round.name` / `short` / `label` ("Merger and Conversion Round 2.1",
+  "Acquisition Round 2.1"); `trainLimit` 1817's.
+- **`g1817`**: `corps {sym: {size, sizeName, loans, maxLoans, shorts, zone, started, operated, interestOwed,
+  tokensNeeded, maxOwnership}}`, `shorts {player: {corp: count}}`, `interest {rate, fixed, future, loansLeft,
+  loansTaken, totalLoans, loanValue, min, max, perStep, stepPct, upAfter}`, `sizes` (the phase's), `privateAuction
+  {lots, pyramid, biddable, seedMoney, lot, bids, activeBidders}` (auction round), `corpAuction {corp, bids,
+  activeBidders, triggerer, winner, size}` (stock round), `merger {converted, convertedPrice, tokensNeeded, converts,
+  removingTokens, startPrices}` (MR / AR), `acquisition {offering, acquired, offer, auctioning, mode, bids,
+  activeBidders, winner, buyer, ownerWhenLiquidated}` (AR), `cashCrisis`, `pittsburghPrivate`,
+  `finalOperatingRounds`, `operatingRounds`, `noNewShorts`, `options {shortSqueeze, fiveShorts, modernTrains,
+  volatility}`.
+
+### 4.3 RawMenu
+
+Every move also in `moves: [{type, action, range: {min, max, step} | null, outOfTurn?}]`; `step` the step's Ruby
+class; `deadEnd` when the player has no own-only move; `othersLeftOut [{kind train / merger / discard, sym, from?,
+owner, ownerName}]`; `pass {action, consequence?}`. 1817's facts (§5.2 of the plan, decision by decision):
+
+| Decision | Fact |
+|---|---|
+| Private auction: bid, pass; seed money; the pyramid | `auction [{sym, name, value, start, minBid, maxBid, high {player, name, price}, mine, action, range}]`, **`seed {money, lots [{sym, value, start}]}`** (the start: value − seed money left), **`pyramid {rows, biddable}`** (volatility), `auctionState {lot, bidders, cash}` |
+| Open a corporation auction / bid / pass; its home | **`corpAuction {phase open / bid / won, corp, corps [{corp, name, min, max, ranges [{min, max, step, action}] (the bids payable with cash and privates), pars [{from: bid, par}] (the par a bid gives: `find_share_price(bid / 2)`), homes}], high, mine, bidders, cash, privates, biddingPower, maxBid, certs, certLimit, increment, winner}`**; the home station: `homeToken {corp, name, hexes}` + `tokens [{hex, city, cities, price 0, home: true, action}]` |
+| The size (2 / 5 / 10 by phase) | **`sizeChoice {corp, name, cash, options [{size, name, tokens, tokensToBuy, tokenCost, cost, affordable, price, action}]}`** (`action.choice` an integer) |
+| Privates into the new corporation | **`subsidiaries {corp, name, corpCash, cash, mustCover (negative cash), canPass, options [{company, name, value, cashAfter, corpCashAfter, action}]}`** |
+| Buy (treasury or market), sell, pass | `buy [{corp, kind Treasury / market, percent, price, closesShort, action}]`, `sell [{corp, percent, price, sale {priceFrom, priceTo, left, cellFrom, cellTo, pres}, action}]`, `turn {bought, sold, mustSell, certs, certLimit, didBuy}` |
+| Short; close a short | **`shorts {eligible [{corp, name, receive, price, shorts, action}], open [{corp, count, closeCost}], why}`**; closing is a buy with `closesShort: true` |
+| Corporate SR turn: loans, redeem | **`loans [{corp, name, count, max, rate, fixed, future, rateAfter, cash, cashAfter, price, priceAfter, loanValue, loansLeft, action}]`**, `redeem [{corp, percent, price, action}]`, `corporateAction {corp}` |
+| OR: a loan any time; interest; the Loan window | `loans` (above), `payoff [{corp, count, cash, cashAfter, price, priceAfter, rateAfter, action}]`, **`interest {corp, rate, loans, owed, cash, paid, autoLoans, unpayable, buyingPower}`** |
+| Mines, PSM, ranches; bridges | `tileHexes`, `abilities [{company, name, owner, hexes}]` (a company's lays), **`bridges [{company, name, hex, action}]`**, `tilePower` |
+| Track, stations, runs, dividends, trains, discards | `tileHexes`, `tokens`, `routes {pending, routerOnly}`, `dividend [{kind, action, preview {revenue, perShare, toTreasury, players, priceFrom, priceTo}}]`, `trains [{train, name, price, short, loansNeeded, action}]`, `trainBuy {corp, cash, buyingPower, others [same president's trains: range], loans {count, max, value, rate}, noTrainLiquidates}`, `discard [{corp, train, name, own, action}]` |
+| No train at the turn's end; interest unpaid | `pass.consequence {corp, liquidated, noTrain, interest, interestPaid, loansTaken, presidentPays, words}`: "No train: X is liquidated", "X can't pay its $N interest: liquidated, you pay $M", "X takes 2 loans to pay its $N interest", "X pays $N interest" (the pass applied on a copy) |
+| MR: convert, merge, pass | **`mergerRound {corp, name, state, convert {from, to, tokensNeeded, tokenCost, price, cash, action}, merges [{partner, name, partnerState, after {price, size, president, loans, cash, zone}, president, swap [{player, name, survivor, partner, after}], action}], why}`** (merges of the same president only; another president's in `othersLeftOut`) |
+| MR: ReduceTokens, PostConversion, PostConversionLoans | **`reduceTokens {corp, others, limit, tokens [{hex, city, slot, corp, action}]}`**, `buy` / `sell` + **`postConversion {corp, name, state, needsMoney?, tokensNeeded?, tokenCost?}`**, `loans` |
+| AR: offer or pass | **`acquisition {phase: "offer", corp, name, state, startingBid, treasuryCompensation, trains, holdings, action}`** |
+| AR: bid ($10 grid to max), pass | **`acquisition {phase: "bid", corp, mode, state, high, mine, bidders, min, max, step 10, byCompany [{corp, name, max}], perShareAtMin, payoutAtMin, holdings {percent, shares, shorts}, owner, ownerWhenLiquidated, action, range}`** |
+| AR: the winner's buying corporation; loans after | **`acquisition {phase: "buyer", corp, price, winner, state, buyers [{corp, name, state, max, action}]}`**, **`acquisition {phase: "loans", buyer, state, unpaidLoans, take, payoff, loanValue}`** |
+| CashCrisis; bankrupt | `mustSell {kind cash, owed, cash, sell}`, `bankrupt {action, player, cash}` |
+| Programs | `programs` (SR: buy shares, share pass; MR / AR: merger pass); the Auto tab: `programInfo` with `available` (the three), `ipoName` "Treasury", **`mergerPass {rounds [{round MR / AR, name, corps}], options ["disable_others"]}`** |
+| Out of turn | **`outOfTurn [{type, action, range, corp? / price? / percent? / name?}]`**; a player not to act gets `{actor, description, roundName, step, types [], waitingFor, moves (all outOfTurn), outOfTurn}` |
+
+`tileOptions(hex, via)`: the generator's lays on the hex (the engine's instance), each `{tile, name, rotation, cost,
+action}`. `autoRoute()`: `{action (the run as `act` stores it), revenue, subsidy 0, routes (+track)}`.
+`legalActions()`: the menus' moves of the player to act (out of turn aside).
+
+### 4.4 StaticInfo
+
+`corporations [{sym, name, home, tokenCount, floatPercent, capitalization, sharePercent, maxOwnership}]`, companies in
+Ruby's `@companies` order (volatility's included), the 1-D market with Ruby's cell types (`liquidation`,
+`acquisition`, `par`, `safe_par`), trains (the 8 unlimited), phases with `corporationSizes`, `layout` "pointy",
+`bankStart` (the unlimited bank: −players' cash), `bankUnlimited`, `startingCash`, `loanValue`, `interest {min, max,
+perStep, stepPct}`, `corporationSizes`, `tokensBySize`, `tokenCost`, `seedMoney` (null under volatility).
+
+### 4.5 The shadow key: 1817's fields
+
+v2's fields (`corps[sym].ipo` Ruby's `ipo_shares`: an unstarted corporation's 100%; `president` a player's id or
+null; `players[].shares` signed) plus: `corps[sym].started`, `size`, `loans`, `zone`, `certs` ([id, percent, holder]
+by index: Ruby's share ids, shorts' new ones included); `interest {fixed, rate, future}`, `loans_left`; `seed_money`
+and `pyramid` (auction round); `auction {lot, bids [[player, price]]}` (the private, corporation or acquisition
+auction up); `shorts {player: {corp: count}}`; `merger {converted, converts, tokens_needed, offering, acquired, offer,
+buyer, start_prices}` (MR / AR); `cash_crisis`; `bankrupt`; `assignments {hex: [mine / ranch / bridge]}`. The Ruby
+expression of each is in `key.rs`'s module doc; B writes Ruby's side (`lib/engine_shadow.rb`).
+
+### 4.6 site_engine and site_replay
+
+`site_engine` `state`, `keys`, `act`, `move`, `start`, `view` for 1817 (no new command). `site_replay --generate-1817
+N [--steady] [--interject P] [--players n] [--rules-policy] [--seed s] [--moves m] --out dir`, `--restricted-check
+--title 1817 <files>`, `--router-times [--at id,...] <files>`, `--authority <files>` (shared).
+
+### 4.7 Packages and the title pack
+
+- Packages: `$A/pkg/<commit>/` (`engine_rs.js`, `engine_rs_bg.wasm`, `engine_rs.d.ts`, `BUILD.json`, `site_engine`),
+  `$A/pkg/current` the latest: **`207b16e7d108`** (the skeleton was `5897a0ea0a91`, then `04750fed379a`,
+  `d7b89facac95`).
+- Title pack: `$A/pack/title-1817.json` (living-board's `scripts/rust/titlepack.cjs --title 1817` unchanged, against
+  :9301's Opal bundles, GETs only): 248 tile specs, 152 variants (3-12 players × the 16 rule subsets: `certLimit`,
+  `companies`, `bankStart`), hexes with borders C10, D11; 700,632 bytes raw, 7,642 brotli. C commits it.
+
+## 5. Own companies only, out of turn, dead ends (Caleb's decisions as built)
+
+- **Menus = RESTRICTED.** 1817's generator has no fallback (unlike 1822's): RESTRICTED ⊆ RULES and the difference is
+  exactly the cross-player trains and mergers (port §11.29), which the menu names in `othersLeftOut` at every position
+  where Ruby's set has them (§8.2: named at every such position). Hostile acquisitions are the generator's unrestricted
+  Acquire moves (both policies equal there).
+- **`act` / `check` = RULES + the moves out of turn** (Ruby's sets). A cross-player train or merger posted by an Opal
+  page or a bot is accepted and stored as the generator's wire.
+- **Out of turn: offered** (Caleb's "offer what Ruby/Opal lets a player do out of turn"). The site's menu offers each
+  player their own moves Ruby takes out of turn (§0). Not offered and refused: another player's pass that would decline
+  an offer for its owner (Ruby takes it from anyone: 69 recorded in the scrape, all replay-only), and passes that do
+  nothing in an acquisition auction (a corporation's, a non-bidder's). Ruby's turn checks are otherwise unchanged.
+- **Dead ends**: the five of port §11.47 are refused with the engine's words; `deadEnd` in a menu is only the own-only
+  rule's "The only moves left are deals with other players' companies, which this site doesn't offer" (none occurs in
+  the fixtures or the generated games) or "No move is open to you here".
+- **A corporation without a president.** Ruby lets anyone act for it (`active_players` is every player not
+  bankrupt): a new corporation's home station (its auction just opened) and a bankrupt president's corporation finishing
+  its operating turn. The site's menu gives the home station to the player who opened the auction, and the
+  presidentless corporation's operating moves to every player not bankrupt (as Ruby; the first post wins); the
+  authority takes them from any player, as Ruby does.
+
+## 6. Programs
+
+`program_merger_pass {corporations_by_round: {MR: [...], AR: [...]}, options: [] | ["disable_others"]}`: in the merger
+round a pass for the corporation up when the program names it for MR; in the acquisition round a pass for the
+offer's owner when the offered corporation is named for AR; with `disable_others`, a `program_disable` ("Other players
+have acted and requested to stop") once another corporation has converted (MR) or been acquired (AR), unless the
+program was just enabled. Dropped at a round change into a round that isn't MR or AR. The stock round's programs are
+step 3a's with G1817's rules (above). On `1817_game_end_bankrupt` (10 merger-pass and 26 share-pass programs): 52 / 52
+auto-action groups equal Ruby's recorded ones (passes, "Corporation B&A parred", "Other players have acted and
+requested to stop").
+
+## 7. Known gaps
+
+1. **Runs: only the router's run.** A run drawn by hand, or another run of the same revenue, is refused "Only the best
+   run can be posted for X in this title on this site (the auto-router's, $N)". On the fixtures 113 of 263 recorded
+   runs are other runs than the router's (the router is never below a recorded run: port §11.39). An Opal page posts
+   its own auto-route, which may be another equal run: refused.
+2. **The router in the browser**: up to ~7-10 s at the densest scrape position (menu; autoRoute then cached), in the
+   worker. Natively 1.8 s, up to ~12 s on a busy machine (port §11.42).
+3. **Log lines**: Ruby's templates for the main beats only (auction bids and wins with seed money, corporation
+   auctions, wins and starts, subsidiaries, passes, buys, redemptions, sales, shorts, loans, payoffs, interest, lays
+   with location names, stations, runs with their strings, "does not run", withholds and payouts with their receivers,
+   trains, discards, conversions, mergers and acquisitions in short form, liquidations, resets, price moves, phases,
+   round headers). Missing or shorter than Ruby's: merger and acquisition settlement lines (share swaps,
+   shareholders' settlement, golden parachute), the market's short closes, the Inventor's and the mines' income,
+   tokens bought at sizing, the events' texts, the end-of-SR price moves' reasons. Not yet compared with Opal (C's
+   goldens).
+4. **Loan ids**: a stored `take_loan` names the generator's loan (the bank's last), where Ruby's pages post its
+   first; Ruby takes any loan of the pool, the state is the same.
+5. **B's Ruby side of the key's 1817 fields** does not exist yet (`key.rs`'s module doc lists each).
+6. **`pass.consequence`** is the pass applied on a copy: a liquidation that comes later in the turn (the Loan window
+   still to pass) shows only on the pass that ends the turn; `trainBuy.noTrainLiquidates` warns earlier.
+7. **Colours** (for C, living-board `src/titles/palette.ts`): Ruby's 1817 colours that clash on the board (CIE76 ΔE):
+   B&A #ef4223 / SR #e31f21 (9.4), H #bedef3 / PW #bec8cc (13.1), GT #e48329 / WT #e96f2c (13.3), Belt #f2a847 / GT
+   (16.3); next A&A / DL&W (24.3), PSNR / R (26.0).
+8. Not supported (`unsupported:`): 1817 with 2 or 7-12 players, 1817NA / WO / 18DE / 18USA (other titles).
+
+## 8. Verification
+
+Code head 207b16e (the package `$A/pkg/207b16e7d108` = `$A/pkg/current`; the generated batches and the timings ran on
+04750fe, whose code differs only in `menu_players` and log lines, and were checked again on d7b89fa); the site fixtures are rl18xx-next
+`public/fixtures/1817` (5 games: 15528 4p, 16281 4p, 16852 4p, 1817_game_end_bankrupt 5p volatility with programs,
+20758 5p), vendored in `engine-rs/site/fixtures/g1817/`.
+
+### 8.1 Replay
+
+| Check | Result |
+|---|---|
+| The 5 site fixtures through the site layer (`g1817::tests::fixtures_replay_to_their_results`) | **5 / 5 to the end, results 5 / 5 equal** (1 final phase, 1 bankruptcy, 3 ended by hand) |
+| The wasm package vs native (`scripts/site_engine/pkg_smoke.cjs --native`: replay, view, the key equal to `site_engine state`'s) | 5 / 5, key = native |
+| Title pack vs StaticInfo (`$A/pack_check.cjs`: cert limit, bank start, currency, layout, corporations, companies, market with cell types, trains, phases, hexes; 3-6 players × the 16 rule subsets) | **640 / 640** |
+
+### 8.2 The RESTRICTED-vs-menu comparison (the binding check)
+
+`g1817::check` / `site_replay --restricted-check --title 1817`: at every position, the acting player's menu (out-of-turn
+moves aside) against `g1817_legal_moves_with(RESTRICTED)` in both directions; every fact's action is a move and every
+move has a fact; each other player's out-of-turn menu against the engine's out-of-turn list (the do-nothing auction
+passes aside, §5); Ruby's set: RESTRICTED ⊆ RULES and the moves only RULES has = the menu's `othersLeftOut`.
+
+| Set | Positions | Menu = RESTRICTED | Moves | Menu-only / engine-only | Facts outside moves / moves without a fact | Out of turn equal | Cross-player named | deadEnd |
+|---|---|---|---|---|---|---|---|---|
+| Fixtures (5) | 4,751 | **4,751** | 46,957 | 0 / 0 | 0 / 0 | 351 / 351 | 854 / 854 | 0 |
+| Generated, own-only menus (64 games, §8.4) | 26,534 | **26,534** | 292,045 | 0 / 0 | 0 / 0 | 1,125 / 1,125 | 1,836 / 1,836 | 0 |
+| Generated, Ruby's set (32 games, §8.4) | 13,231 | **13,231** | 156,219 | 0 / 0 | 0 / 0 | 624 / 624 | 898 / 898 | 0 |
+| A first generated batch (96 games on ce44d3e) | 43,709 | **43,709** | 498,912 | 0 / 0 | 0 / 0 | 2,252 / 2,252 | 3,252 / 3,252 | 0 |
+| The RL scrape (`human_games/scrape_2026_10/1817`, read in place, read only: the 477 games of 3-6 players; the 12 of 7-12 `unsupported:`) on 147cbd6 | 503,292 | **503,292** | 6,003,556 | 0 / 0 | 0 / 0 | 33,646 / 33,646 | 82,204 / 82,204 | 0 |
+
+**Mismatches: none at the code head.** Two were found and fixed on the way, both a corporation without a president
+(§5): the first cut had 49 fixture positions where a new corporation's home station was the engine's and no player's
+menu (5897a0e → `menu_player`); the final generated batch (Ruby's set) had 6 positions where a bankrupt president's
+corporation finished its operating turn (gen-1817-4027 @133-138: 15 engine-only moves) → `menu_players` (d7b89fa),
+after which that batch is 13,231 / 13,231.
+
+### 8.3 Recorded moves through the authority
+
+`site_replay --authority` (each kept move decided at its position as `site_engine move` decides it, Rust's auto
+actions against the recorded ones):
+
+| Set | Moves | Accepted | Refused | Auto-action groups equal |
+|---|---|---|---|---|
+| Fixtures (5) | 4,748 | 4,635 | **113 runs** other than the router's (80 of equal revenue, 33 lower; none higher), nothing else | **52 / 52** |
+| Scrape, first 33 games (the rest stopped for CPU) | 34,423 | 33,208 | 1,177 runs other than the router's; **2 passes** "may not act now": players' passes declining another player's offer (§5, replay-only) | **1,370 / 1,370** |
+
+### 8.4 Generated games through the site layer
+
+`site_replay --generate-1817 --steady --interject 0.2` (3-6 players in turn, the 16 rule subsets in turn, moves from the
+site's menus or Ruby's set, moves out of turn interjected at 0.2, posted by `act`, the written JSON replayed):
+
+| Batch | Games | Moves | Out of turn played | Cross-player accepted | Refused by `act` | Replays to the walk's key | Ends |
+|---|---|---|---|---|---|---|---|
+| Own-only menus | 64 | 26,534 | 232 | 0 | **0** | **64 / 64** | 48 bankruptcies, 11 dnf, 5 final phase; phases reached: 8 in 18 games |
+| Ruby's set | 32 | 13,231 | 180 | 517 | **0** | **32 / 32** | 21 bankruptcies, 7 dnf, 4 final phase; 8 in 12 games |
+
+(A first batch on 5897a0e-ce44d3e: 96 games, 43,709 moves, 679 out of turn, 539 cross-player, 0 refused, 96 / 96.)
+
+### 8.5 The router's speed
+
+| Where | Position | Time |
+|---|---|---|
+| Native (`site_replay --router-times`, load ~34) | 229015 @1766 (the scrape's worst) | router 1,787 ms, menu 1,924 ms, autoRoute after the menu 6.6 ms |
+| | 248284 @2256 | 449 ms (menu 439) |
+| | 226991 @2479 | 764 ms (menu 774) |
+| wasm, development build (no wasm-opt), load ~45 | the same three | menu 9,501 / 1,454 / 3,035 ms; autoRoute after it 26 / 11 / 4 ms (cached); before the cache (5897a0e) autoRoute ran the router again: 6,868 / 1,276 / 3,911 ms |
+| wasm, the published package (wasm-opt -Oz), load ~58 | the same three | menu 14,509 / 2,638 / 5,100 ms; autoRoute 70 / 22 / 11 ms; the game replayed to there 9.0 / 4.9 / 3.9 s; node's RSS 635-695 MB |
+| wasm, the fixtures' 263 run positions (menu + autoRoute) | | dev build: p50 1, p90 6, p99 53, max 70 ms; the package at load ~58: p50 1, p90 9, p99 163, max 253 ms |
+| `site_engine move` (load + replay + check + key) | the three dense positions (the recorded run, refused) | 3.2 s (194 MB), 0.66 s, 0.93 s |
+| | 200 sampled fixture moves | p50 72, p95 191, max 280 ms (04750fe, load ~45); p50 127, p95 475, max 647 ms (207b16e, load ~55 with pytest beside it); 196 accepted, 4 runs refused |
+
+The browser runs the engine in its worker, so the page never freezes; the timings above are on this machine's loaded
+cores (the 1846 port's checks and these checks beside them). **Move timeout**: `ENGINE_RS_MOVE_TIMEOUT_1817` **25 s**
+(UNICORN_TIMEOUT 30 − 5 in production; dev's 60 − 5 allows 55): the worst move measured is 3.2 s here, and the port saw
+one router call take 12.2 s on a busy machine.
+
+### 8.6 Sizes
+
+| | raw | gzip -9 |
+|---|---|---|
+| `engine_rs_bg.wasm` (207b16e; step 4's 2030139: 2,557,896 / 919,013) | 3,124,028 | 1,119,873 (+201 KB) |
+| `engine_rs.js` | 22,942 | 4,009 |
+| `site_engine` | 10,475,976 | |
+| `title-1817.json` | 700,632 | (brotli 7,642) |
+
+## 9. Neutrality and the gate
+
+At 147cbd6, 04750fe, d7b89fa and the code head 207b16e:
+
+| Gate | Result |
+|---|---|
+| `cargo test --release --no-default-features --features python` (147cbd6) | **308 passed, 0 failed, 11 ignored**; the pins `neutrality::training_neutrality_1830_walks`, `_1867_walks`, `_1822_walks` and their determinism tests, `g1817::neutrality::training_neutrality_1817_walks`, `_1817_full_walks`, `_1817_legal_move_walks` and their determinism tests: all ok, unchanged; `map::tests::the_flat_walk_equals_the_reference_on_generated_1867_games` (G1's check) ok |
+| `cargo test --release --no-default-features --features site` | 147cbd6: 364 passed, **1 failed** (`site::tests::g1867_two_players_and_grid_market_are_unsupported`: its `version()` titles list lacked 1817; updated in 04750fe); 04750fe: 365 passed, 0 failed, 14 ignored; d7b89fa and **207b16e: 366 passed, 0 failed, 14 ignored**; the same pins and G1's check ok in each |
+| wasm32 checks `--features wasm,site-titles` and `--features wasm` | clean (147cbd6, d7b89fa; 207b16e: `wasm` checked, `wasm,site-titles` built by `build-site.sh`) |
+| default `cargo check` | clean (147cbd6, d7b89fa, 207b16e) |
+| `site/build-site.sh` (the wasm package `site,wasm,site-titles` + wasm-opt, `site_engine`) | 207b16e: built; `pkg_smoke.cjs --native` 5 / 5 key = native; the pack check 640 / 640 |
+| `uv sync` + `pytest tests/ -q -x` in the worktree's venv (the wheel of ce44d3e: the default features compile no `src/site` code, and the edits outside it, E1 and E2, came before, so the head's wheel is the same) | **1,921 passed, 7 skipped, 2 deselected, 0 failed** (1:38:25 on cores shared with the 1846 port's gate and these checks) |
+
+The pins hold at every commit by construction as well: E1 changes only the `site-titles` build (no pin runs there), E2
+is visibility only, everything else is behind the `site` feature (the python build doesn't compile it) or test-only.
+`src/neutrality.rs`, `src/g1817/neutrality.rs`, `map.rs`, `mcts*.rs` and the policy layouts are unchanged since 5649d7f.
+
+## 10. For B, C and the training session
+
+- **B**: `RUST_ENGINE_TITLES` / `ENGINE_AUTHORITY_TITLES` += 1817 on dev; `ENGINE_RS_MOVE_TIMEOUT_1817` 25 s (kept 5 s
+  under `UNICORN_TIMEOUT`); the key's 1817 fields in `lib/engine_shadow.rb` (§4.5); `lib/titles.rb` 1817 a site title
+  (3-6 players, the four rules), not a bot title; `round.name` as §3; Ruby's check compares 1817 runs by Ruby's own
+  pricing (MRI prices 1817 runs: port §11.39). The package `$A/pkg/current`, the pin a branch commit.
+- **C**: the hands on §4.3's new facts (`seed`, `pyramid`, `corpAuction`, `sizeChoice`, `subsidiaries`, `shorts`,
+  `loans`, `payoff`, `interest`, `bridges`, `pass.consequence`, `mergerRound`, `reduceTokens`, `postConversion`,
+  `acquisition`, `outOfTurn`, `deadEnd`, `othersLeftOut`, `mergerPass`), the plain list on `moves` for anything else;
+  `Snapshot.g1817`; the pack `$A/pack/title-1817.json`; the colours (§7 7); confirm-first everywhere; only the router's
+  run (`routes.routerOnly`).
+- **Training session**: the three outside edits of §2 (E1 6276aa7, E2 55b2066, E3 in 5897a0e / ce44d3e); no rules
+  change; the pins unchanged.
