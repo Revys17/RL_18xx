@@ -418,6 +418,8 @@ impl SiteGame {
             return None;
         }
         if t == "message" {
+            // (1817: Ruby's operating round's after_process for it)
+            super::g1817::apply::after_free_action(self);
             // Ruby's process_action runs a message's recorded auto actions too (docs/SITE_ENGINE_RS_1867.md §3.1);
             // a message makes no step
             if a.get("auto_actions").and_then(Value::as_array).is_some_and(|x| !x.is_empty()) {
@@ -473,6 +475,7 @@ impl SiteGame {
             if let Some(m) = a.get("message").and_then(Value::as_str) {
                 self.log_push(m.to_string());
             }
+            super::g1817::apply::after_free_action(self);
             return Ok(());
         }
         if t.starts_with("program_") {
@@ -484,6 +487,7 @@ impl SiteGame {
                 }
             }
             self.note_program(a);
+            super::g1817::apply::after_free_action(self);
             return self.apply_autos(a);
         }
         if t == "end_game" {
@@ -503,6 +507,7 @@ impl SiteGame {
             self.acting_at_end = Some(super::authority::ruby_active_players(self));
             self.manually_ended = true;
             self.game.end_game();
+            super::g1817::apply::after_free_action(self);
             if self.game.g1822.is_some() {
                 // (end_game!'s store_player_info in the site's ids, the family's round names: G1822's Choices)
                 let (short, offset) = (super::g1822::round_short(&self.game), self.seat_offset);

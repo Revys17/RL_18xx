@@ -147,6 +147,24 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     Ok(())
 }
 
+/// Ruby's operating round after an action the engine doesn't process (a chat message, a log line, a program, the
+/// manual end): Ruby's round processes every action, and `G1817::Round::Operating#after_process` first sets
+/// `@cash_crisis_player` to the player of the corporation up (`@entities[@entity_index].player`: where a cash crisis
+/// starts looking). The rest of it does nothing at such a position (the interest is paid once a turn, by the action that
+/// passed BuyTrain; a corporation up always has an active step; `Round::Operating#after_process` returns at a message,
+/// or while a step is active for a corporation with a president), so only that is mirrored here. Called before the
+/// action's own auto actions, as Ruby's `process_action` runs them after it.
+pub fn after_free_action(g: &mut SiteGame) {
+    let game = &mut g.game;
+    if game.g1817.is_none() {
+        return;
+    }
+    if let Some(corp) = game.g1817_or_entity() {
+        let player = game.g1817_corp_player(&corp);
+        game.or17m().cash_crisis_player = player;
+    }
+}
+
 /// Ruby's `disable?` of a program in a round of 1817 (`Engine::Action::Program*`): buy shares only in a stock round,
 /// a share pass in a stock round unless indefinite, a merger pass in a merger round (Ruby `round.merger?`: the
 /// merger-and-conversion and the acquisition rounds).

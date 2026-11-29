@@ -230,3 +230,48 @@ fn laid_tiles_are_keyed_by_their_supply_name() {
         assert!(laid > 20, "{name}: {laid} tiles laid");
     }
 }
+
+/// The key after actions the engine doesn't process, as Ruby's (rl18xx-next `lib/engine_shadow.rb`, the twin): Ruby's
+/// round processes every action, so a game ended by hand keeps the priority deal of the round it ended in, and a
+/// message, a log line, a program or the manual end in an operating round sets `@cash_crisis_player` to the operator's
+/// president (`G1817::Round::Operating#after_process`).
+#[test]
+fn the_key_after_actions_the_engine_does_not_process() {
+    // 20758 ends by hand (370) in a stock round: Ruby's priority deal goes to the player after the last to act
+    let (_, data) = fixtures().into_iter().find(|(n, _)| n == "20758.json").unwrap();
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert!(g.finished());
+    let last = data["actions"].as_array().unwrap().last().cloned();
+    assert_eq!(last.as_ref().unwrap()["type"], "end_game");
+    let k = super::key::key(&mut g, last.as_ref());
+    assert_eq!(k["priority"], json!(5472), "{}", k["priority"]);
+    // 15528: the first operating-round position whose operator's president isn't the cash crisis's start (a new
+    // operating round starts with none); a chat message there makes it the president, as Ruby's after_process
+    let (_, data) = fixtures().into_iter().find(|(n, _)| n == "15528.json").unwrap();
+    let acts = data["actions"].as_array().unwrap().clone();
+    let mut at = None;
+    {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        for a in &acts {
+            g.run_to(Some(a["id"].as_i64().unwrap()));
+            let game = &g.game;
+            if let Some(corp) = game.g1817_or_entity() {
+                let president = game.g1817_corp_player(&corp);
+                if president.is_some() && game.or17().cash_crisis_player != president {
+                    at = Some((a["id"].as_i64().unwrap(), president.unwrap()));
+                    break;
+                }
+            }
+        }
+    }
+    let (id, president) = at.expect("an operating round's start");
+    let mut g = cut("15528.json", id + 1);
+    let before = super::key::key(&mut g, None);
+    assert_ne!(before["cash_crisis"], json!(president));
+    g.append(&json!({"type": "message", "entity": president, "entity_type": "player", "message": "hi", "id": id + 1})).unwrap();
+    let after = super::key::key(&mut g, None);
+    assert_eq!(after["cash_crisis"], json!(president), "after a message at {}", id + 1);
+}
