@@ -41,7 +41,7 @@ pub fn generate_with(players: usize, rules: &[&str], seed: u64, max_moves: usize
     let (mut cross, mut oot_played) = (0usize, 0usize);
     let mut now = 1_700_000_000i64;
     while moves_made < max_moves && !g.finished() {
-        let acting: Vec<u32> = super::menu_player(&g).into_iter().collect();
+        let acting: Vec<u32> = super::menu_players(&g);
         // (action, range, cross-player, out of turn, the poster)
         let mut offered: Vec<(Value, Option<(i32, i32, i32)>, bool, bool, Option<u32>)> = Vec::new();
         let rng_range = |r: &Value| -> Option<(i32, i32, i32)> {

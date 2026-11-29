@@ -113,19 +113,26 @@ pub fn active_players(g: &SiteGame) -> Vec<u32> {
     }
 }
 
-/// The player the site's menu offers the active step's moves to: the acting entity's player; a corporation without a
-/// president (its home station, placed when its auction opens): the player who opened the auction (Ruby lets anyone,
-/// `active_players`; the site gives it to the one whose turn it is).
-pub fn menu_player(g: &SiteGame) -> Option<u32> {
+/// The players the site's menu offers the active step's moves to: the acting entity's player. A corporation without a
+/// president: in the stock round (its home station, placed when its auction opens) the player who opened the auction
+/// (Ruby lets anyone, `active_players`; the site gives it to the one whose turn it is); elsewhere (a bankrupt
+/// president's corporation finishing its operating turn) every player not bankrupt, as Ruby's `active_players`.
+pub fn menu_players(g: &SiteGame) -> Vec<u32> {
     let game = &g.game;
-    let (_, _, ent) = active(game)?;
+    let Some((_, _, ent)) = active(game) else { return Vec::new() };
     match acting_for(game, &ent) {
-        Some(p) => Some(g.site_id(p)),
-        None => {
+        Some(p) => vec![g.site_id(p)],
+        None if game.r17().kind == RoundKind::Stock => {
             let st = &game.r17().stock;
-            st.auction_triggerer.or_else(|| game.g1817_round_entity().and_then(|e| acting_for(game, &e))).map(|p| g.site_id(p))
+            st.auction_triggerer.or_else(|| game.g1817_round_entity().and_then(|e| acting_for(game, &e))).map(|p| g.site_id(p)).into_iter().collect()
         }
+        None => game.players.iter().filter(|p| !p.bankrupt).map(|p| g.site_id(p.id)).collect(),
     }
+}
+
+/// The first of `menu_players` (the one a single-seat tool acts as).
+pub fn menu_player(g: &SiteGame) -> Option<u32> {
+    menu_players(g).first().copied()
 }
 
 /// Ruby `step.actions(entity)` of the active step for its current entity (bot_view's `actions`).

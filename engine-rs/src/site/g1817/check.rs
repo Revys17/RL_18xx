@@ -87,7 +87,7 @@ pub fn check_game(name: &str, data: &Value, r: &mut Report) -> Result<(), String
             let moves = g.game.g1817_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
             let engine: BTreeSet<String> = moves.iter().map(|m| canon(&super::to_site(&g, &g.game.g1817_move_wire(m)))).collect();
             r.moves += engine.len();
-            let acting: Vec<u32> = super::menu_player(&g).into_iter().collect();
+            let acting: Vec<u32> = super::menu_players(&g);
             let mut site: BTreeSet<String> = BTreeSet::new();
             let mut named_left_out: usize = 0;
             for pid in &acting {
@@ -123,7 +123,8 @@ pub fn check_game(name: &str, data: &Value, r: &mut Report) -> Result<(), String
                         *r.uncovered.entry(x["type"].as_str().unwrap_or("").to_string()).or_default() += 1;
                     }
                 }
-                named_left_out += m.get("othersLeftOut").and_then(Value::as_array).map_or(0, |v| v.len());
+                // (several players offered the same moves -- a presidentless corporation's -- name the same deals)
+                named_left_out = named_left_out.max(m.get("othersLeftOut").and_then(Value::as_array).map_or(0, |v| v.len()));
                 if m.get("deadEnd").is_some() {
                     r.dead_ends.push(format!("{name} @{at}: {}", m["deadEnd"]));
                 }

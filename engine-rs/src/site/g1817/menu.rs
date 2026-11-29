@@ -101,7 +101,7 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
     }
     let Some((bi, step, ent)) = super::active(&g.game) else { return Value::Null };
     let seat = g.seat(pid);
-    let acting = super::menu_player(g) == Some(pid);
+    let acting = super::menu_players(g).contains(&pid);
     // the moves Ruby takes out of turn that are this player's own (`RESTRICTED`: none crosses players)
     let oot: Vec<Offer> = super::act::out_of_turn_offered(g)
         .into_iter()
@@ -120,7 +120,7 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
         m.insert("step".into(), json!(super::step_class(step)));
         m.insert("types".into(), json!([]));
         m.insert("unsupported".into(), json!([]));
-        m.insert("waitingFor".into(), json!(super::menu_player(g).into_iter().collect::<Vec<_>>()));
+        m.insert("waitingFor".into(), json!(super::menu_players(g)));
         m.insert("moves".into(), json!(oot.iter().map(|o| json!({"type": atype(&o.action), "action": o.action, "range": o.range(), "outOfTurn": true})).collect::<Vec<_>>()));
         out_of_turn_parts(g, seat, &oot, &mut m);
         return Value::Object(m);
@@ -1038,7 +1038,7 @@ pub fn auto_route(g: &mut SiteGame) -> Value {
 /// Every offered move of the players to act (own-only), as site JSON (the out-of-turn moves aside).
 pub fn legal_actions(g: &mut SiteGame) -> Value {
     let mut out: Vec<Value> = Vec::new();
-    if let Some(pid) = super::menu_player(g) {
+    for pid in super::menu_players(g) {
         let m = menu(g, pid);
         if let Some(list) = m.get("moves").and_then(Value::as_array) {
             for x in list {

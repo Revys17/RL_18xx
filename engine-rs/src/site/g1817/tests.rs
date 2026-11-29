@@ -183,3 +183,26 @@ fn passes_say_what_they_cost() {
     }
     assert!(seen.contains("interest"), "{seen:?}");
 }
+
+#[test]
+fn a_bankrupt_presidents_corporation_is_offered_to_every_player() {
+    // a generated game (Ruby's set, seed 4027): player 5 goes bankrupt in a cash crisis in H's operating turn (@133);
+    // H, without a president, finishes its turn: Ruby's `active_players` is every player not bankrupt, and so are the
+    // site's menus
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1817_gen/gen-1817-4027-140.json");
+    let mut data: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let acts: Vec<Value> = data["actions"].as_array().unwrap().iter().filter(|a| a["id"].as_i64().unwrap() < 135).cloned().collect();
+    data["actions"] = json!(acts);
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert_eq!(super::active(&g.game).map(|(_, _, e)| e), Some(crate::g1817::Ent::Corp("H".into())));
+    assert_eq!(super::menu_players(&g), vec![2, 3, 4, 1]);
+    for pid in [1, 2, 3, 4] {
+        let m = super::super::menu::menu(&mut g, pid);
+        assert!(m["moves"].as_array().is_some_and(|v| v.iter().any(|x| x["type"] == "lay_tile")), "{pid}");
+    }
+    assert!(super::super::menu::menu(&mut g, 5).is_null());
+    let (stored, _) = g.act(&json!({"type": "pass", "entity": "H", "entity_type": "corporation", "user": 3})).unwrap();
+    assert_eq!(stored["type"], "pass");
+}
