@@ -95,7 +95,11 @@ def engine_positions(game: dict, wanted, menus_only: bool = False) -> dict:
             last = fid
         if a.get("entity_type") == "player":
             a["entity"] = a["user"] = seat.get(a["entity"], a["entity"])
-        g.process_action(a)
+        try:
+            g.process_action(a)
+        except BaseException:  # noqa: BLE001 -- a record the engine refuses (231621, Ruby refuses it too): stop there
+            out["refused_at"] = fid
+            return out
     look(last)
     return out
 
@@ -202,12 +206,14 @@ def check_game(args) -> tuple:
         if positions:
             want = positions
         else:
-            menus = sorted(engine_positions(game, None, menus_only=True))
+            menus = sorted(f for f in engine_positions(game, None, menus_only=True) if f != "refused_at")
             want = menus if sample is None else sorted(random.Random(f"{seed}:{gid}").sample(menus, min(sample, len(menus))))
         eng = engine_positions(game, set(want))
     except BaseException as exc:  # noqa: BLE001
         return collections.Counter({"ENGINE_ERROR": 1}), [(gid, None, "ENGINE_ERROR", repr(exc)[:200])]
-    want = [p for p in want if p in eng]
+    if "refused_at" in eng:
+        st["replay_refused"] += 1
+    want = [p for p in want if p in eng and p != "refused_at"]
     if not want:
         return st, ex
     rb = ruby_menus(path, want, Path(ruby_repo))
