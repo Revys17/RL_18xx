@@ -585,18 +585,27 @@ impl BaseGame {
     // -----------------------------------------------------------------------
 
     /// G1817#or_round_finished: while 2s are the depot's next train all of
-    /// them are exported, otherwise one train (each as if bought).
+    /// them are exported, otherwise one train (each as if bought). An
+    /// exported train stays the depot's until it rusts (`exported_trains`).
     pub(crate) fn g1817_or_round_finished(&mut self) {
         let Some(first) = self.depot.trains.first().cloned() else { return };
         if first.name == "2" {
             while self.depot.trains.first().map_or(false, |t| t.name == "2") {
                 let t = self.depot.trains[0].clone();
-                self.g1817_remove_train(&t);
-                self.g1817_phase_buying_train(&t);
+                self.g1817_export_train(&t);
             }
         } else {
-            self.g1817_remove_train(&first);
-            self.g1817_phase_buying_train(&first);
+            self.g1817_export_train(&first);
         }
+    }
+
+    /// Depot#export!'s one train: `remove_train` (the Inventor), kept as
+    /// the depot's, then `buying_train!`.
+    fn g1817_export_train(&mut self, t: &crate::entities::Train) {
+        self.g1817_remove_train(t);
+        let mut kept = t.clone();
+        kept.owner = EntityId::none();
+        self.g17m().exported_trains.push(kept);
+        self.g1817_phase_buying_train(t);
     }
 }

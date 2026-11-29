@@ -408,6 +408,12 @@ pub struct G1817State {
     /// offer them). Owner `<sym>@old`.
     #[serde(default)]
     pub ghost_trains: Vec<crate::entities::Train>,
+    /// The trains exported at the operating rounds' ends: Ruby's
+    /// `Depot#export!` only takes them out of `@upcoming`, so they stay in
+    /// `@depot.trains` with the depot as owner until they rust, and that
+    /// `rust` is a `remove_train` the Inventor is paid for.
+    #[serde(default)]
+    pub exported_trains: Vec<crate::entities::Train>,
     /// Ruby's Graph caches: `can_token?` and `route_info` (graph::Memo17).
     #[serde(default)]
     pub rb_tokens: graph::Memo17,
@@ -704,6 +710,7 @@ impl BaseGame {
             ability_uses: BTreeMap::new(),
             tile_lays: BTreeMap::new(),
             ghost_trains: Vec::new(),
+            exported_trains: Vec::new(),
             rb_tokens: graph::Memo17::default(),
             rb_routes: graph::Memo17::default(),
             rb_graphs: graph::GraphMemo::default(),

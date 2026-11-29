@@ -94,6 +94,9 @@ impl BaseGame {
         for t in &self.g17().ghost_trains {
             v.push((t.owner.corp_sym().map(str::to_string), t.clone()));
         }
+        for t in &self.g17().exported_trains {
+            v.push((None, t.clone()));
+        }
         v.sort_by_key(|(_, t)| self.g1817_train_order(t));
         v
     }
@@ -364,6 +367,11 @@ impl BaseGame {
         let st = self.g17m();
         if let Some(pos) = st.ghost_trains.iter().position(|t| t.id == train.id) {
             st.ghost_trains.remove(pos);
+            return;
+        }
+        // an exported train rusting
+        if let Some(pos) = st.exported_trains.iter().position(|t| t.id == train.id) {
+            st.exported_trains.remove(pos);
         }
     }
 
