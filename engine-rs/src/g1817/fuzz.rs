@@ -136,7 +136,7 @@ fn fuzz_synthetic_later_stock_round() {
                 g.g1817_process_action(&m.action).unwrap();
             }
             g.phase.name = "5".to_string();
-            for step in 0..400 {
+            for _ in 0..400 {
                 if g.r17().kind != RoundKind::Stock {
                     break;
                 }
