@@ -42,7 +42,7 @@ pub struct Move {
 }
 
 impl Move {
-    fn plain(action: Action) -> Move {
+    pub(crate) fn plain(action: Action) -> Move {
         Move { action, price: None, shares: Vec::new() }
     }
 
@@ -50,7 +50,7 @@ impl Move {
     pub fn with_price(&self, p: i32) -> Move {
         let mut m = self.clone();
         match &mut m.action {
-            Action::Bid { price, .. } | Action::CorporationBid { price, .. } => *price = p,
+            Action::Bid { price, .. } | Action::CorporationBid { price, .. } | Action::BuyTrain { price, .. } => *price = p,
             _ => {}
         }
         m
@@ -80,6 +80,27 @@ pub fn g1817_generator_status(step: Step, action_type: &str) -> GenStatus {
         (Step::SelectionAuction | Step::HomeToken | Step::BuySellParShares, _) => {
             ReplayOnly("not offered by this step in 1817")
         }
+        // the operating round
+        (Step::Loan, "take_loan" | "payoff_loan" | "pass") => Generated,
+        (Step::SpecialTrack, "lay_tile") => Generated,
+        (Step::SpecialTrack, "pass") => ReplayOnly("Ruby offers it but refuses it (no ability holds the step in 1817)"),
+        (Step::Assign, "assign") => Generated,
+        (Step::Track, "lay_tile" | "pass") => Generated,
+        (Step::Token, "place_token" | "pass") => Generated,
+        (Step::Route, "run_routes") => Generated,
+        (Step::Dividend, "dividend") => Generated,
+        (Step::DiscardTrain, "discard_train") => Generated,
+        (Step::BuyTrain, "buy_train" | "pass") => Generated,
+        (Step::BuyTrain, "sell_shares") => {
+            ReplayOnly("the president's emergency sale: no train is ever forced in 1817 (MUST_BUY_TRAIN :never), so the sale buys nothing")
+        }
+        (Step::CashCrisis, "sell_shares") => Generated,
+        (Step::Bankrupt, "bankrupt") => Generated,
+        (
+            Step::Loan | Step::SpecialTrack | Step::Assign | Step::Track | Step::Token | Step::Route | Step::Dividend
+            | Step::DiscardTrain | Step::BuyTrain | Step::CashCrisis | Step::Bankrupt,
+            _,
+        ) => ReplayOnly("not offered by this step in 1817"),
         _ => NotPorted,
     }
 }
@@ -100,7 +121,7 @@ impl BaseGame {
     }
 
     /// The legal moves under `policy` (see the module docs).
-    pub fn g1817_legal_moves_with(&mut self, _policy: CrossPlayerPolicy) -> Vec<Move> {
+    pub fn g1817_legal_moves_with(&mut self, policy: CrossPlayerPolicy) -> Vec<Move> {
         if self.finished || self.g1817.is_none() {
             return Vec::new();
         }
@@ -112,6 +133,7 @@ impl BaseGame {
             Step::SelectionAuction => self.g1817_gen_selection_auction(&ent, &mut cands),
             Step::HomeToken => self.g1817_gen_home_token(&ent, &mut cands),
             Step::BuySellParShares => self.g1817_gen_bsps(&ent, &mut cands),
+            _ if self.r17().kind == super::RoundKind::Operating => self.g1817_gen_or(bi, &ent, policy, &mut cands),
             _ => {}
         }
         cands.into_iter().filter(|m| self.g1817_move_applies(m)).collect()
@@ -206,7 +228,7 @@ impl BaseGame {
         }
     }
 
-    fn g1817_share_move(&self, entity: &str, b: &Bundle, sell: bool) -> Move {
+    pub(crate) fn g1817_share_move(&self, entity: &str, b: &Bundle, sell: bool) -> Move {
         let shares: Vec<String> = b.shares.iter().map(|i| format!("{}_{}", b.corp, i)).collect();
         let share_indices: Vec<usize> = b.shares.iter().map(|&i| i as usize).collect();
         let action = if sell {
@@ -390,6 +412,39 @@ impl BaseGame {
             }
             Action::TakeLoan { loan, .. } | Action::PayoffLoan { loan, .. } => {
                 o.insert("loan".into(), json!(loan));
+            }
+            Action::LayTile { hex_id, tile_id, rotation, .. } => {
+                o.insert("hex".into(), json!(hex_id));
+                o.insert("tile".into(), json!(tile_id));
+                o.insert("rotation".into(), json!(rotation));
+            }
+            Action::RunRoutes { routes, extra_revenue, .. } => {
+                // no `revenue`: Ruby prices (and checks) each route itself
+                let rs: Vec<Value> = routes
+                    .iter()
+                    .map(|r| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "nodes": r.nodes}))
+                    .collect();
+                o.insert("routes".into(), json!(rs));
+                o.insert("extra_revenue".into(), json!(extra_revenue));
+                o.insert("subsidy".into(), json!(0));
+            }
+            Action::Dividend { kind, .. } => {
+                let k = match kind {
+                    crate::actions::DividendKind::Payout => "payout",
+                    crate::actions::DividendKind::Half => "half",
+                    crate::actions::DividendKind::Withhold => "withhold",
+                };
+                o.insert("kind".into(), json!(k));
+            }
+            Action::BuyTrain { train_name, price, variant, .. } => {
+                o.insert("train".into(), json!(train_name));
+                o.insert("price".into(), json!(price));
+                if let Some(v) = variant {
+                    o.insert("variant".into(), json!(v));
+                }
+            }
+            Action::DiscardTrain { train_name, .. } => {
+                o.insert("train".into(), json!(train_name));
             }
             _ => {}
         }
