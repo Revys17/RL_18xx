@@ -38,6 +38,10 @@ use super::graph::{Node, NodeKind};
 const STEP_BUDGET: u64 = 20_000_000;
 /// Routes kept per train distance for the combination search.
 const TOP_K: usize = 20_000;
+/// Routes kept per start node and distance besides the TOP_K best of all
+/// (each start's own list: a dense core's routes would otherwise crowd out
+/// the disjoint partners elsewhere).
+const TOP_K_START: usize = 2_000;
 /// Nodes the combination search may visit.
 const COMBO_BUDGET: u64 = 20_000_000;
 /// Track variants walked per pair of nodes (the most bonus, the fewest keys,
@@ -443,6 +447,10 @@ struct RouterWalk<'a> {
     exhausted: bool,
     slab: Vec<Walked>,
     tops: Vec<TopK>,
+    /// The live start's first list (`tops[top_base + di]`), and the lists
+    /// of all starts' best (`tops[global_base + di]`).
+    top_base: usize,
+    global_base: usize,
     // walk state
     used: Vec<u64>,
     stop_hex: Vec<bool>,
@@ -558,19 +566,24 @@ impl<'a> RouterWalk<'a> {
             if self.modern && (d == 7 || d == 8) {
                 rev += if d == 7 { 10 } else { 20 } * self.tokened;
             }
-            if rev <= 0 || !self.tops[di].wants(rev) {
+            if rev <= 0 {
                 continue;
             }
-            let set = (self.stop_seq_key(), rev);
-            if self.tops[di].seen.get(&set).copied().unwrap_or(0) >= ROUTE_VARIANTS {
-                continue;
+            for ti in [self.top_base + di, self.global_base + di] {
+                if !self.tops[ti].wants(rev) {
+                    continue;
+                }
+                let set = (self.stop_seq_key(), rev);
+                if self.tops[ti].seen.get(&set).copied().unwrap_or(0) >= ROUTE_VARIANTS {
+                    continue;
+                }
+                *self.tops[ti].seen.entry(set).or_insert(0) += 1;
+                let id = *slab_id.get_or_insert_with(|| {
+                    self.slab.push(Walked { stops: self.stops.clone(), chains: self.chain_stack.clone() });
+                    self.slab.len() - 1
+                });
+                self.tops[ti].push(rev, id);
             }
-            *self.tops[di].seen.entry(set).or_insert(0) += 1;
-            let id = *slab_id.get_or_insert_with(|| {
-                self.slab.push(Walked { stops: self.stops.clone(), chains: self.chain_stack.clone() });
-                self.slab.len() - 1
-            });
-            self.tops[di].push(rev, id);
         }
     }
 
@@ -598,8 +611,10 @@ impl<'a> RouterWalk<'a> {
             if self.modern && (d == 7 || d == 8) {
                 bound += if d == 7 { 10 } else { 20 } * (self.tokened + (d as usize - len) as i32);
             }
-            let t = &self.tops[di];
-            t.heap.len() >= t.k && t.heap.peek().map_or(false, |m| bound <= (m.0).0)
+            [self.top_base + di, self.global_base + di].iter().all(|&ti| {
+                let t = &self.tops[ti];
+                t.heap.len() >= t.k && t.heap.peek().map_or(false, |m| bound <= (m.0).0)
+            })
         });
         if hopeless {
             return;
@@ -700,10 +715,9 @@ impl BaseGame {
             rc: Vec::new(),
             key_ids: HashMap::new(),
             max_stops,
-            tops: dists
-                .iter()
-                .map(|_| TopK { k: TOP_K, heap: std::collections::BinaryHeap::new(), seen: HashMap::new() })
-                .collect(),
+            tops: Vec::new(),
+            top_base: 0,
+            global_base: 0,
             dists: dists.clone(),
             modern: self.g1817_rule("modern_trains"),
             steps: 0,
@@ -727,6 +741,15 @@ impl BaseGame {
         starts.sort();
         w.max_stop = starts.iter().map(|&s| { let (r, b, _) = w.stop_value(s); r + 10 * b }).max().unwrap_or(0);
         w.bonus_cap = (0..n).map(|h| self.g1817_hex_bonus(h)).sum();
+        let nd = dists.len();
+        w.tops = (0..(starts.len() + 1) * nd)
+            .map(|i| TopK {
+                k: if i < starts.len() * nd { TOP_K_START } else { TOP_K },
+                heap: std::collections::BinaryHeap::new(),
+                seen: HashMap::new(),
+            })
+            .collect();
+        w.global_base = starts.len() * nd;
         let mut exhausted = false;
         let mut spent = 0u64;
         for (si, &s) in starts.iter().enumerate() {
@@ -735,6 +758,7 @@ impl BaseGame {
             w.steps = 0;
             w.limit = share;
             w.exhausted = false;
+            w.top_base = si * nd;
             let (rv, br, tk) = w.stop_value(s);
             w.base = rv;
             w.bridged = br;
@@ -756,8 +780,17 @@ impl BaseGame {
         }
         let mut bits: HashMap<usize, Vec<u64>> = HashMap::new();
         let mut per: Vec<Vec<Cand>> = Vec::new();
-        for t in &mut w.tops {
-            let mut v: Vec<Cand> = std::mem::take(&mut t.heap).into_iter().map(|r| Cand { rev: (r.0).0, route: (r.0).1 }).collect();
+        for di in 0..nd {
+            let mut v: Vec<Cand> = Vec::new();
+            let mut seen_route = HashSet::new();
+            for si in 0..=starts.len() {
+                let t = &mut w.tops[si * nd + di];
+                for r in std::mem::take(&mut t.heap) {
+                    if seen_route.insert((r.0).1) {
+                        v.push(Cand { rev: (r.0).0, route: (r.0).1 });
+                    }
+                }
+            }
             v.sort_by(|a, b| b.rev.cmp(&a.rev).then(a.route.cmp(&b.route)));
             for c in &v {
                 bits.entry(c.route).or_insert_with(|| {
