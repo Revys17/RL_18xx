@@ -22,10 +22,21 @@ impl BaseGame {
         if !self.corporations[ci].tokens.iter().any(|t| !t.used) {
             return false;
         }
+        // Graph#can_token? (cached until the next Graph#clear)
+        if let Some(b) = self.g17().rb_tokens.get(corp) {
+            return b;
+        }
         let g = self.g1817_graph(corp);
-        g.connected_nodes
+        let b = g
+            .connected_nodes
             .iter()
-            .any(|n| n.kind == NodeKind::City && self.g1817_city_tokenable(corp, n.hex, n.index))
+            .any(|n| n.kind == NodeKind::City && self.g1817_city_tokenable(corp, n.hex, n.index));
+        self.g17().rb_tokens.insert(corp, b);
+        if !b {
+            // a compute that found nothing ran to its end: route_info stored
+            self.g1817_note_routes(corp, &g);
+        }
+        b
     }
 
     pub(crate) fn g1817_token_actions(&self, ent: &Ent) -> Vec<&'static str> {
@@ -51,6 +62,7 @@ impl BaseGame {
                     return err(format!("{hex} has no city {ci}"));
                 }
                 let g = self.g1817_graph(&c);
+                self.g1817_note_routes(&c, &g);
                 if !g.connected_paths.iter().any(|(h, _)| *h == hi) {
                     return err(format!("{c} cannot place token in City {hex}-{ci} on hex {hex}"));
                 }

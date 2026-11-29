@@ -285,7 +285,11 @@ impl BaseGame {
                 }
                 self.g1817_graph(corp).connected_hexes.get(&hi).cloned()
             }
-            _ => self.g1817_graph(corp).connected_hexes.get(&hi).cloned(),
+            _ => {
+                let g = self.g1817_graph(corp);
+                self.g1817_note_routes(corp, &g);
+                g.connected_hexes.get(&hi).cloned()
+            }
         }
     }
 
@@ -375,6 +379,8 @@ impl BaseGame {
         let old_tile = self.hexes[hi].tile.clone();
         let old_terrain: Vec<String> = old_tile.upgrades.iter().map(|u| u.terrain.clone()).filter(|t| !t.is_empty()).collect();
         self.g1817_hex_lay(hi, def, rotation, &instance)?;
+        // clear_graph_for_entity
+        self.g1817_ruby_graph_clear(None);
         // the abilities of the laying company (a mine's discount)
         let mut discount = 0;
         let mut ability_found = false;
@@ -394,6 +400,7 @@ impl BaseGame {
         // check_track_restrictions! (a corporation's own lay)
         if let Ent::Corp(c) = entity {
             let g = self.g1817_graph(c);
+            self.g1817_note_routes(c, &g);
             let paths: Vec<usize> = g.connected_paths.iter().filter(|(h, _)| *h == hi).map(|(_, p)| *p).collect();
             if !g1817_track_restrictions_ok_for(&old_tile, &self.hexes[hi].tile, &paths) {
                 return err("Must use new track or change city value");

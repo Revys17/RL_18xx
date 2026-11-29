@@ -15,7 +15,7 @@ use crate::actions::{Action, GameError};
 use crate::entities::{EntityId, Train};
 use crate::game::BaseGame;
 
-use super::{err, Ent, Step};
+use super::{err, Ent};
 
 impl BaseGame {
     pub(crate) fn g1817_train_obsolete(&self, id: &str) -> bool {
@@ -490,10 +490,5 @@ impl BaseGame {
             self.depot.discarded.push(t);
         }
         Ok(())
-    }
-
-    /// `step_passed?(Engine::Step::BuyTrain)`.
-    pub(crate) fn g1817_buy_train_passed(&self) -> bool {
-        self.r17().step_index(Step::BuyTrain).map_or(false, |i| self.r17().passed[i])
     }
 }

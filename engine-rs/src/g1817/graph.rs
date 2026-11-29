@@ -50,6 +50,66 @@ pub struct CorpGraph {
     pub route_available: bool,
 }
 
+/// One of Ruby's per-corporation Graph caches as a memo the read-side code
+/// fills (`Graph#can_token?`'s `@tokens`, `route_info`'s `@routes`): Ruby
+/// answers from it until the next `Graph#clear` (a tile lay, a token
+/// placed, a merger's tokens moved) — so a token removed WITHOUT a clear (the
+/// bank liquidating a corporation in the acquisition round) leaves stale
+/// answers, which the replay must reproduce. Interior mutability: it is
+/// filled while step actions are asked (`&self`).
+#[derive(Debug, Default)]
+pub struct Memo17(std::sync::Mutex<Vec<(String, bool)>>);
+
+impl Memo17 {
+    pub fn get(&self, k: &str) -> Option<bool> {
+        self.0.lock().ok().and_then(|v| v.iter().find(|(x, _)| x == k).map(|(_, b)| *b))
+    }
+    pub fn insert(&self, k: &str, b: bool) {
+        if let Ok(mut v) = self.0.lock() {
+            if !v.iter().any(|(x, _)| x == k) {
+                v.push((k.to_string(), b));
+            }
+        }
+    }
+    /// `Graph#clear` (`keep_true`: `@routes.delete_if { !route_train_purchase }`).
+    pub fn clear(&self, keep_true: bool) {
+        if let Ok(mut v) = self.0.lock() {
+            v.retain(|(_, b)| keep_true && *b);
+        }
+    }
+    pub fn remove(&self, k: &str) {
+        if let Ok(mut v) = self.0.lock() {
+            v.retain(|(x, _)| x != k);
+        }
+    }
+    pub fn snapshot(&self) -> Vec<(String, bool)> {
+        self.0.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+    pub fn restore(&self, s: Vec<(String, bool)>) {
+        if let Ok(mut v) = self.0.lock() {
+            *v = s;
+        }
+    }
+}
+
+impl Clone for Memo17 {
+    fn clone(&self) -> Self {
+        Memo17(std::sync::Mutex::new(self.snapshot()))
+    }
+}
+
+impl serde::Serialize for Memo17 {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        self.snapshot().serialize(ser)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Memo17 {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        Ok(Memo17(std::sync::Mutex::new(Vec::<(String, bool)>::deserialize(de)?)))
+    }
+}
+
 /// Max paths per tile the flat arrays index (1817's richest tiles have 6).
 const MAXP: usize = 16;
 
@@ -253,6 +313,33 @@ fn path_walk(
 }
 
 impl BaseGame {
+    /// Ruby `Graph#clear` (`clear_graph_for(corp)` also drops that
+    /// corporation's route_info).
+    pub(crate) fn g1817_ruby_graph_clear(&self, corp: Option<&str>) {
+        let st = self.g17();
+        st.rb_tokens.clear(false);
+        st.rb_routes.clear(true);
+        if let Some(c) = corp {
+            st.rb_routes.remove(c);
+        }
+    }
+
+    /// A full `Graph#compute(corp)` stores the corporation's route_info
+    /// unless one is cached.
+    pub(crate) fn g1817_note_routes(&self, corp: &str, g: &CorpGraph) {
+        self.g17().rb_routes.insert(corp, g.route_available);
+    }
+
+    /// `can_run_route?` (`route_info(corp)[:route_available]`, cached).
+    pub(crate) fn g1817_route_available(&self, corp: &str) -> bool {
+        if let Some(b) = self.g17().rb_routes.get(corp) {
+            return b;
+        }
+        let g = self.g1817_graph(corp);
+        self.g1817_note_routes(corp, &g);
+        g.route_available
+    }
+
     /// The token cities of `corp` (Ruby `city_tokened_by?`), with hex
     /// `over.0`'s tile replaced by `over.1`.
     fn g1817_token_nodes_with(&self, corp: &str, over: Option<(usize, &Tile)>) -> Vec<Node> {

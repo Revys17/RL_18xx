@@ -289,7 +289,7 @@ impl BaseGame {
 
     /// SharePool#distance: seats from `a` to `b` in the non-bankrupt players'
     /// order (0 when either is missing).
-    fn g1817_distance(&self, a: Option<u32>, b: u32) -> i64 {
+    pub(crate) fn g1817_distance(&self, a: Option<u32>, b: u32) -> i64 {
         let Some(a) = a else { return 0 };
         let live: Vec<u32> = self.players.iter().filter(|p| !p.bankrupt).map(|p| p.id).collect();
         let (Some(ai), Some(bi)) = (live.iter().position(|&p| p == a), live.iter().position(|&p| p == b)) else {

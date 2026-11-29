@@ -381,6 +381,7 @@ struct Walked {
 }
 
 /// The router's answer.
+#[cfg_attr(not(feature = "python"), allow(dead_code))]
 pub(crate) struct AutoRun {
     pub routes: Vec<RouteData>,
     pub revenue: i32,

@@ -327,7 +327,55 @@ impl BaseGame {
     fn g1817_round_ported(&self) -> bool {
         self.g1817
             .as_ref()
-            .map_or(false, |_| matches!(self.r17().kind, super::RoundKind::Auction | super::RoundKind::Stock | super::RoundKind::Operating))
+            .map_or(false, |_| {
+                matches!(
+                    self.r17().kind,
+                    super::RoundKind::Auction | super::RoundKind::Stock | super::RoundKind::Operating | super::RoundKind::Merger | super::RoundKind::Acquisition
+                )
+            })
+    }
+
+    /// The auto-router's best run for `corp`'s unoperated trains:
+    /// (total, the routes as 18xx.games route dicts in JSON, exact).
+    fn g1817_router_best(&self, corp: &str) -> PyResult<(i32, String, bool)> {
+        if self.g1817.is_none() || !self.corp_idx.contains_key(corp) {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1817 corporation"));
+        }
+        let run = self.g1817_auto_routes(corp);
+        let routes: Vec<Value> = run
+            .routes
+            .iter()
+            .map(|r| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "nodes": r.nodes, "revenue": r.revenue}))
+            .collect();
+        Ok((run.revenue, Value::Array(routes).to_string(), run.exact))
+    }
+
+    /// The engine's price of recorded routes (their `revenue` ignored):
+    /// Ruby's `Route#revenue` from the `connections`, per route.
+    fn g1817_price_routes(&self, corp: &str, routes_json: &str) -> PyResult<Vec<i32>> {
+        if self.g1817.is_none() || !self.corp_idx.contains_key(corp) {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1817 corporation"));
+        }
+        let v: Value = serde_json::from_str(routes_json)
+            .map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(format!("bad routes json: {e}")))?;
+        let strs = |x: &Value| -> Vec<String> {
+            x.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        let routes: Vec<crate::actions::RouteData> = v
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|r| crate::actions::RouteData {
+                        train_name: r["train"].as_str().unwrap_or("").to_string(),
+                        hexes: strs(&r["hexes"]),
+                        revenue: None,
+                        connections: r["connections"].as_array().map(|c| c.iter().map(strs).collect()).unwrap_or_default(),
+                        nodes: strs(&r["nodes"]),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        super::route::price_recorded(self, corp, &routes).map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(e.message))
     }
 
     /// Player value (Ruby `Player#value`) by player id.

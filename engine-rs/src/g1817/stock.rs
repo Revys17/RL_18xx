@@ -1038,6 +1038,8 @@ impl BaseGame {
         }
         city.tokens[slot] = Some(tok);
         self.clear_graph_cache();
+        // Tokener#place_token: clear_graph_for_entity
+        self.g1817_ruby_graph_clear(None);
         Ok(())
     }
 

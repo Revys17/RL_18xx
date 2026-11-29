@@ -296,7 +296,7 @@ impl BaseGame {
     /// maximum); a corporation that still can't pay liquidates, gives its
     /// cash to its president, and the president pays the interest
     /// (`check_cash: false`: possibly into a cash crisis).
-    fn g1817_pay_interest(&mut self, corp: &str) -> Result<(), GameError> {
+    pub(crate) fn g1817_pay_interest(&mut self, corp: &str) -> Result<(), GameError> {
         if self.or17().paid_loans.iter().any(|c| c == corp) {
             return Ok(());
         }
@@ -406,7 +406,7 @@ impl BaseGame {
         if self.g1817_or_entity().as_deref() != Some(c.as_str()) {
             return vec![];
         }
-        if self.g1817_route_trains(c).is_empty() || !self.g1817_graph(c).route_available {
+        if self.g1817_route_trains(c).is_empty() || !self.g1817_route_available(c) {
             return vec![];
         }
         vec!["run_routes"]
