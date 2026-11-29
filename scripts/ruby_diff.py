@@ -171,6 +171,10 @@ def rust_dump(game: dict) -> list[dict]:
                 "interest": snap["loans"]["rate"],
                 "loans_left": snap["loans"]["available"],
                 "seed_money": snap["auction"]["seed_money"],
+                "corp_tokens": snap["corp_tokens"],
+                "corp_owner": {k: _owner_seat(v, base) if v else None for k, v in snap["corp_owner"].items()},
+                "order": [p - base for p in snap["order"]],
+                "passed": [p["id"] - base for p in snap["players"] if p["passed"]],
                 "finished": snap["finished"],
                 "bank": snap["bank"],
             }
@@ -253,6 +257,14 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
         for k in ("interest", "loans_left", "seed_money", "companies"):
             if a.get(k) != b.get(k):
                 out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
+        # (the stock round's fields; a dump made before they existed has none)
+        for k in ("corp_tokens", "corp_owner", "order", "passed"):
+            if k in b and a.get(k) != b.get(k):
+                if isinstance(b[k], dict):
+                    d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}
+                    out.append(f"{k} {d}")
+                else:
+                    out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
         if not (a.get("finished") or b.get("finished")):
             for k in ("step", "ent"):
                 if a.get(k) != b.get(k):

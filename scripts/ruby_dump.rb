@@ -69,6 +69,14 @@ def snap(g, id, seat, title)
     auc = g.round.steps.find { |st| st.is_a?(Engine::Game::G1817::Step::SelectionAuction) }
     row['seed_money'] = auc&.seed_money
     row['companies'] = g.companies.reject(&:closed?).select(&:owner).to_h { |c| [c.id, own.call(c.owner)] }
+    # the stock round's stage: each corporation's tokens (where each stands), its president, the players' order
+    # and passes
+    row['corp_tokens'] = g.corporations.to_h do |c|
+      [c.name, c.tokens.map { |t| t.city ? "#{t.city.hex.id}-#{t.city.index}" : nil }]
+    end
+    row['corp_owner'] = g.corporations.to_h { |c| [c.name, c.owner ? own.call(c.owner) : nil] }
+    row['order'] = g.players.map { |p| seat[p.id] }
+    row['passed'] = g.players.select(&:passed?).map { |p| seat[p.id] }
   end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
