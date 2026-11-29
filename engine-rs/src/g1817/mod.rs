@@ -38,12 +38,20 @@
 pub mod abilities;
 pub mod auction;
 pub mod corp;
+pub mod crisis;
 pub mod family;
+pub mod graph;
 pub mod legal;
 pub mod market;
+pub mod operating;
 pub mod py;
+pub mod route;
 pub mod shares;
 pub mod stock;
+pub mod tile_rules;
+pub mod tokens;
+pub mod track;
+pub mod trains;
 #[cfg(test)]
 mod fuzz;
 #[cfg(test)]
@@ -62,6 +70,7 @@ use crate::game::BaseGame;
 
 pub use auction::AuctionSt;
 use market::Market;
+pub use operating::OperSt;
 use shares::SharePool;
 pub use stock::StockSt;
 
@@ -281,6 +290,8 @@ pub struct RoundSt {
     pub auction: AuctionSt,
     /// The stock round's steps' state (BuySellParShares, HomeToken).
     pub stock: StockSt,
+    /// The operating round's state (its round state and steps' ivars).
+    pub oper: OperSt,
 }
 
 impl RoundSt {
@@ -300,6 +311,7 @@ impl RoundSt {
             offering: Vec::new(),
             auction: AuctionSt::default(),
             stock: StockSt::default(),
+            oper: OperSt::default(),
         }
     }
 
@@ -391,6 +403,20 @@ pub struct G1817State {
     /// `additional_token`).
     pub used_abilities: Vec<(String, String)>,
     pub game_end_reason: Option<String>,
+    /// Ruby `@final_turn` (`game_end_set_final_turn!`).
+    pub final_turn: Option<u32>,
+    /// The hexes' assignments (`Hex#assign!`: mine, ranch, bridge).
+    pub assignments: BTreeMap<String, Vec<String>>,
+    /// The ids of the trains marked obsolete (`Train#obsolete`).
+    pub obsolete_trains: Vec<String>,
+    /// G1817 `@payouts` (the Inventor's unpaid train types; nil until a
+    /// corporation owns it).
+    pub inventor_payouts: Option<BTreeMap<String, i32>>,
+    /// The companies' abilities' uses (`"<company>:<type>"` → count).
+    pub ability_uses: BTreeMap<String, u32>,
+    /// Lays of each unlimited tile (each `add_extra_tile` makes one more
+    /// copy: the supply's instances are `<name>-0 ..= <name>-<lays>`).
+    pub tile_lays: BTreeMap<String, u32>,
     /// The live round.
     pub round: RoundSt,
 }
@@ -671,6 +697,12 @@ impl BaseGame {
             stock_prices_start_merger: BTreeMap::new(),
             used_abilities: Vec::new(),
             game_end_reason: None,
+            final_turn: None,
+            assignments: BTreeMap::new(),
+            obsolete_trains: Vec::new(),
+            inventor_payouts: None,
+            ability_uses: BTreeMap::new(),
+            tile_lays: BTreeMap::new(),
             round: RoundSt::new(RoundKind::Auction, 1, players),
         };
         self.g1817 = Some(Box::new(state));
@@ -740,8 +772,67 @@ impl BaseGame {
         self.g1817_step_process(i, &ent, action)?;
         self.g1817_skip_steps();
         self.g1817_after_process(action)?;
-        // process_single_action: game_end_check, then the round loop.
+        // process_single_action: game_end_check (an immediate end), then the
+        // round loop.
+        if let Some((reason, timing)) = self.g1817_game_end_check() {
+            if timing == "immediate" {
+                self.g1817_end_game(&reason);
+            }
+        }
         self.g1817_transition_loop()
+    }
+
+    /// Game::Base#game_end_check (GAME_END_CHECK: bankrupt :immediate,
+    /// final_phase :one_more_full_or_set; GAME_END_TIMING_PRIORITY): the
+    /// trigger and `@final_turn`.
+    pub(crate) fn g1817_game_end_check(&mut self) -> Option<(String, String)> {
+        const PRIORITY: [&str; 5] = ["immediate", "current_round", "current_or", "full_or", "one_more_full_or_set"];
+        let rank = |t: &str| PRIORITY.iter().position(|x| *x == t).unwrap_or(PRIORITY.len());
+        for &(reason, after) in self.fam17().game_end_check {
+            let hit = match reason {
+                "bankrupt" => self.players.iter().filter(|p| !p.bankrupt).count() == 1,
+                "final_phase" => (self.fam17().phases)().last().map_or(false, |p| p.name == self.phase.name),
+                _ => false,
+            };
+            if !hit {
+                continue;
+            }
+            if let Some((_, cur)) = &self.g17().game_end_trigger {
+                if rank(after) >= rank(cur) {
+                    continue;
+                }
+            }
+            self.g17m().game_end_trigger = Some((reason.to_string(), after.to_string()));
+        }
+        let trig = self.g17().game_end_trigger.clone();
+        if let Some((_, after)) = &trig {
+            if after == "one_more_full_or_set" && self.g17().final_turn.is_none() {
+                let t = self.turn + 1;
+                self.g17m().final_turn = Some(t);
+            }
+        }
+        trig
+    }
+
+    /// Game::Base#end_now?(after) (G1817's round_end: the acquisition round).
+    fn g1817_end_now(&self) -> bool {
+        let Some((_, after)) = &self.g17().game_end_trigger else { return false };
+        match after.as_str() {
+            "immediate" | "current_round" => true,
+            _ => {
+                if self.r17().kind != RoundKind::Acquisition {
+                    return false;
+                }
+                if after == "current_or" {
+                    return true;
+                }
+                let final_or = self.r17().round_num == self.g17().operating_rounds;
+                if final_or && after == "one_more_full_or_set" {
+                    return Some(self.turn) == self.g17().final_turn;
+                }
+                final_or
+            }
+        }
     }
 
     /// Ruby `step.active?`.
@@ -750,13 +841,15 @@ impl BaseGame {
         match r.steps[i] {
             // HomeToken#active?: a home token is pending (whatever `passed`)
             Step::HomeToken => !r.stock.pending_tokens.is_empty(),
-            // Engine::Step::DiscardTrain: active while a corporation is over
-            // its train limit (no train is bought before the operating
-            // round's stage)
-            Step::DiscardTrain => false,
-            // G1817 Bankrupt / CashCrisis#active?: a cash crisis player (set
-            // by the operating round's after_process; its stage)
-            Step::Bankrupt | Step::CashCrisis => false,
+            // Engine::Step::DiscardTrain: while a corporation is over its
+            // train limit
+            Step::DiscardTrain => !self.g1817_crowded_corps().is_empty(),
+            // G1817 Bankrupt / CashCrisis#active?: a player with negative
+            // cash (from the round's cash crisis player on)
+            Step::Bankrupt | Step::CashCrisis => self.g1817_crisis_player().is_some(),
+            // the merger and conversion round's steps that only follow a
+            // conversion or a merger (their stage): not active at its start
+            Step::ReduceTokens | Step::PostConversion | Step::PostConversionLoans => false,
             _ => !r.passed[i],
         }
     }
@@ -764,11 +857,11 @@ impl BaseGame {
     /// Ruby `step.blocks?`.
     pub(crate) fn g1817_step_blocks(&self, i: usize) -> bool {
         match self.r17().steps[i] {
-            // Not ported yet (the operating round's stage), as Ruby answers
-            // at an operating turn's start: Loan#blocks? needs the turn's
-            // interest paid; SpecialTrack#blocks? a company acting; Assign
-            // never blocks.
-            Step::Loan | Step::SpecialTrack | Step::Assign => false,
+            // Loan#blocks?: a payoff, or (interest paid) a loan to take
+            Step::Loan => self.g1817_loan_blocks(),
+            // SpecialTrack#blocks? (`@company`: no 1817 lay ability holds
+            // the step), Assign, Bankrupt: never
+            Step::SpecialTrack | Step::Assign | Step::Bankrupt => false,
             _ => true,
         }
     }
@@ -779,6 +872,8 @@ impl BaseGame {
             Step::SelectionAuction => self.g1817_auction_current_entity(),
             Step::HomeToken => self.r17().stock.pending_tokens.first().map(|p| Ent::Corp(p.corp.clone())),
             Step::BuySellParShares => self.g1817_bsps_current(),
+            Step::DiscardTrain => self.g1817_crowded_corps().into_iter().next().map(Ent::Corp),
+            Step::Bankrupt | Step::CashCrisis => self.g1817_crisis_player().map(Ent::Player),
             _ => self.g1817_round_entity(),
         }
     }
@@ -822,6 +917,17 @@ impl BaseGame {
                 }
             }
             Step::BuySellParShares => self.g1817_bsps_actions(ent),
+            Step::DiscardTrain => self.g1817_discard_actions(ent),
+            Step::Bankrupt => self.g1817_bankrupt_actions(ent),
+            Step::CashCrisis => self.g1817_crisis_actions(ent),
+            Step::Loan => self.g1817_loan_actions(ent),
+            Step::SpecialTrack => self.g1817_special_track_actions(ent),
+            Step::Assign => self.g1817_assign_actions(ent),
+            Step::Track => self.g1817_track_actions(ent),
+            Step::Token => self.g1817_token_actions(ent),
+            Step::Route => self.g1817_route_actions(ent),
+            Step::Dividend => self.g1817_dividend_actions(ent),
+            Step::BuyTrain => self.g1817_buy_train_actions(ent),
             // Not ported yet: the step answers its class's ACTIONS for the
             // round's current entity, so the round blocks where Ruby's would
             // (and `process` refuses).
@@ -840,6 +946,17 @@ impl BaseGame {
             Step::SelectionAuction => self.g1817_auction_process(ent, action),
             Step::HomeToken => self.g1817_home_token_process(ent, action),
             Step::BuySellParShares => self.g1817_bsps_process(ent, action),
+            Step::DiscardTrain => self.g1817_discard_process(action),
+            Step::Bankrupt => self.g1817_bankrupt_process(ent, action),
+            Step::CashCrisis => self.g1817_crisis_process(ent, action),
+            Step::Loan => self.g1817_loan_process(i, ent, action),
+            Step::SpecialTrack => self.g1817_special_track_process(ent, action),
+            Step::Assign => self.g1817_assign_process(ent, action),
+            Step::Track => self.g1817_track_process(i, ent, action),
+            Step::Token => self.g1817_token_process(i, ent, action),
+            Step::Route => self.g1817_route_process(i, ent, action),
+            Step::Dividend => self.g1817_dividend_process(i, ent, action),
+            Step::BuyTrain => self.g1817_buy_train_process(i, ent, action),
             step => err(format!(
                 "1817: {} is not ported yet (action {} by {})",
                 step.ruby_name(),
@@ -868,15 +985,25 @@ impl BaseGame {
             Step::BuySellParShares => {
                 let _ = self.g1817_bsps_pass();
             }
+            // Dividend#skip!: a withhold (the price moves left)
+            Step::Dividend => self.g1817_dividend_skip(i),
+            Step::BuyTrain => self.g1817_buy_train_pass(i),
             _ => self.r17m().passed[i] = true,
         }
     }
 
     /// Ruby `@round.after_process(action)` (Round::Auction has none;
-    /// Round::Stock moves to the next player once no step is active).
-    fn g1817_after_process(&mut self, _action: &Action) -> Result<(), GameError> {
-        if self.r17().kind == RoundKind::Stock && self.g1817_active_step().is_none() {
-            self.g1817_stock_next_entity();
+    /// Round::Stock moves to the next player once no step is active; the
+    /// operating round's in operating.rs).
+    fn g1817_after_process(&mut self, action: &Action) -> Result<(), GameError> {
+        match self.r17().kind {
+            RoundKind::Stock => {
+                if self.g1817_active_step().is_none() {
+                    self.g1817_stock_next_entity();
+                }
+            }
+            RoundKind::Operating => self.g1817_or_after_process(action)?,
+            _ => {}
         }
         Ok(())
     }
@@ -892,8 +1019,8 @@ impl BaseGame {
                     self.g1817_stock_next_entity();
                 }
             }
-            // Round::Operating / Merger / Acquisition#setup (payout_companies,
-            // start_operating, the merger round's skip; their stages).
+            RoundKind::Operating => self.g1817_or_setup(),
+            // Round::Merger / Acquisition#setup (their stage).
             _ => self.g1817_skip_steps(),
         }
     }
@@ -906,6 +1033,7 @@ impl BaseGame {
         match self.r17().kind {
             // Round::Stock#finished?: every player passed
             RoundKind::Stock => self.g1817_stock_finished(),
+            RoundKind::Operating => self.g1817_or_finished(),
             _ => self.g1817_active_step().is_none(),
         }
     }
@@ -913,7 +1041,9 @@ impl BaseGame {
     /// The `while @round.finished? && !@finished` loop of
     /// `process_single_action`.
     pub(crate) fn g1817_transition_loop(&mut self) -> Result<(), GameError> {
-        for _ in 0..64 {
+        // (Ruby loops until a round has something to do or `@turn` reaches
+        // 100 — a game whose players can do nothing cycles there: dnf)
+        for _ in 0..100_000 {
             if self.finished || !self.g1817_round_finished() {
                 return Ok(());
             }
@@ -924,8 +1054,11 @@ impl BaseGame {
                     self.g1817_unpass_player(p);
                 }
             }
-            // (end_now?(end_timing) comes first in Ruby; 1817's triggers —
-            // bankruptcy, the 8-train's final set — land with their stages.)
+            if self.g1817_end_now() {
+                let reason = self.g17().game_end_trigger.clone().map(|t| t.0).unwrap_or_default();
+                self.g1817_end_game(&reason);
+                return Ok(());
+            }
             if self.turn >= 100 {
                 self.g1817_end_game("dnf");
                 return Ok(());
@@ -960,6 +1093,12 @@ impl BaseGame {
                 self.g1817_new_operating_round(1);
             }
             RoundKind::Operating => {
+                // or_round_finished (the export), then the share prices at
+                // the merger round's start
+                self.g1817_or_round_finished();
+                let snap: BTreeMap<String, Option<(usize, usize)>> =
+                    self.corporations.iter().map(|c| (c.sym.clone(), self.g1817_at(&c.sym))).collect();
+                self.g17m().stock_prices_start_merger = snap;
                 let n = self.r17().round_num;
                 self.g1817_new_round(RoundKind::Merger, n);
             }
@@ -1009,6 +1148,7 @@ impl BaseGame {
         self.g17m().interest_fixed = None;
         let rate = self.g1817_interest_rate();
         self.g17m().interest_fixed = Some(rate);
+        self.g1817_or_revenue_change();
         let order = self.g1817_operating_order();
         self.g17m().round = RoundSt::new(RoundKind::Operating, round_num, order);
     }

@@ -198,6 +198,38 @@ impl BaseGame {
                 "rate": self.g1817_interest_rate(),
             },
             "depot": self.depot.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            // the operating round's fields (scripts/ruby_dump.rb's 1817 arm):
+            // the laid tiles, the assignments, the trains by id, the depot's
+            // head and discards
+            "tiles": self
+                .hexes
+                .iter()
+                .filter(|h| super::track::tile_laid(&h.tile))
+                .map(|h| (h.id.clone(), json!(format!("{}@{}", h.tile.name, h.tile.rotation))))
+                .collect::<Map<String, Value>>(),
+            "assigned": st
+                .assignments
+                .iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(h, v)| {
+                    let mut v = v.clone();
+                    v.sort();
+                    (h.clone(), json!(v))
+                })
+                .collect::<Map<String, Value>>(),
+            "train_ids": self
+                .corporations
+                .iter()
+                .map(|c| (c.sym.clone(), json!(c.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>())))
+                .collect::<Map<String, Value>>(),
+            "depot_head": self
+                .depot
+                .trains
+                .iter()
+                .take(3)
+                .map(|t| t.id.clone())
+                .chain(self.depot.discarded.iter().map(|t| format!("d:{}", t.id)))
+                .collect::<Vec<_>>(),
             "finished": self.finished,
             "game_end_reason": st.game_end_reason,
         }))
@@ -293,7 +325,9 @@ impl BaseGame {
     /// Whether the live round is one whose steps are not ported yet (the
     /// generator's walks stop there).
     fn g1817_round_ported(&self) -> bool {
-        self.g1817.as_ref().map_or(false, |_| matches!(self.r17().kind, super::RoundKind::Auction | super::RoundKind::Stock))
+        self.g1817
+            .as_ref()
+            .map_or(false, |_| matches!(self.r17().kind, super::RoundKind::Auction | super::RoundKind::Stock | super::RoundKind::Operating))
     }
 
     /// Player value (Ruby `Player#value`) by player id.
