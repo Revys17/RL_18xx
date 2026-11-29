@@ -59,12 +59,14 @@ pub fn step_label(g: &SiteGame) -> Option<String> {
             if winner.is_some_and(|p| !game.g1817_available_subsidiaries(p).is_empty()) && game.r17().stock.corporation_size.is_some() {
                 "Choose Subsidiaries".into()
             } else {
-                "Buy and Sell Shares".into()
+                // (Base BuySellParShares#description for SELL_BUY_ORDER :sell_buy_or_buy_sell, G1817's)
+                "Buy or Sell Shares".into()
             }
         }
         Step::Bankrupt => "Bankrupt".into(),
         Step::CashCrisis => "Cash Crisis".into(),
-        Step::Loan => "Payoff Loans".into(),
+        // (G1817::Step::Loan#description: can_payoff? ? 'Payoff Loans' : 'Take Loans')
+        Step::Loan => if super::ruby_actions(game).iter().any(|a| a == "payoff_loan") { "Payoff Loans".into() } else { "Take Loans".into() },
         Step::SpecialTrack => match &ent {
             Ent::Company(c) => format!("Lay Track for {}", super::super::menu::company_name(g, c)),
             _ => "Lay Track".into(),
@@ -221,9 +223,15 @@ pub fn hex_states(g: &SiteGame) -> Value {
     let mut out = Map::new();
     for h in &game.hexes {
         let mut m = Map::new();
-        let name = match tile_name(&h.tile.name) {
-            Some(n) => n.to_string(),
-            None => h.id.clone(),
+        // (1817's lays name the tile by its definition, `tile.name` "6", and the instance by `tile.id` "6-0" (Ruby
+        // `Hex#lay`); a preprinted tile is drawn as its hex's: the title pack's "<hex>@<rotation>")
+        let name = if crate::g1817::track::tile_laid(&h.tile) {
+            tile_name(&h.tile.id).map_or_else(|| h.tile.name.clone(), str::to_string)
+        } else {
+            match tile_name(&h.tile.name) {
+                Some(n) => n.to_string(),
+                None => h.id.clone(),
+            }
         };
         m.insert("k".into(), json!(format!("{name}@{}", h.tile.rotation)));
         if !h.tile.cities.is_empty() {

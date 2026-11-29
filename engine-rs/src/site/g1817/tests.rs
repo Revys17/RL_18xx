@@ -206,3 +206,27 @@ fn a_bankrupt_presidents_corporation_is_offered_to_every_player() {
     let (stored, _) = g.act(&json!({"type": "pass", "entity": "H", "entity_type": "corporation", "user": 3})).unwrap();
     assert_eq!(stored["type"], "pass");
 }
+
+/// The board's tile keys (Snapshot `hexes[h].k`): a laid tile is drawn by its supply name ("6@2", the title pack's
+/// key), a hex not yet laid on by its own preprinted drawing ("B5@0"), as the site's Opal snapshot names them.
+#[test]
+fn laid_tiles_are_keyed_by_their_supply_name() {
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
+        g.run_to(None);
+        let view = super::super::view::snapshot(&g, 0);
+        let mut laid = 0;
+        for h in &g.game.hexes {
+            let k = view["hexes"][&h.id]["k"].as_str().unwrap_or_else(|| panic!("{name}: {} has no key", h.id)).to_string();
+            let want = if crate::g1817::track::tile_laid(&h.tile) {
+                laid += 1;
+                format!("{}@{}", h.tile.id.rsplit_once('-').map_or(h.tile.name.as_str(), |x| x.0), h.tile.rotation)
+            } else {
+                format!("{}@{}", super::super::json::tile_name(&h.tile.name).unwrap_or(&h.id), h.tile.rotation)
+            };
+            assert_eq!(k, want, "{name}: {}", h.id);
+            assert!(!crate::g1817::track::tile_laid(&h.tile) || !k.starts_with(&format!("{}@", h.id)), "{name}: {} drawn as its preprinted tile", h.id);
+        }
+        assert!(laid > 20, "{name}: {laid} tiles laid");
+    }
+}
