@@ -56,7 +56,7 @@ impl BaseGame {
     }
 
     /// Acquire#max_bid_for_corporation.
-    fn g1817_max_bid_for_corporation(&self, buyer: &str, acquired: &str) -> i32 {
+    pub(crate) fn g1817_max_bid_for_corporation(&self, buyer: &str, acquired: &str) -> i32 {
         let n = self.g17().corps.get(acquired).map_or(0, |c| c.loans.len()) as i32;
         self.g1817_buying_power_extra(buyer, n) + self.corporations[self.g1817_ci(acquired)].cash
             + self.g1817_treasury_compensation(acquired)
@@ -64,7 +64,7 @@ impl BaseGame {
     }
 
     /// Acquire#can_acquire?.
-    fn g1817_can_acquire(&self, corp: &str, buyer: &str) -> bool {
+    pub(crate) fn g1817_can_acquire(&self, corp: &str, buyer: &str) -> bool {
         let bi = self.g1817_ci(buyer);
         self.corporations[bi].floated && buyer != corp && !self.g1817_in_zone(buyer)
     }
@@ -87,7 +87,7 @@ impl BaseGame {
 
     /// Acquire#starting_bid: $10 in a zone, else the total value rounded up
     /// to $10.
-    fn g1817_starting_bid(&self, corp: &str) -> i32 {
+    pub(crate) fn g1817_starting_bid(&self, corp: &str) -> i32 {
         if self.g1817_in_zone(corp) {
             return 10;
         }
