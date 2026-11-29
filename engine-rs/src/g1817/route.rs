@@ -24,6 +24,24 @@
 //! stored `revenue`); one without (the fixtures) is rebuilt from its
 //! `connections` the way `Route#connection_data` does (the node chains whose
 //! hexes match each connection, joined pairwise at one shared node).
+//!
+//! The auto-router (docs/RUST_PORT_1817_1871_1846.md §11.38):
+//! * a depth-first walk from every node the corporation's graph reaches, over
+//!   node-to-node chains of track, pricing each route on arrival for every
+//!   train distance it fits; in two passes, the first walking one track
+//!   variant per pair of nodes (so every start's routes are seen early), the
+//!   second up to CHAIN_VARIANTS of them with the budget left;
+//! * the routes kept as skeletons (a sequence of stops at one revenue) in
+//!   best-first lists per distance (all starts' best, and each start's own),
+//!   each skeleton with up to ROUTE_VARIANTS realizations (its track
+//!   variants): a dense core's many variants of one route take one place in
+//!   the lists, and the combination can still pick the variant whose track a
+//!   partner doesn't need;
+//! * the combination: one realization (or none) per train, no track shared,
+//!   a branch and bound over skeletons with each skeleton's common and
+//!   whole track as bit sets.
+//! Budgets and caps make a call that may have missed the best run report
+//! itself inexact.
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,24 +51,31 @@ use crate::tiles::PathEndpoint;
 
 use super::graph::{Node, NodeKind};
 
-/// Walk-step budget of one router call, shared fairly among the start nodes
-/// (a safety net: a call that runs out reports itself inexact, as does one
-/// where any of the caps below dropped a route, a chain or a variant).
-const STEP_BUDGET: u64 = 20_000_000;
-/// Routes kept per train distance for the combination search.
+/// Walk-step budget of one router call, over both passes, each shared fairly
+/// among the start nodes (a safety net: a call that runs out reports itself
+/// inexact, as does one where any of the caps below dropped a route, a chain
+/// or a variant).
+const STEP_BUDGET: u64 = 8_000_000;
+/// Of which the first pass (one track variant per pair of nodes) may take
+/// at most this much.
+const FIRST_PASS_BUDGET: u64 = 3_000_000;
+/// Skeletons (sequences of stops at one revenue) kept per train distance
+/// for the combination search.
 const TOP_K: usize = 20_000;
-/// Routes kept per start node and distance besides the TOP_K best of all
+/// Skeletons kept per start node and distance besides the TOP_K best of all
 /// (each start's own list: a dense core's routes would otherwise crowd out
 /// the disjoint partners elsewhere).
 const TOP_K_START: usize = 2_000;
-/// Nodes the combination search may visit.
-const COMBO_BUDGET: u64 = 20_000_000;
-/// Track variants walked per pair of nodes (the most bonus, the fewest keys,
-/// among those free of the route's own track), of the CHAIN_CACHE kept.
+/// Track-set tests the combination search may make.
+const COMBO_BUDGET: u64 = 1_000_000_000;
+/// Track variants walked per pair of nodes in the second pass (the most
+/// bonus, the fewest keys, among those free of the route's own track), of
+/// the CHAIN_CACHE kept.
 const CHAIN_VARIANTS: usize = 6;
 const CHAIN_CACHE: usize = 16;
-/// Variants kept per sequence of stops, revenue and train distance.
-const ROUTE_VARIANTS: usize = 8;
+/// Realizations (track variants) kept per skeleton: the combination picks
+/// among them the one whose track the other trains don't need.
+const ROUTE_VARIANTS: usize = 64;
 
 type PathRef = (usize, usize);
 
@@ -386,7 +411,64 @@ pub(crate) fn price_recorded(g: &BaseGame, corp: &str, routes: &[RouteData]) -> 
 // The auto-router
 // ---------------------------------------------------------------------------
 
-/// A walked route kept for a train distance: its stops and chains.
+/// A fast hasher for the router's small keys (nodes, track keys, packed
+/// stops); the maps are only looked up, never iterated, so the order they
+/// would iterate in doesn't matter.
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+
+impl Fx {
+    #[inline]
+    fn add(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.add(u64::from(b));
+        }
+    }
+    fn write_u8(&mut self, x: u8) {
+        self.add(u64::from(x));
+    }
+    fn write_u32(&mut self, x: u32) {
+        self.add(u64::from(x));
+    }
+    fn write_i32(&mut self, x: i32) {
+        self.add(x as u32 as u64);
+    }
+    fn write_u64(&mut self, x: u64) {
+        self.add(x);
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.add(x as u64);
+    }
+    fn write_isize(&mut self, x: isize) {
+        self.add(x as u64);
+    }
+    fn write_u128(&mut self, x: u128) {
+        self.add(x as u64);
+        self.add((x >> 64) as u64);
+    }
+}
+
+type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
+
+/// A hash of a route's chain ids (the realizations' dedup).
+fn chain_hash(chains: &[usize]) -> u64 {
+    let mut h = Fx(0);
+    for &c in chains {
+        h.add(c as u64);
+    }
+    h.0
+}
+
+/// A walked route: its stops and chains (one realization of a skeleton).
 #[derive(Clone, Debug)]
 struct Walked {
     stops: Vec<Node>,
@@ -406,29 +488,47 @@ pub(crate) struct AutoRun {
     pub exact: bool,
 }
 
-/// A chain as the router walks it: the dense ids of its track keys and of
-/// the hexes it touches.
+/// A chain as the router walks it: the node it reaches, that stop's price,
+/// and the ranges of its dense track keys and hexes in the walk's flat
+/// arrays.
 struct RChain {
     to: Node,
-    keys: Vec<u32>,
-    hexes: Vec<u32>,
+    /// (revenue, bridged, tokened) of `to`.
+    val: (i32, i32, i32),
+    keys: (u32, u32),
+    hexes: (u32, u32),
+    /// Where the chains to the next node start (the node's chains are
+    /// grouped by the node they reach).
+    group_end: usize,
 }
 
-/// A bounded best-first list of (revenue, route) per train distance.
+/// A skeleton: one sequence of stops at one revenue for one train distance,
+/// with the realizations (track variants) walked for it. The lists rank
+/// skeletons, so a dense core's many variants of one route take one place
+/// in them, and the combination can still pick the variant whose track a
+/// partner doesn't need.
+struct Skel {
+    rev: i32,
+    /// Slab ids, in walk order (at most ROUTE_VARIANTS).
+    reals: Vec<usize>,
+    /// Held by the list of its first stop (the walk's start) / of all starts.
+    in_start: bool,
+    in_global: bool,
+}
+
+/// A bounded best-first list of (revenue, skeleton) for one train distance.
 struct TopK {
     k: usize,
-    /// (revenue, slab index), kept as a min-heap.
+    /// (revenue, skeleton id), kept as a min-heap.
     heap: std::collections::BinaryHeap<std::cmp::Reverse<(i32, usize)>>,
-    /// Variants recorded per sequence of stops and revenue.
-    seen: HashMap<(u128, i32), usize>,
 }
 
 impl TopK {
     fn wants(&self, rev: i32) -> bool {
         self.heap.len() < self.k || self.heap.peek().map_or(true, |m| rev > (m.0).0)
     }
-    /// Keeps the route; when the list was full, its worst falls off (its
-    /// slab id returned).
+    /// Keeps the skeleton; when the list was full, its worst falls off (its
+    /// id returned).
     fn push(&mut self, rev: i32, id: usize) -> Option<usize> {
         self.heap.push(std::cmp::Reverse((rev, id)));
         if self.heap.len() > self.k {
@@ -436,29 +536,42 @@ impl TopK {
         }
         None
     }
+    fn full_at_or_above(&self, bound: i32) -> bool {
+        self.heap.len() >= self.k && self.heap.peek().map_or(false, |m| bound <= (m.0).0)
+    }
 }
 
 struct RouterWalk<'a> {
     ctx: Ctx<'a>,
-    /// Chains from each node, built once (`all` holds the Ruby chains for
-    /// the wire, `rc` the walk's dense form).
-    out_chains: HashMap<Node, Vec<usize>>,
+    /// The chains from each node, built once: a range of `all` (the Ruby
+    /// chains for the wire) and of `rc` (the walk's dense form).
+    out_chains: FxMap<Node, (usize, usize)>,
     all: Vec<Chain>,
     rc: Vec<RChain>,
-    key_ids: HashMap<u64, u32>,
-    /// The per-stop and per-hex prices (dense hex ids are hex indices).
+    flat_keys: Vec<u32>,
+    flat_hexes: Vec<u32>,
+    key_ids: FxMap<u64, u32>,
     max_stops: usize,
     dists: Vec<u32>,
     modern: bool,
     steps: u64,
     limit: u64,
     exhausted: bool,
-    /// A cap dropped a chain, a variant or a route (the run is then not
-    /// proven best).
+    /// Track variants walked per pair of nodes in this pass.
+    cv: usize,
+    /// A cap dropped a variant or a route in this pass, or CHAIN_CACHE a
+    /// chain (the run is then not proven best).
     truncated: bool,
-    /// How many lists hold each slab route for each distance (`id * nd + di`).
-    held: Vec<u8>,
-    slab: Vec<Walked>,
+    cache_truncated: bool,
+    /// The kept realizations: each one's chains, a range of `slab_chains`,
+    /// and a hash of them (the second pass walks the first's routes again).
+    slab: Vec<(u32, u32)>,
+    slab_chains: Vec<u32>,
+    slab_hash: Vec<u64>,
+    /// Per train distance: the skeletons, and each one's id by (stops,
+    /// revenue).
+    skels: Vec<Vec<Skel>>,
+    skel_of: Vec<FxMap<(u128, i32), usize>>,
     tops: Vec<TopK>,
     /// The live start's first list (`tops[top_base + di]`), and the lists
     /// of all starts' best (`tops[global_base + di]`).
@@ -468,7 +581,8 @@ struct RouterWalk<'a> {
     used: Vec<u64>,
     stop_hex: Vec<bool>,
     hex_count: Vec<u16>,
-    bonus_hexes: Vec<bool>,
+    /// The mine and ranch bonus of each hex.
+    hex_bonus_of: Vec<i32>,
     stops: Vec<Node>,
     chain_stack: Vec<usize>,
     base: i32,
@@ -486,13 +600,14 @@ impl<'a> RouterWalk<'a> {
         *self.key_ids.entry(k).or_insert(n)
     }
 
-    fn chains_of(&mut self, n: Node) -> Vec<usize> {
-        if let Some(v) = self.out_chains.get(&n) {
-            return v.clone();
+    /// The chains from `n` (their range in `rc`), built on first use.
+    fn chains_of(&mut self, n: Node) -> (usize, usize) {
+        if let Some(&r) = self.out_chains.get(&n) {
+            return r;
         }
-        // per node reached, the CHAIN_VARIANTS best variants of the track
-        // (the most mine / ranch bonus, then the fewest track keys): a dense
-        // map joins two nodes in many ways, and the routes' variants multiply
+        // per node reached, the CHAIN_CACHE best variants of the track (the
+        // most mine / ranch bonus, then the fewest track keys): a dense map
+        // joins two nodes in many ways, and the routes' variants multiply
         let mut cs = self.ctx.chains_from(n);
         let g = self.ctx.g;
         let bonus = |c: &Chain| -> i32 {
@@ -510,33 +625,48 @@ impl<'a> RouterWalk<'a> {
             if kept.iter().filter(|k| k.to == c.to).count() < CHAIN_CACHE {
                 kept.push(c);
             } else {
-                self.truncated = true;
+                self.cache_truncated = true;
             }
         }
-        let mut ids = Vec::new();
+        let first = self.rc.len();
         for c in kept {
-            let keys: Vec<u32> = c.keys.clone().into_iter().map(|k| self.key_id(k)).collect();
+            let k0 = self.flat_keys.len() as u32;
+            for &k in &c.keys {
+                let id = self.key_id(k);
+                self.flat_keys.push(id);
+            }
+            let k1 = self.flat_keys.len() as u32;
             let mut hexes: Vec<u32> = c.paths.iter().map(|p| p.0 as u32).collect();
             hexes.sort_unstable();
             hexes.dedup();
-            self.rc.push(RChain { to: c.to, keys, hexes });
+            let h0 = self.flat_hexes.len() as u32;
+            self.flat_hexes.extend(hexes);
+            let h1 = self.flat_hexes.len() as u32;
+            let val = self.stop_value(c.to);
+            self.rc.push(RChain { to: c.to, val, keys: (k0, k1), hexes: (h0, h1), group_end: 0 });
             self.all.push(c);
-            ids.push(self.all.len() - 1);
         }
-        self.out_chains.insert(n, ids.clone());
-        ids
+        let end = self.rc.len();
+        for i in (first..end).rev() {
+            self.rc[i].group_end = if i + 1 < end && self.rc[i + 1].to == self.rc[i].to { self.rc[i + 1].group_end } else { i + 1 };
+        }
+        let need = self.key_ids.len() / 64 + 1;
+        if self.used.len() < need {
+            self.used.resize(need, 0);
+        }
+        let r = (first, end);
+        self.out_chains.insert(n, r);
+        r
     }
 
+    /// (`used` covers every key: `chains_of` sizes it.)
     #[inline]
     fn used_get(&self, k: u32) -> bool {
-        self.used.get((k / 64) as usize).map_or(false, |w| w >> (k % 64) & 1 == 1)
+        self.used[(k / 64) as usize] >> (k % 64) & 1 == 1
     }
     #[inline]
     fn used_set(&mut self, k: u32, v: bool) {
         let w = (k / 64) as usize;
-        if self.used.len() <= w {
-            self.used.resize(w + 1, 0);
-        }
         if v {
             self.used[w] |= 1 << (k % 64);
         } else {
@@ -562,8 +692,17 @@ impl<'a> RouterWalk<'a> {
             .fold(0u128, |a, x| (a << 16) | x as u128)
     }
 
-    /// Price the route on the stack for each distance it fits, keep it where
-    /// it makes a top list.
+    /// A skeleton no list holds any more loses its realizations.
+    fn release(&mut self, di: usize, s: usize) {
+        let sk = &mut self.skels[di][s];
+        if !sk.in_start && !sk.in_global {
+            sk.reals = Vec::new();
+            self.truncated = true;
+        }
+    }
+
+    /// Price the route on the stack for each distance it fits; keep it as a
+    /// realization of its skeleton where the skeleton makes a top list.
     fn record(&mut self) {
         if self.tokened == 0 && !self.stops.iter().any(|&n| self.ctx.tokened(n)) {
             return;
@@ -573,7 +712,9 @@ impl<'a> RouterWalk<'a> {
         if !(first < last) {
             return;
         }
+        let seq = self.stop_seq_key();
         let mut slab_id: Option<usize> = None;
+        let mut hash: Option<u64> = None;
         for di in 0..self.dists.len() {
             let d = self.dists[di];
             if self.stops.len() > d as usize {
@@ -586,37 +727,62 @@ impl<'a> RouterWalk<'a> {
             if rev <= 0 {
                 continue;
             }
-            // (a route the combination search can't see for this distance —
-            // kept by neither list, or later evicted from both — makes the
-            // run unproven)
-            let mut kept = false;
-            for ti in [self.top_base + di, self.global_base + di] {
-                if !self.tops[ti].wants(rev) {
-                    continue;
-                }
-                let set = (self.stop_seq_key(), rev);
-                if self.tops[ti].seen.get(&set).copied().unwrap_or(0) >= ROUTE_VARIANTS {
-                    continue;
-                }
-                *self.tops[ti].seen.entry(set).or_insert(0) += 1;
-                let nd = self.dists.len();
-                let id = *slab_id.get_or_insert_with(|| {
-                    self.slab.push(Walked { stops: self.stops.clone(), chains: self.chain_stack.clone() });
-                    self.held.resize(self.slab.len() * nd, 0);
-                    self.slab.len() - 1
-                });
-                kept = true;
-                self.held[id * nd + di] += 1;
-                if let Some(gone) = self.tops[ti].push(rev, id) {
-                    let h = &mut self.held[gone * nd + di];
-                    *h -= 1;
-                    if *h == 0 {
-                        self.truncated = true;
+            let (st, gl) = (self.top_base + di, self.global_base + di);
+            let held = self.skel_of[di].get(&(seq, rev)).copied().filter(|&s| {
+                let sk = &self.skels[di][s];
+                sk.in_start || sk.in_global
+            });
+            let s = match held {
+                Some(s) => {
+                    let h = *hash.get_or_insert_with(|| chain_hash(&self.chain_stack));
+                    let known = self.skels[di][s].reals.iter().any(|&r| {
+                        let (a, b) = self.slab[r];
+                        self.slab_hash[r] == h
+                            && self.slab_chains[a as usize..b as usize].iter().map(|&c| c as usize).eq(self.chain_stack.iter().copied())
+                    });
+                    if known {
+                        continue;
                     }
+                    if self.skels[di][s].reals.len() >= ROUTE_VARIANTS {
+                        self.truncated = true;
+                        continue;
+                    }
+                    s
+                }
+                None => {
+                    // a skeleton the combination can't see for this
+                    // distance makes the run unproven
+                    if !self.tops[st].wants(rev) && !self.tops[gl].wants(rev) {
+                        self.truncated = true;
+                        continue;
+                    }
+                    let s = self.skels[di].len();
+                    self.skels[di].push(Skel { rev, reals: Vec::new(), in_start: false, in_global: false });
+                    self.skel_of[di].insert((seq, rev), s);
+                    s
+                }
+            };
+            let id = *slab_id.get_or_insert_with(|| {
+                let a = self.slab_chains.len() as u32;
+                self.slab_chains.extend(self.chain_stack.iter().map(|&c| c as u32));
+                self.slab.push((a, self.slab_chains.len() as u32));
+                self.slab_hash.push(hash.unwrap_or_else(|| chain_hash(&self.chain_stack)));
+                self.slab.len() - 1
+            });
+            self.skels[di][s].reals.push(id);
+            if !self.skels[di][s].in_start && self.tops[st].wants(rev) {
+                self.skels[di][s].in_start = true;
+                if let Some(gone) = self.tops[st].push(rev, s) {
+                    self.skels[di][gone].in_start = false;
+                    self.release(di, gone);
                 }
             }
-            if !kept {
-                self.truncated = true;
+            if !self.skels[di][s].in_global && self.tops[gl].wants(rev) {
+                self.skels[di][s].in_global = true;
+                if let Some(gone) = self.tops[gl].push(rev, s) {
+                    self.skels[di][gone].in_global = false;
+                    self.release(di, gone);
+                }
             }
         }
     }
@@ -645,10 +811,7 @@ impl<'a> RouterWalk<'a> {
             if self.modern && (d == 7 || d == 8) {
                 bound += if d == 7 { 10 } else { 20 } * (self.tokened + (d as usize - len) as i32);
             }
-            [self.top_base + di, self.global_base + di].iter().all(|&ti| {
-                let t = &self.tops[ti];
-                t.heap.len() >= t.k && t.heap.peek().map_or(false, |m| bound <= (m.0).0)
-            })
+            self.tops[self.top_base + di].full_at_or_above(bound) && self.tops[self.global_base + di].full_at_or_above(bound)
         });
         if hopeless {
             self.truncated = true;
@@ -662,17 +825,25 @@ impl<'a> RouterWalk<'a> {
         // per node reached, the first CHAIN_VARIANTS variants that share no
         // track with the route so far
         let mut per_to: Option<(Node, usize)> = None;
-        for ci in self.chains_of(last) {
+        let (c0, c1) = self.chains_of(last);
+        let mut ci = c0;
+        while ci < c1 {
             let to = self.rc[ci].to;
-            if self.stop_hex[to.hex] || self.stops.contains(&to) {
+            // (no two stops on one hex: this covers a node already stopped at)
+            if self.stop_hex[to.hex] {
+                ci = self.rc[ci].group_end;
                 continue;
             }
-            if self.rc[ci].keys.iter().any(|&k| self.used_get(k)) {
+            let this = ci;
+            ci += 1;
+            let ci = this;
+            let (k0, k1) = self.rc[ci].keys;
+            if (k0..k1).any(|i| self.used_get(self.flat_keys[i as usize])) {
                 continue;
             }
             match &mut per_to {
                 Some((n, c)) if *n == to => {
-                    if *c >= CHAIN_VARIANTS {
+                    if *c >= self.cv {
                         self.truncated = true;
                         continue;
                     }
@@ -680,20 +851,20 @@ impl<'a> RouterWalk<'a> {
                 }
                 _ => per_to = Some((to, 1)),
             }
-            let keys = self.rc[ci].keys.clone();
-            let hexes = self.rc[ci].hexes.clone();
-            for &k in &keys {
+            for i in k0..k1 {
+                let k = self.flat_keys[i as usize];
                 self.used_set(k, true);
             }
+            let (h0, h1) = self.rc[ci].hexes;
             let mut added_bonus = 0;
-            for &h in &hexes {
-                let c = &mut self.hex_count[h as usize];
-                *c += 1;
-                if *c == 1 && self.bonus_hexes[h as usize] {
-                    added_bonus += self.ctx.g.g1817_hex_bonus(h as usize);
+            for i in h0..h1 {
+                let h = self.flat_hexes[i as usize] as usize;
+                self.hex_count[h] += 1;
+                if self.hex_count[h] == 1 {
+                    added_bonus += self.hex_bonus_of[h];
                 }
             }
-            let (rv, br, tk) = self.stop_value(to);
+            let (rv, br, tk) = self.rc[ci].val;
             self.base += rv;
             self.bridged += br;
             self.tokened += tk;
@@ -709,16 +880,211 @@ impl<'a> RouterWalk<'a> {
             self.bridged -= br;
             self.tokened -= tk;
             self.hex_bonus -= added_bonus;
-            for &h in &hexes {
-                self.hex_count[h as usize] -= 1;
+            for i in h0..h1 {
+                self.hex_count[self.flat_hexes[i as usize] as usize] -= 1;
             }
-            for &k in &keys {
+            for i in k0..k1 {
+                let k = self.flat_keys[i as usize];
                 self.used_set(k, false);
             }
             if self.exhausted {
                 return;
             }
         }
+    }
+}
+
+/// One train distance's candidates for the combination: the skeletons a list
+/// holds, best first (revenue, then walk order), each with its realizations
+/// (walk order) and the track all of them use (`inter`) and any of them uses
+/// (`union`); every track set a bit set of `words` u64s, contiguous.
+struct Cands {
+    srev: Vec<i32>,
+    /// Skeleton s's realizations are `first[s]..first[s + 1]`.
+    first: Vec<usize>,
+    inter: Vec<u64>,
+    union: Vec<u64>,
+    route: Vec<usize>,
+    bits: Vec<u64>,
+}
+
+#[inline]
+fn meets(a: &[u64], b: &[u64]) -> bool {
+    a.iter().zip(b).any(|(x, y)| x & y != 0)
+}
+
+/// The combination: one realization (or none) per train, no track shared,
+/// the most revenue. A branch and bound over the trains, longest first, in
+/// list order; two trains of one distance take their candidates in list
+/// order (the second after the first), since swapping them changes nothing.
+/// A skeleton whose common track meets the run so far has no realization
+/// that fits; for the last train the first skeleton with a fitting
+/// realization is its best; for the one before, a skeleton whose common
+/// track leaves no better partner is skipped whole, and one whose best
+/// partner fits every variant is settled without trying each.
+struct Search<'b> {
+    lists: Vec<&'b Cands>,
+    /// Slot t has the same distance as slot t - 1.
+    same: Vec<bool>,
+    words: usize,
+    suffix: Vec<i32>,
+    used: Vec<u64>,
+    /// (skeleton, realization) per slot.
+    pick: Vec<Option<(usize, usize)>>,
+    best_total: i32,
+    best_pick: Vec<Option<(usize, usize)>>,
+    /// Track-set tests left.
+    budget: u64,
+    scratch: Vec<u64>,
+}
+
+impl Search<'_> {
+    /// Where slot t's candidates start: after the previous slot's pick for a
+    /// second train of one distance (None: only "nothing" is left).
+    fn start(&self, t: usize) -> Option<(usize, usize)> {
+        if !self.same[t] {
+            return Some((0, 0));
+        }
+        self.pick[t - 1].map(|(s, r)| (s, r + 1))
+    }
+
+    /// The first (best) skeleton of slot t from `from` with a realization
+    /// (from `rmin` for skeleton `from`) free of `used`, while it still beats
+    /// `floor`.
+    fn first_fit(&mut self, t: usize, used: &[u64], from: (usize, usize), floor: i32) -> Option<(usize, usize)> {
+        let l: &Cands = self.lists[t];
+        let w = self.words;
+        for s in from.0..l.srev.len() {
+            if l.srev[s] <= floor || self.budget == 0 {
+                return None;
+            }
+            self.budget -= 1;
+            if meets(&l.inter[s * w..(s + 1) * w], used) {
+                continue;
+            }
+            let a = if s == from.0 { l.first[s].max(from.1) } else { l.first[s] };
+            let b = l.first[s + 1];
+            if a >= b {
+                continue;
+            }
+            if a == l.first[s] && !meets(&l.union[s * w..(s + 1) * w], used) {
+                return Some((s, a));
+            }
+            for r in a..b {
+                self.budget = self.budget.saturating_sub(1);
+                if !meets(&l.bits[r * w..(r + 1) * w], used) {
+                    return Some((s, r));
+                }
+            }
+        }
+        None
+    }
+
+    fn leaf(&mut self, total: i32) {
+        if total > self.best_total {
+            self.best_total = total;
+            self.best_pick = self.pick.clone();
+        }
+    }
+
+    fn go(&mut self, t: usize, total: i32) {
+        let n = self.lists.len();
+        if t == n {
+            self.leaf(total);
+            return;
+        }
+        if total + self.suffix[t] <= self.best_total {
+            return;
+        }
+        let Some(from) = self.start(t) else {
+            self.go(t + 1, total);
+            return;
+        };
+        let l: &Cands = self.lists[t];
+        let w = self.words;
+        if t + 1 == n {
+            // the last train: its first fitting skeleton is its best
+            let used = std::mem::take(&mut self.used);
+            let floor = self.best_total - total;
+            let found = self.first_fit(t, &used, from, floor);
+            self.used = used;
+            if let Some(p) = found {
+                self.pick[t] = Some(p);
+                self.leaf(total + l.srev[p.0]);
+                self.pick[t] = None;
+            }
+            self.leaf(total);
+            return;
+        }
+        for s in from.0..l.srev.len() {
+            let rev = l.srev[s];
+            if total + rev + self.suffix[t + 1] <= self.best_total || self.budget == 0 {
+                break;
+            }
+            self.budget -= 1;
+            if meets(&l.inter[s * w..(s + 1) * w], &self.used) {
+                continue;
+            }
+            let a = if s == from.0 { l.first[s].max(from.1) } else { l.first[s] };
+            let b = l.first[s + 1];
+            if a >= b {
+                continue;
+            }
+            if t + 2 == n && b - a > 1 {
+                // the next train is the last: its best partner for the track
+                // every variant uses bounds the partner of each variant
+                let mut u = std::mem::take(&mut self.scratch);
+                u.clear();
+                u.extend(self.used.iter().zip(&l.inter[s * w..(s + 1) * w]).map(|(x, y)| x | y));
+                let nfrom = if self.same[t + 1] { (s, a + 1) } else { (0, 0) };
+                let floor = self.best_total - total - rev;
+                let found = self.first_fit(t + 1, &u, nfrom, floor);
+                self.scratch = u;
+                let Some(q) = found else {
+                    // no partner beats the best: at most this train alone
+                    if let Some(r) = (a..b).find(|&r| !meets(&l.bits[r * w..(r + 1) * w], &self.used)) {
+                        self.pick[t] = Some((s, r));
+                        self.leaf(total + rev);
+                        self.pick[t] = None;
+                    }
+                    continue;
+                };
+                let qs = self.lists[t + 1];
+                if q.0 != s && !meets(&qs.bits[q.1 * w..(q.1 + 1) * w], &l.union[s * w..(s + 1) * w]) {
+                    // that partner fits every variant: the first variant
+                    // that fits the run so far settles this skeleton
+                    if let Some(r) = (a..b).find(|&r| !meets(&l.bits[r * w..(r + 1) * w], &self.used)) {
+                        self.pick[t] = Some((s, r));
+                        self.pick[t + 1] = Some(q);
+                        self.leaf(total + rev + qs.srev[q.0]);
+                        self.pick[t + 1] = None;
+                        self.pick[t] = None;
+                    }
+                    continue;
+                }
+            }
+            for r in a..b {
+                if self.budget == 0 {
+                    return;
+                }
+                self.budget -= 1;
+                let rb = &l.bits[r * w..(r + 1) * w];
+                if meets(rb, &self.used) {
+                    continue;
+                }
+                for (u, x) in self.used.iter_mut().zip(rb) {
+                    *u |= x;
+                }
+                self.pick[t] = Some((s, r));
+                self.go(t + 1, total + rev);
+                self.pick[t] = None;
+                for (u, x) in self.used.iter_mut().zip(rb) {
+                    *u &= !x;
+                }
+            }
+        }
+        // this train runs nothing
+        self.go(t + 1, total);
     }
 }
 
@@ -742,14 +1108,17 @@ impl BaseGame {
         dists.sort_unstable();
         dists.dedup();
         let n = self.hexes.len();
-        let bonus_hexes: Vec<bool> = (0..n).map(|h| self.g1817_hex_bonus(h) > 0).collect();
+        let hex_bonus_of: Vec<i32> = (0..n).map(|h| self.g1817_hex_bonus(h)).collect();
         let ctx = Ctx { g: self, corp, nbs: self.g1817_neighbors() };
+        let nd = dists.len();
         let mut w = RouterWalk {
             ctx,
-            out_chains: HashMap::new(),
+            out_chains: FxMap::default(),
             all: Vec::new(),
             rc: Vec::new(),
-            key_ids: HashMap::new(),
+            flat_keys: Vec::new(),
+            flat_hexes: Vec::new(),
+            key_ids: FxMap::default(),
             max_stops,
             tops: Vec::new(),
             top_base: 0,
@@ -759,13 +1128,19 @@ impl BaseGame {
             steps: 0,
             limit: 0,
             exhausted: false,
+            cv: 1,
             truncated: false,
-            held: Vec::new(),
+            cache_truncated: false,
             slab: Vec::new(),
+            slab_chains: Vec::new(),
+            slab_hash: Vec::new(),
+            skels: (0..nd).map(|_| Vec::new()).collect(),
+            skel_of: (0..nd).map(|_| FxMap::default()).collect(),
             used: Vec::new(),
             stop_hex: vec![false; n],
             hex_count: vec![0; n],
-            bonus_hexes,
+            bonus_cap: hex_bonus_of.iter().sum(),
+            hex_bonus_of,
             stops: Vec::new(),
             chain_stack: Vec::new(),
             base: 0,
@@ -773,26 +1148,32 @@ impl BaseGame {
             tokened: 0,
             hex_bonus: 0,
             max_stop: 0,
-            bonus_cap: 0,
         };
         let mut starts: Vec<Node> = graph.connected_nodes.iter().copied().collect();
         starts.sort();
         w.max_stop = starts.iter().map(|&s| { let (r, b, _) = w.stop_value(s); r + 10 * b }).max().unwrap_or(0);
-        w.bonus_cap = (0..n).map(|h| self.g1817_hex_bonus(h)).sum();
-        let nd = dists.len();
         w.tops = (0..(starts.len() + 1) * nd)
-            .map(|i| TopK {
-                k: if i < starts.len() * nd { TOP_K_START } else { TOP_K },
-                heap: std::collections::BinaryHeap::new(),
-                seen: HashMap::new(),
-            })
+            .map(|i| TopK { k: if i < starts.len() * nd { TOP_K_START } else { TOP_K }, heap: std::collections::BinaryHeap::new() })
             .collect();
         w.global_base = starts.len() * nd;
+        // Two passes. The first walks one variant of the track per pair of
+        // nodes (the most bonus, the fewest keys, free of the route's own
+        // track), so every start's skeletons are seen for a small part of the
+        // budget. The second walks CHAIN_VARIANTS of them with what is left,
+        // the lists the first filled pruning its hopeless branches; it walks
+        // every route the first did, so it alone says whether the run is
+        // proven.
         let mut exhausted = false;
         let mut spent = 0u64;
+        for pass in 0..2 {
+            let (cv, budget) = if pass == 0 { (1, FIRST_PASS_BUDGET) } else { (CHAIN_VARIANTS, STEP_BUDGET.saturating_sub(spent)) };
+            w.cv = cv;
+            w.truncated = false;
+            exhausted = false;
+            let mut pass_spent = 0u64;
         for (si, &s) in starts.iter().enumerate() {
             // each start gets a fair share of what the earlier ones left
-            let share = STEP_BUDGET.saturating_sub(spent) / (starts.len() - si).max(1) as u64;
+            let share = budget.saturating_sub(pass_spent) / (starts.len() - si).max(1) as u64;
             w.steps = 0;
             w.limit = share;
             w.exhausted = false;
@@ -807,129 +1188,93 @@ impl BaseGame {
             w.chain_stack.clear();
             w.dfs();
             w.stop_hex[s.hex] = false;
-            spent += w.steps;
+            pass_spent += w.steps;
             exhausted |= w.exhausted;
         }
-        // the candidates per distance, best first, with their track bitsets
-        let words = w.key_ids.len() / 64 + 1;
-        struct Cand {
-            rev: i32,
-            route: usize,
+            spent += pass_spent;
         }
-        let mut bits: HashMap<usize, Vec<u64>> = HashMap::new();
-        let mut per: Vec<Vec<Cand>> = Vec::new();
+        // the candidates per distance: the skeletons held, best first, and
+        // their realizations, with their track bit sets
+        let words = w.key_ids.len() / 64 + 1;
+        let mut per: Vec<Cands> = Vec::with_capacity(nd);
         for di in 0..nd {
-            let mut v: Vec<Cand> = Vec::new();
-            let mut seen_route = HashSet::new();
-            for si in 0..=starts.len() {
-                let t = &mut w.tops[si * nd + di];
-                for r in std::mem::take(&mut t.heap) {
-                    if seen_route.insert((r.0).1) {
-                        v.push(Cand { rev: (r.0).0, route: (r.0).1 });
+            let mut order: Vec<usize> = (0..w.skels[di].len()).filter(|&s| w.skels[di][s].in_start || w.skels[di][s].in_global).collect();
+            order.sort_by(|&a, &b| {
+                let (x, y) = (&w.skels[di][a], &w.skels[di][b]);
+                y.rev.cmp(&x.rev).then(x.reals[0].cmp(&y.reals[0]))
+            });
+            let nr: usize = order.iter().map(|&s| w.skels[di][s].reals.len()).sum();
+            let mut c = Cands {
+                srev: Vec::with_capacity(order.len()),
+                first: Vec::with_capacity(order.len() + 1),
+                inter: vec![0u64; order.len() * words],
+                union: vec![0u64; order.len() * words],
+                route: Vec::with_capacity(nr),
+                bits: vec![0u64; nr * words],
+            };
+            for (si, &s) in order.iter().enumerate() {
+                let sk = &w.skels[di][s];
+                c.srev.push(sk.rev);
+                c.first.push(c.route.len());
+                for (j, &route) in sk.reals.iter().enumerate() {
+                    let r = c.route.len();
+                    c.route.push(route);
+                    let (c0, c1) = w.slab[route];
+                    for &ch in &w.slab_chains[c0 as usize..c1 as usize] {
+                        let (k0, k1) = w.rc[ch as usize].keys;
+                        for &k in &w.flat_keys[k0 as usize..k1 as usize] {
+                            c.bits[r * words + (k / 64) as usize] |= 1 << (k % 64);
+                        }
+                    }
+                    for x in 0..words {
+                        let v = c.bits[r * words + x];
+                        c.union[si * words + x] |= v;
+                        c.inter[si * words + x] = if j == 0 { v } else { c.inter[si * words + x] & v };
                     }
                 }
             }
-            v.sort_by(|a, b| b.rev.cmp(&a.rev).then(a.route.cmp(&b.route)));
-            for c in &v {
-                bits.entry(c.route).or_insert_with(|| {
-                    let mut b = vec![0u64; words];
-                    for &ch in &w.slab[c.route].chains {
-                        for &k in &w.rc[ch].keys {
-                            b[(k / 64) as usize] |= 1 << (k % 64);
-                        }
-                    }
-                    b
-                });
-            }
-            per.push(v);
+            c.first.push(c.route.len());
+            per.push(c);
         }
         // combine: one route (or none) per train, no track shared
         let mut order: Vec<usize> = (0..trains.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(trains[i].distance));
-        let lists: Vec<&Vec<Cand>> = order
-            .iter()
-            .map(|&i| &per[dists.iter().position(|&d| d == trains[i].distance).unwrap()])
-            .collect();
-        let bests: Vec<i32> = lists.iter().map(|l| l.first().map_or(0, |c| c.rev)).collect();
+        let slot_di: Vec<usize> = order.iter().map(|&i| dists.iter().position(|&d| d == trains[i].distance).unwrap()).collect();
+        let lists: Vec<&Cands> = slot_di.iter().map(|&di| &per[di]).collect();
+        let same: Vec<bool> = (0..slot_di.len()).map(|t| t > 0 && slot_di[t] == slot_di[t - 1]).collect();
+        let bests: Vec<i32> = lists.iter().map(|l| l.srev.first().copied().unwrap_or(0)).collect();
         let mut suffix = vec![0i32; lists.len() + 1];
         for i in (0..lists.len()).rev() {
             suffix[i] = suffix[i + 1] + bests[i];
         }
-        struct Search<'b> {
-            lists: &'b [&'b Vec<Cand>],
-            bits: &'b HashMap<usize, Vec<u64>>,
-            suffix: &'b [i32],
-            used: Vec<u64>,
-            pick: Vec<Option<usize>>,
-            best_total: i32,
-            best_pick: Vec<Option<usize>>,
-            budget: u64,
-        }
-        impl Search<'_> {
-            fn go(&mut self, t: usize, total: i32) {
-                if self.budget == 0 {
-                    return;
-                }
-                self.budget -= 1;
-                if t == self.lists.len() {
-                    if total > self.best_total {
-                        self.best_total = total;
-                        self.best_pick = self.pick.clone();
-                    }
-                    return;
-                }
-                if total + self.suffix[t] <= self.best_total {
-                    return;
-                }
-                for k in 0..self.lists[t].len() {
-                    let c = &self.lists[t][k];
-                    if total + c.rev + self.suffix[t + 1] <= self.best_total {
-                        break;
-                    }
-                    let b = &self.bits[&c.route];
-                    if b.iter().zip(&self.used).any(|(x, y)| x & y != 0) {
-                        continue;
-                    }
-                    let rev = c.rev;
-                    let b = b.clone();
-                    for (u, x) in self.used.iter_mut().zip(&b) {
-                        *u |= x;
-                    }
-                    self.pick[t] = Some(k);
-                    self.go(t + 1, total + rev);
-                    self.pick[t] = None;
-                    for (u, x) in self.used.iter_mut().zip(&b) {
-                        *u &= !x;
-                    }
-                    if self.budget == 0 {
-                        return;
-                    }
-                }
-                // this train runs nothing
-                self.go(t + 1, total);
-            }
-        }
+        let slots = lists.len();
         let mut sr = Search {
-            lists: &lists,
-            bits: &bits,
-            suffix: &suffix,
+            lists,
+            same,
+            words,
+            suffix,
             used: vec![0u64; words],
-            pick: vec![None; lists.len()],
+            pick: vec![None; slots],
             best_total: -1,
-            best_pick: vec![None; lists.len()],
+            best_pick: vec![None; slots],
             budget: COMBO_BUDGET,
+            scratch: Vec::with_capacity(words),
         };
         sr.go(0, 0);
-        let exact = !exhausted && !w.truncated && sr.budget > 0;
+        let exact = !exhausted && !w.truncated && !w.cache_truncated && sr.budget > 0;
         let mut routes = Vec::new();
         let mut total = 0;
         for (slot, p) in sr.best_pick.iter().enumerate() {
-            let Some(k) = p else { continue };
-            let c = &lists[slot][*k];
-            let r = &w.slab[c.route];
+            let Some((sk, r)) = *p else { continue };
+            let c = sr.lists[slot];
+            let (rev, route) = (c.srev[sk], c.route[r]);
             let train = &trains[order[slot]];
-            total += c.rev;
-            routes.push(self.g1817_route_data(&w.ctx, &w.all, r, &train.id, c.rev));
+            total += rev;
+            let (c0, c1) = w.slab[route];
+            let chains: Vec<usize> = w.slab_chains[c0 as usize..c1 as usize].iter().map(|&c| c as usize).collect();
+            let mut stops = vec![w.all[chains[0]].from];
+            stops.extend(chains.iter().map(|&c| w.all[c].to));
+            routes.push(self.g1817_route_data(&w.ctx, &w.all, &Walked { stops, chains }, &train.id, rev));
         }
         AutoRun { routes, revenue: total, exact }
     }
