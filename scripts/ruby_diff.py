@@ -64,19 +64,32 @@ def ensure_gems(gems: Path) -> None:
 # --tokens: also compare each city's tokens slot by slot (1822 family)
 TOKENS = False
 
+# The Ruby rig per title. The default: the ruby:3.2-slim image over a tobymao clone, with the require_all gem
+# dir mounted. 1817's reference is the site's fork (--ruby-repo ~/workspace/18xx-next), run in the site's own
+# image (which carries its gems) with no network (docs/RUST_PORT_1817_1871_1846.md "Port log").
+DEFAULT_RIG = {"image": "ruby:3.2-slim", "network": None, "gems": True}
+RUBY_RIGS = {"1817": {"image": "18xx_rack:dev", "network": "none", "gems": False}}
 
-def ruby_dump(game_path: Path, out: Path, ruby_repo: Path, gems: Path) -> None:
+
+def ruby_rig(title: str | None) -> dict:
+    return RUBY_RIGS.get(title or "", DEFAULT_RIG)
+
+
+def ruby_dump(game_path: Path, out: Path, ruby_repo: Path, gems: Path, title: str | None = None) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     script_dir = Path(__file__).resolve().parent
     extra_env = ["-e", "DUMP_TOKENS=1"] if TOKENS else []
+    rig = ruby_rig(title)
+    network = ["--network", rig["network"]] if rig["network"] else []
+    gem_mount = ["-v", f"{gems}:/usr/local/bundle"] if rig["gems"] else []
     subprocess.run(
-        ["docker", "run", "--rm", "--cpuset-cpus", CPUSET, "-e", "ENGINE_LOG_LEVEL=3", *extra_env,
-         "-v", f"{gems}:/usr/local/bundle",
+        ["docker", "run", "--rm", *network, "--cpuset-cpus", CPUSET, "-e", "ENGINE_LOG_LEVEL=3", *extra_env,
+         *gem_mount,
          "-v", f"{ruby_repo.resolve()}:/18xx:ro",
          "-v", f"{game_path.resolve().parent}:/games:ro",
          "-v", f"{script_dir}:/probe:ro",
          "-v", f"{out.parent.resolve()}:/out",
-         "ruby:3.2-slim", "ruby", "/probe/ruby_dump.rb",
+         rig["image"], "ruby", "/probe/ruby_dump.rb",
          f"/games/{game_path.name}", f"/out/{out.name}"],
         check=False, capture_output=True,
     )
@@ -140,6 +153,27 @@ def rust_dump(game: dict) -> list[dict]:
                     if any(x for c in cities for x in c):
                         tok[h.id] = cities
                 row["tokens"] = tok
+        elif title == "1817":
+            snap = json.loads(rust.g1817_snapshot())
+            row = {
+                "id": fid,
+                "round": snap["round"],
+                "step": snap["step"],
+                "ent": _seat_name((snap["ent"] or "").removeprefix("player:") or None, base),
+                "phase": snap["phase"],
+                "corps": {sym: {"p": c["p"], "cash": c["cash"], "fl": c["fl"], "tr": c["tr"], "loans": c["loans"],
+                                "size": c["total_shares"],
+                                "shares": [[i, pct, _owner_seat(o, base)] for i, pct, o, _pres in c["shares"]]}
+                          for sym, c in snap["corps"].items()},
+                "pcash": {str(p["id"] - base): p["cash"] for p in snap["players"]},
+                "companies": {c["sym"]: _owner_seat(c["owner"], base) for c in snap["companies"]
+                              if c.get("owner") and not c.get("closed")},
+                "interest": snap["loans"]["rate"],
+                "loans_left": snap["loans"]["available"],
+                "seed_money": snap["auction"]["seed_money"],
+                "finished": snap["finished"],
+                "bank": snap["bank"],
+            }
         else:
             rt, _, step, _ = rust.debug_state()
             row = {
@@ -208,6 +242,21 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
             out.append(f"seat{s} cash rs={v} rb={vb}")
     if a["bank"] != b["bank"]:
         out.append(f"bank rs={a['bank']} rb={b['bank']}")
+    if title == "1817":
+        for sym, ca in a["corps"].items():
+            cb = b["corps"].get(sym)
+            if cb is None:
+                continue
+            for k in ("tr", "loans", "size", "shares"):
+                if ca.get(k) != cb.get(k):
+                    out.append(f"{sym} {k} rs={ca.get(k)} rb={cb.get(k)}")
+        for k in ("interest", "loans_left", "seed_money", "companies"):
+            if a.get(k) != b.get(k):
+                out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
+        if not (a.get("finished") or b.get("finished")):
+            for k in ("step", "ent"):
+                if a.get(k) != b.get(k):
+                    out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
     if title.startswith("1822") and not (a.get("finished") or b.get("finished")):
         if a.get("step") != b.get("step"):
             out.append(f"step rs={a.get('step')} rb={b.get('step')}")
@@ -282,12 +331,13 @@ def main() -> int:
     ruby_repo, gems, work = Path(args.ruby_repo), Path(args.gems).resolve(), Path(args.work)
     if not (ruby_repo / "lib" / "engine.rb").exists():
         ap.error(f"no tobymao/18xx clone at {ruby_repo} (see the module docstring)")
-    ensure_gems(gems)
+    if ruby_rig(args.title)["gems"]:
+        ensure_gems(gems)
 
     def rb(p: Path) -> Path:
         out = work / f"{args.title}_{p.stem}.rb.jsonl"
         if args.refresh or not out.exists() or out.stat().st_size == 0:
-            ruby_dump(p, out, ruby_repo, gems)
+            ruby_dump(p, out, ruby_repo, gems, args.title)
         return out
 
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:

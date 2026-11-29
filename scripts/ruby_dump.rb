@@ -51,6 +51,25 @@ def snap(g, id, seat, title)
     'finished' => g.finished,
     'bank' => g.bank.cash,
   }
+  if title == '1817'
+    # 1817 (scripts/ruby_diff.py's 1817 arm): sizes, signed certificates with Ruby's ids, the rate, the loans
+    # left, the companies' owners, the auction's seed money.
+    own = lambda do |o|
+      if o.respond_to?(:player?) && o.player? then "player:#{seat[o.id]}"
+      elsif o.respond_to?(:corporation?) && o.corporation? then "corp:#{o.id}"
+      elsif o.is_a?(Engine::SharePool) then 'market'
+      else o&.name end
+    end
+    g.corporations.each do |c|
+      corps[c.name]['size'] = c.total_shares
+      corps[c.name]['shares'] = g.shares_for_corporation(c).map { |sh| [sh.id, sh.percent, own.call(sh.owner)] }
+    end
+    row['interest'] = g.interest_rate
+    row['loans_left'] = g.loans.size
+    auc = g.round.steps.find { |st| st.is_a?(Engine::Game::G1817::Step::SelectionAuction) }
+    row['seed_money'] = auc&.seed_money
+    row['companies'] = g.companies.reject(&:closed?).select(&:owner).to_h { |c| [c.id, own.call(c.owner)] }
+  end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
     row['order'] = g.players.map { |p| seat[p.id] }
