@@ -96,12 +96,18 @@ pub fn g1817_generator_status(step: Step, action_type: &str) -> GenStatus {
         }
         (Step::CashCrisis, "sell_shares") => Generated,
         (Step::Bankrupt, "bankrupt") => Generated,
+        // the merger and acquisition rounds
+        (Step::ReduceTokens, "remove_token") => Generated,
+        (Step::PostConversion, "buy_shares" | "sell_shares" | "pass") => Generated,
+        (Step::PostConversionLoans, "take_loan" | "pass") => Generated,
+        (Step::Conversion, "convert" | "merge" | "pass") => Generated,
+        (Step::Acquire, "bid" | "assign" | "merge" | "take_loan" | "payoff_loan" | "pass") => Generated,
         (
             Step::Loan | Step::SpecialTrack | Step::Assign | Step::Track | Step::Token | Step::Route | Step::Dividend
-            | Step::DiscardTrain | Step::BuyTrain | Step::CashCrisis | Step::Bankrupt,
+            | Step::DiscardTrain | Step::BuyTrain | Step::CashCrisis | Step::Bankrupt | Step::ReduceTokens
+            | Step::PostConversion | Step::PostConversionLoans | Step::Conversion | Step::Acquire,
             _,
         ) => ReplayOnly("not offered by this step in 1817"),
-        _ => NotPorted,
     }
 }
 
@@ -125,6 +131,16 @@ impl BaseGame {
         if self.finished || self.g1817.is_none() {
             return Vec::new();
         }
+        // (the generator's own questions leave Ruby's graph caches as the
+        // replay's would be)
+        let memo = (self.g17().rb_tokens.snapshot(), self.g17().rb_routes.snapshot());
+        let out = self.g1817_legal_moves_inner(policy);
+        self.g17().rb_tokens.restore(memo.0);
+        self.g17().rb_routes.restore(memo.1);
+        out
+    }
+
+    fn g1817_legal_moves_inner(&mut self, policy: CrossPlayerPolicy) -> Vec<Move> {
         let Some(bi) = self.g1817_active_step() else { return Vec::new() };
         let Some(ent) = self.g1817_step_current_entity(bi) else { return Vec::new() };
         let step = self.r17().steps[bi];
@@ -134,6 +150,9 @@ impl BaseGame {
             Step::HomeToken => self.g1817_gen_home_token(&ent, &mut cands),
             Step::BuySellParShares => self.g1817_gen_bsps(&ent, &mut cands),
             _ if self.r17().kind == super::RoundKind::Operating => self.g1817_gen_or(bi, &ent, policy, &mut cands),
+            _ if matches!(self.r17().kind, super::RoundKind::Merger | super::RoundKind::Acquisition) => {
+                self.g1817_gen_ma(bi, &ent, policy, &mut cands)
+            }
             _ => {}
         }
         cands.into_iter().filter(|m| self.g1817_move_applies(m)).collect()
@@ -445,6 +464,16 @@ impl BaseGame {
             }
             Action::DiscardTrain { train_name, .. } => {
                 o.insert("train".into(), json!(train_name));
+            }
+            Action::Merge { corporation_sym, .. } => {
+                o.insert("corporation".into(), json!(corporation_sym));
+            }
+            Action::RemoveToken { hex_id, city_index, slot, .. } => {
+                if let Some(&hi) = self.hex_idx.get(hex_id.as_str()) {
+                    let tid = self.g1817_wire_tile_id(hi);
+                    o.insert("city".into(), json!(format!("{tid}-{city_index}")));
+                    o.insert("slot".into(), json!(slot));
+                }
             }
             _ => {}
         }
