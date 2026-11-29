@@ -35,14 +35,18 @@
 //! pool's operations in `corp.rs`: par, buys from the treasury and the
 //! pool, block sales, the receivership certificate buy, the market's
 //! moves, the close cell) with the operating round's start (the privates'
-//! payout, the operating order, the Steamboat's hold). The operating
-//! round's steps are declared with their Ruby action lists and refuse to
-//! process ("not ported yet") until their stage lands.
+//! payout, the operating order, the Steamboat's hold); the generator for
+//! both rounds (`legal.rs`). The operating round's steps are declared with
+//! their Ruby action lists and refuse to process ("not ported yet") until
+//! their stage lands.
 
 pub mod abilities;
 pub mod corp;
 pub mod draft;
 pub mod family;
+#[cfg(test)]
+mod fuzz;
+pub mod legal;
 pub mod market;
 pub mod py;
 pub mod shares;

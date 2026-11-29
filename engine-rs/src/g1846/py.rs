@@ -312,6 +312,50 @@ impl BaseGame {
         self.g1846_draft_available()
     }
 
+    /// The legal moves (`g1846::legal`) as JSON: a list of `{"wire": <the
+    /// 18xx.games action dict>, "range": [lo, hi, step] | null}`. `policy`:
+    /// None or "title" = the title's cross-player policy (RESTRICTED),
+    /// "rules" = Ruby's set, "restricted".
+    #[pyo3(signature = (policy=None))]
+    pub(crate) fn g1846_legal_moves_json(&mut self, policy: Option<&str>) -> PyResult<String> {
+        if self.g1846.is_none() {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1846-family game"));
+        }
+        let policy = match policy {
+            None | Some("title") => self.title_def().generator_cross_player(),
+            Some("rules") => crate::title::CrossPlayerPolicy::RULES,
+            Some("restricted") => crate::title::CrossPlayerPolicy::RESTRICTED,
+            Some(p) => return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown policy {p:?}"))),
+        };
+        let moves = self.g1846_legal_moves_with(policy);
+        let out: Vec<Value> = moves
+            .iter()
+            .map(|m| json!({"wire": self.g1846_move_wire(m), "range": m.price.map(|r| vec![r.lo, r.hi, r.step])}))
+            .collect();
+        Ok(Value::Array(out).to_string())
+    }
+
+    /// The generator status of (step, action type): "generated",
+    /// "replay_only: <why>" or "not_ported".
+    #[staticmethod]
+    fn g1846_generator_status(step: &str, action_type: &str) -> PyResult<String> {
+        let Some(st) = super::Step::ALL.iter().copied().find(|s| s.ruby_name() == step) else {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown step {step:?}")));
+        };
+        Ok(match super::legal::g1846_generator_status(st, action_type) {
+            super::legal::GenStatus::Generated => "generated".to_string(),
+            super::legal::GenStatus::ReplayOnly(why) => format!("replay_only: {why}"),
+            super::legal::GenStatus::NotPorted => "not_ported".to_string(),
+        })
+    }
+
+    /// Whether the live round's steps are ported (the draft and the stock
+    /// round; the operating round's stage comes later).
+    #[pyo3(name = "g1846_round_ported")]
+    fn g1846_round_ported_py(&self) -> bool {
+        self.g1846_round_ported()
+    }
+
     /// Where the game left Ruby (a dead end the engine went on from by the
     /// printed rules), None while Ruby can follow it: the port log lists the
     /// cases (the stock round: a corporation closing in it can leave Ruby's
