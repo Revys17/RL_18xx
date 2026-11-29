@@ -495,11 +495,16 @@ class TitledPolicy:
         }
 
     @staticmethod
-    def _check_own_trade(live: TitledGame, wire: dict, seat: int) -> None:
+    def _check_own_trade(live: TitledGame, wire: dict, seat: int, ranged: bool = True) -> None:
         """Raise :class:`AutoplayError` when the chosen move buys a train from another player's corporation: the
         bots never trade across players (the generators' restriction), but the 1822 family's generator falls back
-        to Ruby's full set where the restricted one has no move (seen in generated 1822CA positions)."""
-        if live.title == "1867" or wire.get("type") != "buy_train" or not wire.get("train"):
+        to Ruby's full set where the restricted one has no move (seen in generated 1822CA positions).
+
+        ``ranged``: whether the move has an open price. The 1822 family's generator gives one to every purchase
+        from another corporation and to nothing else, so a fixed-price buy is from the depot whatever train it
+        names: a minor's first-turn L (FirstTurnHousekeeping) is always posted as "L-0", as Ruby's UI does, and
+        Ruby buys the depot's next train with it -- "L-0" itself may by then be another player's minor's."""
+        if live.title == "1867" or not ranged or wire.get("type") != "buy_train" or not wire.get("train"):
             return
         _, owner = live.raw.g1822_train_info(str(wire["train"]))
         if owner in ("", "depot"):
@@ -567,7 +572,9 @@ class TitledPolicy:
                 f"Our engine has no legal move for {live.describe_entity(*engine)} ({site.step or '?'})."
             )
         choice = self.choose(raw, legal, key=(live.game_id, live.seed))
-        self._check_own_trade(live, legal.wires[choice["k"]], seat)
+        ranges = getattr(legal, "price_range", None)
+        ranged = ranges is None or int(ranges[choice["k"]][0]) >= 0
+        self._check_own_trade(live, legal.wires[choice["k"]], seat, ranged=ranged)
         after = raw.pickle_clone()
         before = len(raw.raw_actions)
         self.play.apply(after, legal, choice["k"], choice["price"])
