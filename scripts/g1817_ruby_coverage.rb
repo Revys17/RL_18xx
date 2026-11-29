@@ -3,7 +3,8 @@
 #
 # usage: ruby g1817_ruby_coverage.rb <out.json> <game.json>...
 #
-# Each game is loaded whole (Engine::Game.load, every action processed, the result computed when it is finished).
+# Each game is replayed whole as scripts/ruby_dump.rb replays it (every action processed outside `@loading`, the
+# result computed when it is finished); a game Ruby rejects counts up to its rejected action.
 # The output keeps the files under lib/engine/game/g_1817/, lib/engine/game/base.rb and the shared engine files
 # outside lib/engine/game/: per file the line counts (nil = not a line Ruby counts) and the branch arms' counts,
 # keyed "<line>:<branch type>:<arm type>:<arm line>".
@@ -19,7 +20,11 @@ errors = []
 ARGV.each do |path|
   data = JSON.parse(File.read(path))
   begin
-    g = Engine::Game.load(data)
+    # as scripts/ruby_dump.rb replays: loaded at action 0, then processed outside `@loading` (so that Ruby runs
+    # the checks it skips while loading: tile rotations, hexes, routes)
+    g = Engine::Game.load(data, at_action: 0)
+    g.process_to_action(data['actions'].last['id']) unless data['actions'].empty?
+    errors << [File.basename(path), 'exception', g.exception.to_s[0, 200]] if g.exception
     g.result if g.finished
   rescue StandardError => e
     errors << [File.basename(path), e.class.name, e.message[0, 200]]
