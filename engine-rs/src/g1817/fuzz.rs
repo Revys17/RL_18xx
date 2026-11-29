@@ -311,3 +311,62 @@ fn fuzz_synthetic_later_operating_round() {
         assert!(types.iter().any(|x| x == t), "the synthetic OR walks never offered {t}: {types:?}");
     }
 }
+
+/// Walk every round (the merger and acquisition rounds included) until the
+/// game ends or `max_moves`; returns the moves and the types seen per round.
+pub(crate) fn walk_game(
+    g: &mut BaseGame,
+    seed: u64,
+    policy: CrossPlayerPolicy,
+    busy: f64,
+    max_moves: usize,
+    types: &mut Vec<String>,
+) -> usize {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut n = 0;
+    while n < max_moves && !g.finished {
+        let moves = g.g1817_legal_moves_with(policy);
+        if moves.is_empty() {
+            let bi = g.g1817_active_step();
+            panic!(
+                "seed {seed}: no move in {:?} (step {:?}, entity {:?})",
+                g.r17().kind,
+                bi.map(|i| g.r17().steps[i]),
+                bi.and_then(|i| g.g1817_step_current_entity(i))
+            );
+        }
+        let m = pick_price(pick(&moves, &mut rng, busy), &mut rng);
+        let t = format!("{}:{}", g.r17().kind.ruby_name(), m.action.action_type());
+        if !types.contains(&t) {
+            types.push(t);
+        }
+        g.g1817_process_action(&m.action)
+            .unwrap_or_else(|e| panic!("seed {seed}: generated {:?} refused: {}", m.action, e.message));
+        n += 1;
+    }
+    n
+}
+
+#[test]
+fn fuzz_full_games() {
+    let mut types: Vec<String> = Vec::new();
+    let mut finished = 0;
+    let mut total = 0;
+    for players in 3..=6u32 {
+        for (ri, rules) in RULES.iter().enumerate() {
+            for (pi, policy) in [CrossPlayerPolicy::RESTRICTED, CrossPlayerPolicy::RULES].into_iter().enumerate() {
+                let seed = 41817 + 100 * players as u64 + 10 * ri as u64 + pi as u64;
+                let mut g = new_game(players, seed, rules);
+                total += walk_game(&mut g, seed, policy, 0.75, 5000, &mut types);
+                if g.finished {
+                    finished += 1;
+                }
+            }
+        }
+    }
+    types.sort();
+    eprintln!("1817 full-game fuzz: {total} moves, {finished} games finished, types {types:?}");
+    for t in ["Merger:pass", "Acquisition:pass", "Operating:run_routes", "Operating:dividend"] {
+        assert!(types.iter().any(|x| x == t), "the full-game walks never offered {t}");
+    }
+}

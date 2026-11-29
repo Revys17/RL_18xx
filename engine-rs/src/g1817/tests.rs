@@ -368,3 +368,116 @@ fn the_stock_rounds_end_moves_sold_out_and_pool_shares() {
     g.g1817_stock_finish_round();
     assert_eq!(g.g1817_at("A&S"), Some((at.0, at.1 + 1 - 1)), "sold out (100%) right, one pool share left");
 }
+
+// ---------------------------------------------------------------------------
+// The operating round's money (docs/RUST_PORT_1817_1871_1846.md §1.2
+// mechanisms 3, 4, 6, 7): checked against Ruby's code; the corpus replays
+// check them in context (scripts/ruby_diff.py --title 1817).
+// ---------------------------------------------------------------------------
+
+/// An operating round with `corp` operating and `revenue` run.
+fn operating(g: &mut BaseGame, corp: &str, revenue: i32) -> usize {
+    g.g17m().round = super::RoundSt::new(RoundKind::Operating, 1, vec![corp.to_string()]);
+    g.or17m().routes = vec![super::operating::RunRoute { train_id: "x".into(), revenue }];
+    g.r17().step_index(Step::Dividend).unwrap()
+}
+
+#[test]
+fn a_two_share_half_pay_withholds_a_float() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    let (corp_cash, p1) = (g.corporations[g.g1817_ci("A&S")].cash, g.g1817_player_cash(1));
+    let i = operating(&mut g, "A&S", 75);
+    g.g1817_process_dividend(i, "A&S", crate::actions::DividendKind::Half).unwrap();
+    // withheld 37.5 → $37 (Spender#spend's to_i); 18.75 a share, the
+    // president's two shares ceil(37.5) = $38; 37.5 < $100: no price move
+    assert_eq!(g.corporations[g.g1817_ci("A&S")].cash, corp_cash + 37);
+    assert_eq!(g.g1817_player_cash(1), p1 + 38);
+    assert_eq!(g.g1817_price("A&S"), Some(100));
+    assert!(g.g17().corps["A&S"].operated);
+}
+
+#[test]
+fn a_short_pays_the_dividend_and_the_price_rule_is_one_dimensional() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    g.g1817_size_corporation("A&S", 5).unwrap();
+    give(&mut g, "A&S", 1, 2);
+    g.g17m().corps.get_mut("A&S").unwrap().operated = true;
+    g.g1817_short(3, "A&S");
+    let (p1, p2, p3, corp_cash) =
+        (g.g1817_player_cash(1), g.g1817_player_cash(2), g.g1817_player_cash(3), g.corporations[g.g1817_ci("A&S")].cash);
+    let i = operating(&mut g, "A&S", 200);
+    g.g1817_process_dividend(i, "A&S", crate::actions::DividendKind::Payout).unwrap();
+    // $40 a share: the president 2 shares, player 2 one, the shorter pays
+    // one, the treasury's two pay the corporation; the pool gets nothing
+    assert_eq!(g.g1817_player_cash(1), p1 + 80);
+    assert_eq!(g.g1817_player_cash(2), p2 + 40);
+    assert_eq!(g.g1817_player_cash(3), p3 - 40);
+    assert_eq!(g.corporations[g.g1817_ci("A&S")].cash, corp_cash + 80);
+    // $200 paid ≥ twice the $100 price: two cells right
+    assert_eq!(g.g1817_price("A&S"), Some(120));
+}
+
+#[test]
+fn no_dividend_moves_left_and_the_acquisition_zone_counts_forty() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    let i = operating(&mut g, "A&S", 0);
+    g.g1817_process_dividend(i, "A&S", crate::actions::DividendKind::Withhold).unwrap();
+    assert_eq!(g.g1817_price("A&S"), Some(90));
+    // in the acquisition zone ($0) a $40 payout moves right once, $80 twice
+    let at = g.g17().market.find_price(0).map(|(r, _)| (r, 3)).unwrap();
+    g.g1817_move_to("A&S", at, true);
+    let i = operating(&mut g, "A&S", 80);
+    g.g1817_process_dividend(i, "A&S", crate::actions::DividendKind::Payout).unwrap();
+    assert_eq!(g.g1817_price("A&S"), Some(45));
+}
+
+#[test]
+fn unpaid_interest_liquidates_and_the_president_pays() {
+    let mut g = new_game(3, 1, &[]);
+    start(&mut g, "A&S", 1);
+    g.g1817_take_loan("A&S").unwrap();
+    g.g1817_take_loan("A&S").unwrap();
+    let ci = g.g1817_ci("A&S");
+    // spend the treasury: $0 left, two loans (the most a 2-share company holds)
+    let cash = g.corporations[ci].cash;
+    g.g1817_spend(&EntityId::corporation("A&S"), cash, &EntityId::bank());
+    g.g17m().round = super::RoundSt::new(RoundKind::Operating, 1, vec!["A&S".into()]);
+    g.g17m().interest_fixed = Some(5);
+    let bt = g.r17().step_index(Step::BuyTrain).unwrap();
+    g.r17m().passed[bt] = true;
+    let p1 = g.g1817_player_cash(1);
+    g.g1817_pay_interest("A&S").unwrap();
+    // 5% of $200: the corporation can't pay and liquidates; its president pays
+    assert!(g.g1817_cell("A&S").unwrap().liquidation());
+    assert_eq!(g.g1817_player_cash(1), p1 - 10);
+    assert_eq!(g.g17().owner_when_liquidated["A&S"], EntityId::player(1));
+}
+
+#[test]
+fn twos_are_exported_together_and_the_first_eight_signals_the_end() {
+    let mut g = new_game(3, 1, &[]);
+    g.g17m().round = super::RoundSt::new(RoundKind::Operating, 1, Vec::new());
+    g.g1817_or_round_finished();
+    assert_eq!(g.depot.trains.first().map(|t| t.name.as_str()), Some("2+"));
+    assert_eq!(g.phase.name, "2");
+    // the first 8 in the set's second OR: the next set has 3 ORs
+    while g.depot.trains.first().map_or(false, |t| t.name != "8") {
+        let t = g.depot.trains[0].clone();
+        g.g1817_remove_train(&t);
+        g.g1817_phase_buying_train(&t);
+    }
+    assert_eq!(g.phase.name, "7");
+    g.g17m().round.round_num = 2;
+    let t = g.depot.trains[0].clone();
+    assert_eq!(t.id, "8-0");
+    g.g1817_remove_train(&t);
+    g.g1817_phase_buying_train(&t);
+    assert_eq!(g.phase.name, "8");
+    assert_eq!(g.g17().final_operating_rounds, Some(3));
+    assert_eq!(g.g17().game_end_trigger.as_ref().map(|t| t.1.as_str()), Some("one_more_full_or_set"));
+    // the unlimited 8 left a copy
+    assert_eq!(g.depot.trains.first().map(|t| t.id.as_str()), Some("8-1"));
+}
