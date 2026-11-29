@@ -778,12 +778,13 @@ impl BaseGame {
         self.g1817_after_process(action)?;
         // process_single_action: game_end_check (an immediate end), then the
         // round loop.
-        if let Some((reason, timing)) = self.g1817_game_end_check() {
+        let trigger = self.g1817_game_end_check();
+        if let Some((reason, timing)) = &trigger {
             if timing == "immediate" {
-                self.g1817_end_game(&reason);
+                self.g1817_end_game(reason);
             }
         }
-        self.g1817_transition_loop()
+        self.g1817_transition_loop(trigger)
     }
 
     /// Game::Base#game_end_check (GAME_END_CHECK: bankrupt :immediate,
@@ -819,9 +820,9 @@ impl BaseGame {
     }
 
     /// Game::Base#end_now?(after) (G1817's round_end: the acquisition round).
-    fn g1817_end_now(&self) -> bool {
-        let Some((_, after)) = &self.g17().game_end_trigger else { return false };
-        match after.as_str() {
+    fn g1817_end_now(&self, after: Option<&str>) -> bool {
+        let Some(after) = after else { return false };
+        match after {
             "immediate" | "current_round" => true,
             _ => {
                 if self.r17().kind != RoundKind::Acquisition {
@@ -1054,10 +1055,14 @@ impl BaseGame {
     }
 
     /// The `while @round.finished? && !@finished` loop of
-    /// `process_single_action`.
-    pub(crate) fn g1817_transition_loop(&mut self) -> Result<(), GameError> {
-        // (Ruby loops until a round has something to do or `@turn` reaches
-        // 100 — a game whose players can do nothing cycles there: dnf)
+    /// `process_single_action`, with the `game_end_reason, end_timing` the
+    /// action's `game_end_check` returned: Ruby keeps those two locals for
+    /// the whole loop, so a trigger set during the transitions (the first 8
+    /// exported at an operating round's end) ends nothing until the next
+    /// action. A game whose players can do nothing (every corporation gone)
+    /// cycles until `@turn` reaches 100: dnf.
+    pub(crate) fn g1817_transition_loop(&mut self, trigger: Option<(String, String)>) -> Result<(), GameError> {
+        let (reason, timing) = trigger.unzip();
         for _ in 0..100_000 {
             if self.finished || !self.g1817_round_finished() {
                 return Ok(());
@@ -1069,9 +1074,8 @@ impl BaseGame {
                     self.g1817_unpass_player(p);
                 }
             }
-            if self.g1817_end_now() {
-                let reason = self.g17().game_end_trigger.clone().map(|t| t.0).unwrap_or_default();
-                self.g1817_end_game(&reason);
+            if self.g1817_end_now(timing.as_deref()) {
+                self.g1817_end_game(reason.as_deref().unwrap_or_default());
                 return Ok(());
             }
             if self.turn >= 100 {
