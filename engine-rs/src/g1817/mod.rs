@@ -401,6 +401,13 @@ pub struct G1817State {
     /// Lays of each unlimited tile (each `add_extra_tile` makes one more
     /// copy: the supply's instances are `<name>-0 ..= <name>-<lays>`).
     pub tile_lays: BTreeMap<String, u32>,
+    /// The trains of corporations the bank liquidated: Ruby's
+    /// `reset_corporation` leaves them with the old corporation object, so
+    /// they stay in `@depot.trains` (they rust, and `Depot#available` counts
+    /// them: another corporation may buy one; `buyable_trains` does not
+    /// offer them). Owner `<sym>@old`.
+    #[serde(default)]
+    pub ghost_trains: Vec<crate::entities::Train>,
     /// Ruby's Graph caches: `can_token?` and `route_info` (graph::Memo17).
     #[serde(default)]
     pub rb_tokens: graph::Memo17,
@@ -692,6 +699,7 @@ impl BaseGame {
             inventor_payouts: None,
             ability_uses: BTreeMap::new(),
             tile_lays: BTreeMap::new(),
+            ghost_trains: Vec::new(),
             rb_tokens: graph::Memo17::default(),
             rb_routes: graph::Memo17::default(),
             round: RoundSt::new(RoundKind::Auction, 1, players),

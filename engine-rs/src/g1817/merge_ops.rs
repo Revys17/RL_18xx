@@ -295,9 +295,18 @@ impl BaseGame {
             corp.to_string(),
             super::CorpSt { max_ownership_percent: def.max_ownership_percent as i32, ..super::CorpSt::default() },
         );
+        // trains still held (the bank's liquidation) stay with the old object
+        let old = format!("{corp}@old");
+        let left: Vec<crate::entities::Train> = std::mem::take(&mut self.corporations[ci].trains)
+            .into_iter()
+            .map(|mut t| {
+                t.owner = EntityId::corporation(&old);
+                t
+            })
+            .collect();
+        self.g17m().ghost_trains.extend(left);
         let c = &mut self.corporations[ci];
         c.cash = 0;
-        c.trains.clear();
         c.floated = false;
         c.closed = false;
         c.tokens = def.token_prices.iter().map(|&p| Token::new(corp.to_string(), p)).collect();

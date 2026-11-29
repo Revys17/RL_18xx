@@ -91,6 +91,9 @@ impl BaseGame {
                 v.push((Some(c.sym.clone()), t.clone()));
             }
         }
+        for t in &self.g17().ghost_trains {
+            v.push((t.owner.corp_sym().map(str::to_string), t.clone()));
+        }
         v.sort_by_key(|(_, t)| self.g1817_train_order(t));
         v
     }
@@ -126,7 +129,8 @@ impl BaseGame {
         }
         let mut out: Vec<(Option<String>, Train)> = depot.into_iter().map(|t| (None, t)).collect();
         for (o, t) in self.g1817_other_trains(corp) {
-            if self.g1817_cell(&o).map_or(false, |c| c.liquidation()) {
+            // (a liquidated corporation's old object sits in the liquidation cell)
+            if o.ends_with("@old") || self.g1817_cell(&o).map_or(false, |c| c.liquidation()) {
                 continue;
             }
             out.push((Some(o), t));
@@ -202,6 +206,9 @@ impl BaseGame {
                 return Some((Some(c.sym.clone()), t.clone()));
             }
         }
+        if let Some(t) = self.g17().ghost_trains.iter().find(|t| t.id == id) {
+            return Some((t.owner.corp_sym().map(str::to_string), t.clone()));
+        }
         None
     }
 
@@ -245,8 +252,15 @@ impl BaseGame {
         if price > cash {
             return err(format!("{corp} has {cash} and cannot spend {price}"));
         }
-        let to = owner.as_ref().map_or_else(EntityId::bank, |o| EntityId::corporation(o));
-        self.g1817_spend(&EntityId::corporation(corp), price, &to);
+        match owner.as_deref() {
+            // a liquidated corporation's old object is paid: the cash leaves play
+            Some(o) if o.ends_with("@old") => {
+                let ci = self.g1817_ci(corp);
+                self.corporations[ci].cash -= price;
+            }
+            Some(o) => self.g1817_spend(&EntityId::corporation(corp), price, &EntityId::corporation(o)),
+            None => self.g1817_spend(&EntityId::corporation(corp), price, &EntityId::bank()),
+        }
         self.g1817_remove_train(&train);
         let mut t = train.clone();
         t.owner = EntityId::corporation(corp);
@@ -346,6 +360,10 @@ impl BaseGame {
                 c.trains.remove(pos);
                 return;
             }
+        }
+        let st = self.g17m();
+        if let Some(pos) = st.ghost_trains.iter().position(|t| t.id == train.id) {
+            st.ghost_trains.remove(pos);
         }
     }
 
