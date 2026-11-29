@@ -481,3 +481,27 @@ fn twos_are_exported_together_and_the_first_eight_signals_the_end() {
     // the unlimited 8 left a copy
     assert_eq!(g.depot.trains.first().map(|t| t.id.as_str()), Some("8-1"));
 }
+
+#[test]
+fn an_exported_train_stays_the_depots_and_its_rust_pays_the_inventor() {
+    let mut g = new_game(3, 1, &["volatility"]);
+    start(&mut g, "A&S", 1);
+    g.g17m().round = super::RoundSt::new(RoundKind::Operating, 1, Vec::new());
+    // every 2 exported while nobody's corporation owns the Inventor: no payout, the 2s kept as the depot's
+    let twos = g.depot.trains.iter().filter(|t| t.name == "2").count();
+    g.g1817_or_round_finished();
+    assert_eq!(g.g17().exported_trains.iter().filter(|t| t.name == "2").count(), twos);
+    assert!(g.g17().exported_trains.iter().all(|t| t.owner == EntityId::none()));
+    let p14 = g.g1817_co_idx("P14").expect("the Inventor");
+    g.companies[p14].owner = EntityId::corporation("A&S");
+    let cash = g.corporations[g.g1817_ci("A&S")].cash;
+    // export up to the first 4: $30 for the first 3, $40 for the 4 (the 2+ has no payout), and $20 when the 2s
+    // rust on it
+    while g.phase.name != "4" {
+        g.g1817_or_round_finished();
+    }
+    assert_eq!(g.corporations[g.g1817_ci("A&S")].cash, cash + 30 + 40 + 20);
+    assert!(!g.g17().exported_trains.iter().any(|t| t.name == "2"));
+    // the exported 2+s stay the depot's (obsolete on the 4; only a discarded obsolete train rusts)
+    assert!(g.g17().exported_trains.iter().any(|t| t.name == "2+"));
+}
