@@ -57,9 +57,10 @@ def _ent(w: dict) -> str:
     return str(w["entity"])
 
 
-def engine_positions(game: dict, wanted) -> dict:
+def engine_positions(game: dict, wanted, menus_only: bool = False) -> dict:
     """The engine's view after each file action id in ``wanted`` (None: every one): acting entity, step, the
-    generated moves under both policies and the out-of-turn moves."""
+    generated moves under both policies and the out-of-turn moves (``menus_only``: only whether the acting entity's
+    action types hold a lay, a token or a train, the positions to sample from)."""
     seat = {p["id"]: i + 1 for i, p in enumerate(game["players"])}
     rules = list((game.get("settings") or {}).get("optional_rules") or [])
     g = engine_rs.BaseGame.new_titled("1817", {v: f"Player {v}" for v in seat.values()}, rules or None, game_seed(game))
@@ -72,6 +73,10 @@ def engine_positions(game: dict, wanted) -> dict:
 
     def look(fid):
         if g.finished or (wanted is not None and fid not in wanted):
+            return
+        if menus_only:
+            if {"lay_tile", "place_token", "buy_train"} & set(g.g1817_legal_types()):
+                out[fid] = True
             return
         snap = json.loads(g.g1817_snapshot())
         out[fid] = {
@@ -194,16 +199,15 @@ def check_game(args) -> tuple:
     st: collections.Counter = collections.Counter()
     ex: list = []
     try:
-        eng = engine_positions(game, set(positions) if positions else None)
+        if positions:
+            want = positions
+        else:
+            menus = sorted(engine_positions(game, None, menus_only=True))
+            want = menus if sample is None else sorted(random.Random(f"{seed}:{gid}").sample(menus, min(sample, len(menus))))
+        eng = engine_positions(game, set(want))
     except BaseException as exc:  # noqa: BLE001
         return collections.Counter({"ENGINE_ERROR": 1}), [(gid, None, "ENGINE_ERROR", repr(exc)[:200])]
-    if positions:
-        want = [p for p in positions if p in eng]
-    else:
-        menus = sorted(
-            f for f, e in eng.items() if any(m["wire"]["type"] in ("lay_tile", "place_token", "buy_train") for m in e["rules"])
-        )
-        want = menus if sample is None else sorted(random.Random(f"{seed}:{gid}").sample(menus, min(sample, len(menus))))
+    want = [p for p in want if p in eng]
     if not want:
         return st, ex
     rb = ruby_menus(path, want, Path(ruby_repo))
