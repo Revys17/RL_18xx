@@ -84,6 +84,34 @@ def snap(g, id, seat, title)
     row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
     row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
   end
+  if title == '1846'
+    # 1846 (scripts/ruby_diff.py's 1846 arm): the draft's deck in order and every player's picks (hidden in the UI,
+    # whole in the engine), the removals, Ruby's RNG state, the companies' owners and prices, the minors, the
+    # players' order and passes, the cert limit, each corporation's trains by id.
+    own = lambda do |o|
+      if o.nil? then nil
+      elsif o.respond_to?(:player?) && o.player? then "player:#{seat[o.id]}"
+      elsif (o.respond_to?(:corporation?) && o.corporation?) || (o.respond_to?(:minor?) && o.minor?) then "corp:#{o.id}"
+      elsif o.is_a?(Engine::SharePool) then 'market'
+      else o.respond_to?(:name) ? o.name : o.to_s end
+    end
+    draft = g.round.steps.find { |st| st.is_a?(Engine::Game::G1846::Step::DraftDistribution) }
+    row['deck'] = draft ? draft.companies.map(&:id) : []
+    row['choices'] = draft ? draft.choices.map { |p, cs| [seat[p.id], cs.map(&:id)] } : []
+    row['removals'] = (g.instance_variable_get(:@removals) || []).map(&:id)
+    row['rand'] = g.instance_variable_get(:@rand)
+    row['companies'] = g.companies.reject(&:closed?).select(&:owner).to_h { |c| [c.id, own.call(c.owner)] }
+    row['prices'] = g.companies.reject(&:closed?).to_h { |c| [c.id, c.min_bid] }
+    row['minors'] = g.minors.to_h do |m|
+      [m.id, { 'owner' => own.call(m.owner), 'cash' => m.cash, 'fl' => m.floated?, 'closed' => m.closed?,
+               'tr' => m.trains.map(&:id) }]
+    end
+    row['order'] = g.players.map { |p| seat[p.id] }
+    row['passed'] = g.players.select(&:passed?).map { |p| seat[p.id] }
+    row['cert_limit'] = g.cert_limit
+    row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
+    row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
+  end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
     row['order'] = g.players.map { |p| seat[p.id] }
