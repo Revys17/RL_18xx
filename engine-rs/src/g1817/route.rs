@@ -34,7 +34,8 @@ use crate::tiles::PathEndpoint;
 use super::graph::{Node, NodeKind};
 
 /// Walk-step budget of one router call, shared fairly among the start nodes
-/// (a safety net: a call that runs out reports itself inexact).
+/// (a safety net: a call that runs out reports itself inexact, as does one
+/// where any of the caps below dropped a route, a chain or a variant).
 const STEP_BUDGET: u64 = 20_000_000;
 /// Routes kept per train distance for the combination search.
 const TOP_K: usize = 20_000;
@@ -397,7 +398,11 @@ struct Walked {
 pub(crate) struct AutoRun {
     pub routes: Vec<RouteData>,
     pub revenue: i32,
-    /// No step or search budget ran out.
+    /// Provably the best run: no step or search budget ran out, and no cap
+    /// (TOP_K, TOP_K_START, CHAIN_CACHE, CHAIN_VARIANTS, ROUTE_VARIANTS, the
+    /// bound on hopeless extensions, which only prunes once the lists are
+    /// full) dropped a candidate. False says only that the run may not be
+    /// the best, not that it isn't.
     pub exact: bool,
 }
 
@@ -422,11 +427,14 @@ impl TopK {
     fn wants(&self, rev: i32) -> bool {
         self.heap.len() < self.k || self.heap.peek().map_or(true, |m| rev > (m.0).0)
     }
-    fn push(&mut self, rev: i32, id: usize) {
+    /// Keeps the route; when the list was full, its worst falls off (its
+    /// slab id returned).
+    fn push(&mut self, rev: i32, id: usize) -> Option<usize> {
         self.heap.push(std::cmp::Reverse((rev, id)));
         if self.heap.len() > self.k {
-            self.heap.pop();
+            return self.heap.pop().map(|m| (m.0).1);
         }
+        None
     }
 }
 
@@ -445,6 +453,11 @@ struct RouterWalk<'a> {
     steps: u64,
     limit: u64,
     exhausted: bool,
+    /// A cap dropped a chain, a variant or a route (the run is then not
+    /// proven best).
+    truncated: bool,
+    /// How many lists hold each slab route for each distance (`id * nd + di`).
+    held: Vec<u8>,
     slab: Vec<Walked>,
     tops: Vec<TopK>,
     /// The live start's first list (`tops[top_base + di]`), and the lists
@@ -491,9 +504,13 @@ impl<'a> RouterWalk<'a> {
         cs.sort_by_key(|c| (c.to, std::cmp::Reverse(bonus(c)), c.keys.len(), c.paths.len()));
         let mut kept: Vec<Chain> = Vec::new();
         for c in cs {
-            let same = kept.iter().filter(|k| k.to == c.to).count();
-            if same < CHAIN_CACHE && !kept.iter().any(|k| k.to == c.to && k.keys == c.keys) {
+            if kept.iter().any(|k| k.to == c.to && k.keys == c.keys) {
+                continue;
+            }
+            if kept.iter().filter(|k| k.to == c.to).count() < CHAIN_CACHE {
                 kept.push(c);
+            } else {
+                self.truncated = true;
             }
         }
         let mut ids = Vec::new();
@@ -569,6 +586,10 @@ impl<'a> RouterWalk<'a> {
             if rev <= 0 {
                 continue;
             }
+            // (a route the combination search can't see for this distance —
+            // kept by neither list, or later evicted from both — makes the
+            // run unproven)
+            let mut kept = false;
             for ti in [self.top_base + di, self.global_base + di] {
                 if !self.tops[ti].wants(rev) {
                     continue;
@@ -578,11 +599,24 @@ impl<'a> RouterWalk<'a> {
                     continue;
                 }
                 *self.tops[ti].seen.entry(set).or_insert(0) += 1;
+                let nd = self.dists.len();
                 let id = *slab_id.get_or_insert_with(|| {
                     self.slab.push(Walked { stops: self.stops.clone(), chains: self.chain_stack.clone() });
+                    self.held.resize(self.slab.len() * nd, 0);
                     self.slab.len() - 1
                 });
-                self.tops[ti].push(rev, id);
+                kept = true;
+                self.held[id * nd + di] += 1;
+                if let Some(gone) = self.tops[ti].push(rev, id) {
+                    let h = &mut self.held[gone * nd + di];
+                    *h -= 1;
+                    if *h == 0 {
+                        self.truncated = true;
+                    }
+                }
+            }
+            if !kept {
+                self.truncated = true;
             }
         }
     }
@@ -617,6 +651,7 @@ impl<'a> RouterWalk<'a> {
             })
         });
         if hopeless {
+            self.truncated = true;
             return;
         }
         let last = *self.stops.last().unwrap();
@@ -638,6 +673,7 @@ impl<'a> RouterWalk<'a> {
             match &mut per_to {
                 Some((n, c)) if *n == to => {
                     if *c >= CHAIN_VARIANTS {
+                        self.truncated = true;
                         continue;
                     }
                     *c += 1;
@@ -723,6 +759,8 @@ impl BaseGame {
             steps: 0,
             limit: 0,
             exhausted: false,
+            truncated: false,
+            held: Vec::new(),
             slab: Vec::new(),
             used: Vec::new(),
             stop_hex: vec![false; n],
@@ -882,7 +920,7 @@ impl BaseGame {
             budget: COMBO_BUDGET,
         };
         sr.go(0, 0);
-        let exact = !exhausted && sr.budget > 0;
+        let exact = !exhausted && !w.truncated && sr.budget > 0;
         let mut routes = Vec::new();
         let mut total = 0;
         for (slot, p) in sr.best_pick.iter().enumerate() {
