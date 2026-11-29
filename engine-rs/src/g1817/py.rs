@@ -1,0 +1,231 @@
+//! PyO3 surface for 1817-family games: inspection for the replay harness,
+//! the setup check (tests/test_g1817_setup.py) and the Ruby diff rig
+//! (scripts/ruby_diff.py's 1817 arm). `g1817_snapshot` is the JSON the
+//! Rust side of those compares, in the shape scripts/g1817_ruby_setup.rb
+//! writes for Ruby.
+
+#[cfg(not(feature = "python"))]
+#[allow(unused_imports)]
+use crate::pyerr::{PyErr, PyResult};
+#[cfg(not(feature = "python"))]
+#[allow(unused_imports)]
+use pyo3_noop::{pyclass, pymethods};
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
+use serde_json::{json, Map, Value};
+
+use crate::entities::EntityId;
+use crate::game::BaseGame;
+
+use super::Ent;
+
+impl BaseGame {
+    /// The snapshot as a JSON value (see `g1817_snapshot`).
+    pub(crate) fn g1817_snapshot_value(&self) -> Option<Value> {
+        let st = self.g1817.as_deref()?;
+        let r = &st.round;
+        let active = self.g1817_active_step();
+        let step = active.map(|i| r.steps[i].ruby_name());
+        let ent = active.and_then(|i| self.g1817_step_current_entity(i)).map(|e| match e {
+            Ent::Player(p) => format!("player:{p}"),
+            Ent::Corp(c) | Ent::Company(c) => c,
+        });
+        let owner = |o: &EntityId| -> Value {
+            if o.is_none() {
+                Value::Null
+            } else {
+                json!(o.0)
+            }
+        };
+        let players: Vec<Value> = self
+            .players
+            .iter()
+            .map(|p| json!({"id": p.id, "cash": p.cash, "bankrupt": p.bankrupt, "passed": self.g1817_player_passed(p.id)}))
+            .collect();
+        let companies: Vec<Value> = st
+            .companies
+            .iter()
+            .map(|sym| match self.g1817_co_idx(sym) {
+                Some(i) => {
+                    let c = &self.companies[i];
+                    json!({"sym": sym, "value": c.value, "owner": owner(&c.owner), "closed": c.closed})
+                }
+                None => json!({"sym": sym, "missing": true}),
+            })
+            .collect();
+        let mut corps = Map::new();
+        for c in &self.corporations {
+            let cs = st.corps.get(&c.sym).cloned().unwrap_or_default();
+            let shares: Vec<Value> = st
+                .shares
+                .of_corp(&c.sym)
+                .into_iter()
+                .map(|i| {
+                    let s = &st.shares.all[i];
+                    json!([s.id(), s.percent, s.owner.0, s.president])
+                })
+                .collect();
+            corps.insert(
+                c.sym.clone(),
+                json!({
+                    "p": self.g1817_price(&c.sym),
+                    "cash": c.cash,
+                    "fl": c.floated,
+                    "ipoed": cs.ipoed,
+                    "closed": c.closed,
+                    "total_shares": st.shares.total_shares(&c.sym),
+                    "max_own": cs.max_ownership_percent,
+                    "tokens": c.tokens.len(),
+                    "loans": cs.loans.len(),
+                    "tr": c.trains.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+                    "shares": shares,
+                }),
+            );
+        }
+        let market: Vec<Value> = st
+            .market
+            .cells()
+            .map(|c| json!([c.price, c.types.iter().map(|t| t.name()).collect::<Vec<_>>(), c.corporations]))
+            .collect();
+        let par_prices: Vec<i32> =
+            st.market.par_prices.iter().filter_map(|&at| st.market.cell(at).map(|c| c.price)).collect();
+        let a = &r.auction;
+        let auction = json!({
+            "companies": a.companies,
+            "tiered": a.tiered,
+            "seed_money": a.seed_money,
+            "auctioning": a.auctioning,
+            "bids": a.auctioning.as_ref().and_then(|c| a.bids.get(c)).map(|b| b.iter().map(|x| json!([x.player, x.price])).collect::<Vec<_>>()),
+            "active_bidders": a.active_bidders,
+            "biddable": a.companies.iter().filter(|c| self.g1817_auction_may_bid(c)).collect::<Vec<_>>(),
+        });
+        // The map as built: per hex (map.rb order) its tile's colour, cities
+        // (slots, revenue), towns, offboards, paths, label, terrain upgrades,
+        // neighbours and impassable edges.
+        let map: Vec<Value> = self
+            .hexes
+            .iter()
+            .map(|h| {
+                let t = &h.tile;
+                // a blue hex is held as red (no blue TileColor; see g1817_setup)
+                let map_color = self.g1817_hex_map_color(&h.id);
+                let color = match (map_color, t.color) {
+                    ("blue", crate::tiles::TileColor::Red) => "blue".to_string(),
+                    _ => format!("{:?}", t.color).to_lowercase(),
+                };
+                // revenues in yellow (Ruby `revenue[:yellow]`): a preprinted
+                // tile's phased revenue is read from its DSL
+                let preprinted = t.name == h.id;
+                let rev = |kind: &str, n: usize, shared: i32| -> i32 {
+                    if preprinted {
+                        self.g1817_dsl_revenue(&h.id, kind, n, "yellow").unwrap_or(shared)
+                    } else {
+                        shared
+                    }
+                };
+                let cities: Vec<Value> =
+                    t.cities.iter().enumerate().map(|(n, c)| json!([c.slots, rev("city", n, c.revenue)])).collect();
+                let towns: Vec<i32> = t.towns.iter().enumerate().map(|(n, x)| rev("town", n, x.revenue)).collect();
+                let offboards: Vec<i32> =
+                    t.offboards.iter().enumerate().map(|(n, o)| rev("offboard", n, o.revenue)).collect();
+                let ups: Vec<Value> = t.upgrades.iter().map(|u| json!([u.cost, [u.terrain.clone()]])).collect();
+                let mut nb: Vec<(u8, String)> = self
+                    .hex_adjacency
+                    .get(&h.id)
+                    .map(|m| m.iter().map(|(d, n)| (*d, n.clone())).collect())
+                    .unwrap_or_default();
+                nb.sort();
+                let walls = self.walls.get(&h.id).cloned().unwrap_or_default();
+                json!([h.id, color, cities, towns, offboards, t.paths.len(), t.label, ups, nb, walls])
+            })
+            .collect();
+        Some(json!({
+            "map": map,
+            "round": r.kind.ruby_name(),
+            "round_num": r.round_num,
+            "step": step,
+            "ent": ent,
+            "turn": self.turn,
+            "phase": self.phase.name,
+            "operating_rounds": st.operating_rounds,
+            "players": players,
+            "bank": self.bank.cash,
+            "cert_limit": self.cert_limit,
+            "companies": companies,
+            "pittsburgh_private": st.pittsburgh_private,
+            "auction": auction,
+            "corps": Value::Object(corps),
+            "shares_order": st.shares.all.iter().map(|s| s.id()).collect::<Vec<_>>(),
+            "market": market,
+            "par_prices": par_prices,
+            "loans": {
+                "available": st.loans.len(),
+                "total": st.total_loans,
+                "future_rate": self.g1817_future_interest_rate(),
+                "rate": self.g1817_interest_rate(),
+            },
+            "depot": self.depot.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            "finished": self.finished,
+            "game_end_reason": st.game_end_reason,
+        }))
+    }
+}
+
+#[pymethods]
+impl BaseGame {
+    /// A JSON snapshot of a 1817-family game: round, step, acting entity,
+    /// players (in Ruby's `@players` order), the bank, the companies (Ruby's
+    /// `@companies` order), the auction's lots and pyramid, every
+    /// corporation with its certificates, `@_shares`' order, the market,
+    /// the loans and interest, the depot.
+    pub(crate) fn g1817_snapshot(&self) -> PyResult<String> {
+        match self.g1817_snapshot_value() {
+            Some(v) => Ok(v.to_string()),
+            None => Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1817-family game")),
+        }
+    }
+
+    /// The legal action types for the acting entity.
+    fn g1817_legal_types(&self) -> Vec<String> {
+        if self.g1817.is_none() {
+            return vec![];
+        }
+        self.g1817_action_types()
+    }
+
+    /// The player who decides the current move: a player entity itself, a
+    /// corporation's president, a company's owner (or its corporation's
+    /// president). None when nobody acts.
+    fn g1817_acting_player(&self) -> Option<u32> {
+        self.g1817.as_ref()?;
+        let bi = self.g1817_active_step()?;
+        match self.g1817_step_current_entity(bi)? {
+            Ent::Player(p) => Some(p),
+            Ent::Corp(c) => self.g1817_president(&c),
+            Ent::Company(co) => {
+                let o = self.companies[self.g1817_co_idx(&co)?].owner.clone();
+                match o.corp_sym() {
+                    Some(c) => self.g1817_president(c),
+                    None => o.player_id(),
+                }
+            }
+        }
+    }
+
+    /// Player value (Ruby `Player#value`) by player id.
+    fn g1817_player_values(&self) -> Vec<(u32, i32)> {
+        if self.g1817.is_none() {
+            return vec![];
+        }
+        self.players.iter().map(|p| (p.id, self.g1817_player_value(p.id))).collect()
+    }
+}
+
+impl BaseGame {
+    /// The president of a 1817 corporation: the holder of its president's
+    /// certificate, when a player holds it.
+    pub(crate) fn g1817_president(&self, corp: &str) -> Option<u32> {
+        self.g17().shares.presidents_share(corp)?.owner.player_id()
+    }
+}
