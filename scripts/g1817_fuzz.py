@@ -4,9 +4,9 @@
 Every decision: the engine enumerates its legal moves as 18xx.games action dicts (``g1817_legal_moves_json``),
 the driver picks one (non-pass moves favoured, a random price inside a ranged move's range: its low end, its high
 end or a grid point) and sends the dict back through ``process_action``. A walk fails on an exception, a rejected
-generated move, or a state of a ported round with no moves; it stops where the stages not ported yet begin (the
-first operating round today: ``g1817_round_ported``) or at a Ruby dead end (``g1817_ruby_dead_end``). Each walk is
-written to ``--out``/<name>.json (players 1..N, seed and optional rules in settings) so
+generated move, or a state with no moves; it stops at the game's end, at a Ruby dead end (``g1817_ruby_dead_end``)
+or after ``--moves`` moves (every round is ported: ``g1817_round_ported`` is kept as a guard). Each walk is written
+to ``--out``/<name>.json (players 1..N, seed and optional rules in settings) so
 
     uv run python scripts/ruby_diff.py --title 1817 --ruby-repo ~/workspace/18xx-next --corpus-dir <out> <out>
 
@@ -38,8 +38,16 @@ RULE_SETS = {
 
 
 def pick(moves: list[dict], rng: random.Random) -> dict:
+    # a bankruptcy only when nothing else is left; loans (whose interest liquidates a company that can't pay)
+    # a fifth as often as other moves: random play otherwise ends a game within its first sets
+    if any(m["wire"]["type"] != "bankrupt" for m in moves):
+        moves = [m for m in moves if m["wire"]["type"] != "bankrupt"]
     non_pass = [m for m in moves if m["wire"]["type"] != "pass"]
-    m = rng.choice(non_pass) if non_pass and rng.random() < 0.75 else rng.choice(moves)
+    if non_pass and rng.random() < 0.8:
+        light = [m for m in non_pass if m["wire"]["type"] not in ("take_loan",)]
+        m = rng.choice(light) if light and rng.random() < 0.8 else rng.choice(non_pass)
+    else:
+        m = rng.choice(moves)
     wire = dict(m["wire"])
     if m["range"]:
         lo, hi, step = m["range"]

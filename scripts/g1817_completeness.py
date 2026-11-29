@@ -1,17 +1,23 @@
 """1817 generator completeness over recorded games (docs/RUST_PORT_1817_1871_1846.md §4.3 step 9).
 
-Every recorded decision in the rounds the port has reached (`g1817_round_ported`: the private auction and the stock
-rounds today) is replayed through the harness (tests/title_replay_harness.py, Ruby's filtered stream); before it is
-applied, the engine's generated moves (`g1817_legal_moves_json`) must contain it exactly once:
+Every recorded decision of every round (`g1817_round_ported`) is replayed through the harness
+(tests/title_replay_harness.py, Ruby's filtered stream); before it is applied, the engine's generated moves
+(`g1817_legal_moves_json`) must contain it exactly once:
 
   * bid: the same player and lot (company or corporation), the price inside one move's range, on its grid;
-  * place_token: the same corporation and city; assign: the same company; choose: the same size;
+  * place_token: the same corporation and city; assign: the same company / hex / corporation; choose: the same size;
   * buy_shares / sell_shares: the same entity, corporation, owner of the certificates and percent (the record may name
     other certificates of the same size than the move);
-  * take_loan / short / pass: the same entity (and corporation).
+  * lay_tile: the same entity, hex, tile (by name: the record may name another copy of an unlimited tile) and
+    rotation; buy_train: the same train, the price in the move's range; discard_train: the same train; dividend:
+    the same kind; merge: the same corporation; remove_token: the same city and slot;
+  * take_loan / payoff_loan / short / convert / bankrupt / pass: the same entity (and corporation).
 
-Programmed passes the server recorded (auto actions) count as decisions too. A replay stops at the first action
-of a round not ported yet.
+A recorded action whose entity is not the one acting (the generator offers the acting entity's moves; Ruby's
+Acquire and PostConversion steps check no turn, so the server took auction passes and bids, and post-conversion
+passes, out of turn) is counted `out_of_turn`, replay-only. `run_routes` is not matched here (the generator offers
+the router's run; scripts/g1817_router_check.py checks it against every recorded run). Programmed passes the server
+recorded (auto actions) count as decisions too.
 
     uv run python scripts/g1817_completeness.py --games-dir human_games/scrape_2026_10/1817 [--limit N]
 """
@@ -33,6 +39,9 @@ from tests.title_replay_harness import ReplayError, replay_game  # noqa: E402
 
 class Stop(Exception):
     pass
+
+
+SKIP = {"run_routes"}
 
 
 def _owner_of(g, share_id: str) -> str | None:
@@ -70,19 +79,51 @@ def matches(g, move: dict, action: dict) -> bool:
         return wc == ac and _owner_of(g, w["shares"][0]) == _owner_of(g, action["shares"][0])
     if t == "short":
         return w.get("corporation") == action.get("corporation")
-    return True  # pass, take_loan (the loan id is ignored), payoff_loan
+    if t == "lay_tile":
+        return (
+            w.get("hex") == action.get("hex")
+            and str(w.get("tile", "")).rpartition("-")[0] == str(action.get("tile", "")).rpartition("-")[0]
+            and int(w.get("rotation", 0)) == int(action.get("rotation", 0))
+        )
+    if t == "buy_train":
+        if w.get("train") != action.get("train"):
+            return False
+        p = action["price"]
+        if r:
+            lo, hi, step = r
+            return lo <= p <= hi and (p - lo) % step == 0
+        return w["price"] == p
+    if t == "discard_train":
+        return w.get("train") == action.get("train")
+    if t == "dividend":
+        return w.get("kind") == action.get("kind")
+    if t == "merge":
+        return w.get("corporation") == action.get("corporation")
+    if t == "remove_token":
+        return w.get("city") == action.get("city") and int(w.get("slot", 0)) == int(action.get("slot", 0))
+    return True  # pass, take_loan (the loan id is ignored), payoff_loan, convert, bankrupt
 
 
 def check_game(game: dict, stats: collections.Counter, misses: list) -> None:
     def on_action(g, i, action):
         if not g.g1817_round_ported() or g.finished:
             raise Stop()
+        if action["type"] in SKIP:
+            stats[f"skipped:{action['type']}"] += 1
+            return
         moves = json.loads(g.g1817_legal_moves_json("rules"))
         n = sum(1 for m in moves if matches(g, m, action))
         stats["decisions"] += 1
         stats[f"type:{action['type']}"] += 1
         if n == 1:
             stats["matched"] += 1
+        elif n == 0 and str(action["entity"]) not in {str(m["wire"]["entity"]) for m in moves}:
+            # Ruby's step took it from an entity that is not the one acting
+            # (Acquire and PostConversion check no turn: an auction pass or
+            # bid out of turn, a post-conversion pass): replay-only
+            snap = json.loads(g.g1817_snapshot())
+            stats["out_of_turn"] += 1
+            stats[f"out_of_turn:{snap['round']}:{snap['step']}:{action['type']}"] += 1
         else:
             stats["unmatched" if n == 0 else "ambiguous"] += 1
             if len(misses) < 40:
@@ -98,18 +139,34 @@ def check_game(game: dict, stats: collections.Counter, misses: list) -> None:
             misses.append((game.get("id"), exc.step, exc.action, -1, str(exc)[:200]))
 
 
+def check_path(p: str):
+    stats: collections.Counter = collections.Counter()
+    misses: list = []
+    check_game(json.load(open(p)), stats, misses)
+    stats["games"] += 1
+    return stats, misses
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--games-dir", required=True)
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--json", help="write the counts and misses here")
     args = ap.parse_args()
-    paths = sorted(Path(args.games_dir).glob("*.json"))[: args.limit]
+    paths = [str(p) for p in sorted(Path(args.games_dir).glob("*.json"))[: args.limit]]
     stats: collections.Counter = collections.Counter()
     misses: list = []
-    for p in paths:
-        check_game(json.load(open(p)), stats, misses)
-        stats["games"] += 1
+    if args.jobs > 1:
+        import multiprocessing as mp
+
+        with mp.get_context("fork").Pool(args.jobs) as pool:
+            parts = pool.map(check_path, paths, chunksize=1)
+    else:
+        parts = [check_path(p) for p in paths]
+    for st, mi in parts:
+        stats.update(st)
+        misses.extend(mi[: max(0, 40 - len(misses))])
     for m in misses[:20]:
         print("MISS", json.dumps(m, default=str)[:400])
     print(dict(stats))
