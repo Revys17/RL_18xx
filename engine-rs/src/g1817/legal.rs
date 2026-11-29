@@ -89,6 +89,8 @@ pub fn g1817_generator_status(step: Step, action_type: &str) -> GenStatus {
         (Step::Token, "place_token" | "pass") => Generated,
         (Step::Route, "run_routes") => Generated,
         (Step::Dividend, "dividend") => Generated,
+        // (also the acting president's other crowded corporations':
+        // `g1817_discard_others`)
         (Step::DiscardTrain, "discard_train") => Generated,
         (Step::BuyTrain, "buy_train" | "pass") => Generated,
         (Step::BuyTrain, "sell_shares") => {
@@ -157,7 +159,49 @@ impl BaseGame {
             }
             _ => {}
         }
+        // While DiscardTrain blocks, Ruby also takes the acting player's
+        // other entities' moves (`g1817_discard_others`).
+        for e in self.g1817_discard_others(bi, &ent) {
+            match self.r17().kind {
+                super::RoundKind::Operating => self.g1817_gen_or_entity(bi, &e, policy, &mut cands),
+                super::RoundKind::Merger | super::RoundKind::Acquisition => {
+                    self.g1817_gen_ma(bi, &e, policy, &mut cands)
+                }
+                _ => {}
+            }
+        }
         cands.into_iter().filter(|m| self.g1817_move_applies(m)).collect()
+    }
+
+    /// While DiscardTrain blocks (`bi`) for a crowded corporation, the other
+    /// entities whose moves Ruby also takes then, among those of the same
+    /// president: Ruby's DiscardTrain takes any crowded corporation's
+    /// discard (`actions` checks `crowded_corps.include?`, not the turn),
+    /// and in the operating round the Loan step before it takes the
+    /// operating corporation's loan (it doesn't block). The operating
+    /// corporation first, then the crowded ones in Ruby's order. Those of
+    /// another president are moves out of turn, replay-only (as in Acquire
+    /// and PostConversion): the generator's moves are the acting player's.
+    pub(crate) fn g1817_discard_others(&self, bi: usize, ent: &Ent) -> Vec<Ent> {
+        if self.r17().steps[bi] != Step::DiscardTrain {
+            return Vec::new();
+        }
+        let Ent::Corp(x) = ent else { return Vec::new() };
+        let Some(q) = self.g1817_president(x) else { return Vec::new() };
+        let mut cands: Vec<String> = self.g1817_or_entity().into_iter().collect();
+        cands.extend(self.g1817_crowded_corps());
+        let mut seen: Vec<String> = vec![x.clone()];
+        let mut out = Vec::new();
+        for c in cands {
+            if seen.contains(&c) {
+                continue;
+            }
+            seen.push(c.clone());
+            if self.g1817_president(&c) == Some(q) {
+                out.push(Ent::Corp(c));
+            }
+        }
+        out
     }
 
     /// The move applies to a clone (a ranged move at both ends).

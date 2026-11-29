@@ -505,3 +505,70 @@ fn an_exported_train_stays_the_depots_and_its_rust_pays_the_inventor() {
     // the exported 2+s stay the depot's (obsolete on the 4; only a discarded obsolete train rusts)
     assert!(g.g17().exported_trains.iter().any(|t| t.name == "2+"));
 }
+
+/// `n` of the depot's trains handed to `corp` (no phase change).
+fn hand_trains(g: &mut BaseGame, corp: &str, n: u32) {
+    for _ in 0..n {
+        let t = g.depot.trains[0].clone();
+        g.g1817_remove_train(&t);
+        let mut t = t.clone();
+        t.owner = EntityId::corporation(corp);
+        let ci = g.g1817_ci(corp);
+        g.corporations[ci].trains.push(t);
+    }
+}
+
+/// The generator's moves as (entity, type).
+fn gen_moves(g: &mut BaseGame) -> Vec<(String, &'static str)> {
+    g.g1817_legal_moves_with(crate::title::CrossPlayerPolicy::RESTRICTED)
+        .into_iter()
+        .map(|m| (m.action.entity_id().to_string(), m.action.action_type()))
+        .collect()
+}
+
+#[test]
+fn discard_train_offers_the_acting_presidents_other_moves_only() {
+    // A&S operates (president 1) after its track, token, run and dividend;
+    // two other corporations are over the train limit
+    let setup = |pres: [u32; 3]| {
+        let mut g = new_game(3, 1, &[]);
+        for (corp, p) in ["A&S", "Belt", "PW"].into_iter().zip(pres) {
+            start(&mut g, corp, p);
+        }
+        g.g17m().round = super::RoundSt::new(RoundKind::Operating, 1, vec!["A&S".into(), "Belt".into(), "PW".into()]);
+        for s in [Step::Track, Step::Token, Step::Route, Step::Dividend] {
+            let i = g.r17().step_index(s).unwrap();
+            g.r17m().passed[i] = true;
+        }
+        let over = g.g1817_train_limit() + 1;
+        hand_trains(&mut g, "Belt", over);
+        hand_trains(&mut g, "PW", over);
+        g
+    };
+    let count = |m: &[(String, &str)], e: &str, t: &str| m.iter().filter(|(x, y)| x == e && *y == t).count();
+    let over = (setup([1, 1, 2]).g1817_train_limit() + 1) as usize;
+    // Belt discards first (Ruby's order). Its president also runs A&S: A&S's
+    // loan (Ruby's Loan step takes it) is offered; PW's discards are another
+    // president's, out of turn: replay-only
+    let mut g = setup([1, 1, 2]);
+    let i = g.g1817_active_step().unwrap();
+    assert_eq!(g.r17().steps[i], Step::DiscardTrain);
+    assert_eq!(g.g1817_step_current_entity(i), Some(super::Ent::Corp("Belt".into())));
+    let m = gen_moves(&mut g);
+    assert_eq!(count(&m, "Belt", "discard_train"), over);
+    assert_eq!(count(&m, "A&S", "take_loan"), 1);
+    assert_eq!(count(&m, "PW", "discard_train"), 0);
+    assert_eq!(m.len(), over + 1);
+    // ... and both engines' processing takes PW's discard out of turn
+    let pw_train = g.corporations[g.g1817_ci("PW")].trains[0].id.clone();
+    let mut c = g.clone_for_search_without_log();
+    c.g1817_process_action(&Action::DiscardTrain { entity_id: "PW".into(), train_name: pw_train }).unwrap();
+    // Belt and PW share a president who doesn't run A&S: PW's discards are
+    // offered, A&S's loan isn't
+    let mut g = setup([1, 2, 2]);
+    let m = gen_moves(&mut g);
+    assert_eq!(count(&m, "Belt", "discard_train"), over);
+    assert_eq!(count(&m, "PW", "discard_train"), over);
+    assert_eq!(count(&m, "A&S", "take_loan"), 0);
+    assert_eq!(m.len(), 2 * over);
+}

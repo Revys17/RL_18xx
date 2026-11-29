@@ -17,6 +17,10 @@
 //!   allow (an open range), only from the buyer's president's corporations
 //!   under the RESTRICTED policy.
 //! * The loans, DiscardTrain, the cash crisis's sales and bankruptcy.
+//! * While DiscardTrain blocks, also what Ruby takes then from the acting
+//!   president's other corporations: another crowded corporation's discards
+//!   and the operating corporation's loan (`g1817_discard_others`; another
+//!   president's are out of turn, replay-only).
 
 use crate::actions::{Action, DividendKind};
 use crate::entities::EntityId;
@@ -40,7 +44,7 @@ impl BaseGame {
         }
     }
 
-    fn g1817_gen_or_entity(&self, bi: usize, ent: &Ent, policy: CrossPlayerPolicy, out: &mut Vec<Move>) {
+    pub(crate) fn g1817_gen_or_entity(&self, bi: usize, ent: &Ent, policy: CrossPlayerPolicy, out: &mut Vec<Move>) {
         for i in 0..=bi {
             if !self.g1817_step_active(i) {
                 continue;
