@@ -245,6 +245,57 @@ impl BaseGame {
         }
     }
 
+    /// The legal moves (`g1817::legal`) as JSON: a list of `{"wire": <the
+    /// 18xx.games action dict>, "range": [lo, hi, step] | null}`; a ranged
+    /// move's dict holds `lo` in its `price`. `policy`: None = the title's
+    /// cross-player policy, "rules" = every move the rules allow,
+    /// "restricted" = none across players.
+    #[pyo3(signature = (policy=None))]
+    pub(crate) fn g1817_legal_moves_json(&mut self, policy: Option<&str>) -> PyResult<String> {
+        if self.g1817.is_none() {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1817-family game"));
+        }
+        let policy = match policy {
+            None | Some("title") => self.title_def().generator_cross_player(),
+            Some("rules") => crate::title::CrossPlayerPolicy::RULES,
+            Some("restricted") => crate::title::CrossPlayerPolicy::RESTRICTED,
+            Some(p) => return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown policy {p:?}"))),
+        };
+        let moves = self.g1817_legal_moves_with(policy);
+        let out: Vec<Value> = moves
+            .iter()
+            .map(|m| json!({"wire": self.g1817_move_wire(m), "range": m.price.map(|r| vec![r.lo, r.hi, r.step])}))
+            .collect();
+        Ok(Value::Array(out).to_string())
+    }
+
+    /// The generator status of (step, action type): "generated",
+    /// "replay_only: <why>" or "not_ported".
+    #[staticmethod]
+    fn g1817_generator_status(step: &str, action_type: &str) -> PyResult<String> {
+        let Some(st) = super::Step::ALL.iter().copied().find(|s| s.ruby_name() == step) else {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown step {step:?}")));
+        };
+        Ok(match super::legal::g1817_generator_status(st, action_type) {
+            super::legal::GenStatus::Generated => "generated".to_string(),
+            super::legal::GenStatus::ReplayOnly(why) => format!("replay_only: {why}"),
+            super::legal::GenStatus::NotPorted => "not_ported".to_string(),
+        })
+    }
+
+    /// Whether the live state is one where Ruby cannot go on (a dead end
+    /// the engine resolves by the printed rules): none in the stages
+    /// ported so far.
+    fn g1817_ruby_dead_end(&self) -> bool {
+        false
+    }
+
+    /// Whether the live round is one whose steps are not ported yet (the
+    /// generator's walks stop there).
+    fn g1817_round_ported(&self) -> bool {
+        self.g1817.as_ref().map_or(false, |_| matches!(self.r17().kind, super::RoundKind::Auction | super::RoundKind::Stock))
+    }
+
     /// Player value (Ruby `Player#value`) by player id.
     fn g1817_player_values(&self) -> Vec<(u32, i32)> {
         if self.g1817.is_none() {

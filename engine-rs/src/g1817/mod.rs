@@ -39,10 +39,13 @@ pub mod abilities;
 pub mod auction;
 pub mod corp;
 pub mod family;
+pub mod legal;
 pub mod market;
 pub mod py;
 pub mod shares;
 pub mod stock;
+#[cfg(test)]
+mod fuzz;
 #[cfg(test)]
 mod tests;
 
@@ -147,6 +150,29 @@ pub enum Step {
 }
 
 impl Step {
+    /// Every step class.
+    pub const ALL: [Step; 19] = [
+        Step::SelectionAuction,
+        Step::DiscardTrain,
+        Step::HomeToken,
+        Step::BuySellParShares,
+        Step::Bankrupt,
+        Step::CashCrisis,
+        Step::Loan,
+        Step::SpecialTrack,
+        Step::Assign,
+        Step::Track,
+        Step::Token,
+        Step::Route,
+        Step::Dividend,
+        Step::BuyTrain,
+        Step::ReduceTokens,
+        Step::PostConversion,
+        Step::PostConversionLoans,
+        Step::Conversion,
+        Step::Acquire,
+    ];
+
     /// The Ruby class name (`step.class.name.split('::').last`).
     pub fn ruby_name(self) -> &'static str {
         match self {
