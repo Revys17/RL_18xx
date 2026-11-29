@@ -2461,6 +2461,32 @@ u800 -> u1000 .542 +- .025, u1000 -> u1200 .612 +- .024 (4-player 2v2, fair .50)
 .659 / .697 / .731 at u800 / u1000 / u1200. Switch and rollback: `~/longrun/experiments/bots_1867u1200_20261126/switch.sh
 apply|rollback rl18xx-bot-backend[-next]` (the old command lines read from `/proc` before the switch).
 
+### 1822 bots (2026-11-28, built; not served)
+
+The same code plays 1822 seats (`TITLES`: 1822 at 2-6 players; tests `tests/agent/advisor/test_titled_1822.py` on the
+Ruby fixtures `tests/fixtures/1822/33845.json` (1822+) and `1822_game_end_stock_market.json` (1822+ with No Removals
+and Single Stack), a tiny untrained 1822 checkpoint, policy-only and searched). Differences from 1867:
+
+* **Rules and seats**: the four optional rules its PG run plays (`titles.TitleSpec.optional_rules`: 1822+, No Removals,
+  Single Stack, the multi-share tax haven) are followed as the site's `settings.optional_rules` gives them, canonical
+  (a modifier without 1822+ dropped: Ruby ignores it and the policy trained without it); any other rule is refused.
+  Engine players are 1001+ (`SEAT_ID_BASE`: the family's minors are "1".."30"); actions go to the site with user ids.
+* **Agreement**: the same player decides (`g1822_acting_player`, Ruby's `active_players`; it matched the actor of
+  every player action of three site fixtures, 596 actions) and, on a corporation's turn, the same corporation moves
+  (`round.active_entity_id_str`; a private's ability names the private in the action but the corporation in Ruby's
+  view, so only corporations are compared).
+* **Ruby's dead ends**: the generator already refuses the moves Ruby raises on; a position with no way on that Ruby
+  can't process either (`g1822_ruby_dead_end`: the tax haven as president, minor 14's London token for a broke major)
+  stops the bots with that reason. 1867's two avoidances (the MajorTrainless choice, the $5 auction keep-back) are
+  1867-only.
+* **Cross-player trades**: a chosen train purchase from another player's corporation stops the bots (the family's
+  generator falls back to Ruby's full move set where the restricted one is empty; seen in generated 1822CA positions).
+* 2 players: the network pads to 6 seats but never trained at 2 (the user: "even if its bad"); 7 needs a 7-seat model.
+
+To serve it: `--title-policy 1822=<gpg1822 learner>.pth` (optionally `--title-search 1822=generic:<critic>#score...`)
+on a deployment with this code, and the site's `BOT_TITLES` including 1822 -- once the 1822 run gives a checkpoint
+worth serving (the plan: bots only from trained models).
+
 ### Not done / open
 
 1. **Head-to-head evals of generic searches: done** (2026-11-15, next section). The search-learning generator still has
@@ -2662,6 +2688,23 @@ Deployed 2026-11-28 on both local sites' bot services (the user's OK, 2026-11-27
 advisor-20261127b (341e352, with the home-token mover fix); a searched move of the fixture game took 4.2-5.0 s on the
 service's settings (4 threads, CPU, the machine loaded). Switch / rollback (to u1200 policy-only):
 `~/longrun/experiments/bots_1867u2000search_20261127/switch.sh`.
+
+**FPU 0.2 since 2026-11-28 15:35** (both sites; the user's OK: "Let's try it. I can play one more."): the same search
+with first-play urgency 0.2 below the parent (`...#score@400/0.05:mean=0.2,dedupe,par=8,ptemp=0.5`). Why: the user
+found the searched bots much easier to beat than the earlier ones. Their games (production site, read from its
+database with the user's OK): vs u600 (games 24-33, 4 players) they won 1 of 8, vs u1200 (game 34, 3 players) and vs
+searched u2000 (game 36, 4 players) they won clearly. Game 36's swing -- the user sold out of ICR before phase 8 rusted
+its last train and a bot bought 30% more and was nationalized -- is a policy move (u600, u1200 and u2000's policies
+all buy, p .81-.97). But the search left the policy's move at 8.5% of the bots' decisions, and paired rollouts
+(40 seeds, u2000's policy in every seat after the move) of its 22 departures found its train purchases from its own
+other companies at $35-135 (policy p ~0) costing -0.03 to -0.45 placement points each: the critic overrates positions
+the policy never reaches, and with c_puct 0.05 and first-play urgency at the parent's value every move the first one
+falls short of gets tried. It is not the mover bias (the next mover is the same either way). Offline, at the 9
+departures whose rollouts were clear, FPU 0.2 avoided 4 of the 6 bad ones and kept 2 of the 3 good ones; c_puct 0.5-2
+played the policy's move at all 9. Head-to-head (2v2, FPU 0.2 vs the deployed search, 160 games) and a 1v3 of u1200
+alone vs three searched u2000 run in `~/longrun/experiments/g1867_search_1v3_20261128/` (lone u2000 vs three u1200,
+both policy-only: .378 +- .024, fair .25). Switch / rollback (to FPU at the parent):
+`~/longrun/experiments/bots_1867fpu2_20261128/switch.sh apply|rollback <unit>`.
 
 ### Cost per searched move (CPU)
 
