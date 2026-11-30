@@ -43,10 +43,16 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // The bank pool has no limit (PDF cheat sheet: "No limit to bank pool");
     // the code's MARKET_SHARE_LIMIT is 80. (The stock round stage.)
     ("unlimited_pool", false, false),
-    // Track on N18 with the Vernon River Bridge owner's permission until VR
-    // closes (PDF 12.2); the code blocks N18 outright while VR is open. (The
-    // operating round stage.)
-    ("vr_consent", false, false),
+    // Track on N18 only with the Vernon River Bridge owner's permission until
+    // VR closes (PDF 12.2). Ruby's engine never blocks N18
+    // (`blocks_hexes_consent` is not a `blocks_hexes` the tracker checks): the
+    // site's UI asks the laying player to confirm they have the owner's
+    // consent and logs it ("confirmed receiving consent from ..."), the
+    // honour system the recorded games used. This rule is the strict reading
+    // an engine can enforce without a consent dialogue: nobody but the VR
+    // owner's own companies lays on N18 while VR is open (consent assumed
+    // refused). (The operating round stage.)
+    ("vr_owner_only", false, false),
     // The Union Bank's forced train buy: the UB pays as much as it can and
     // sells shares if needed before its owner contributes (the UB card); the
     // code pools the two. (The operating round stage.)

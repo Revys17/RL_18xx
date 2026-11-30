@@ -196,3 +196,129 @@ fn bid_multiple_of_5_rule() {
         assert_eq!(g.process_action_internal(&a).is_ok(), ok);
     }
 }
+
+#[test]
+fn tiles_parse_as_their_dsl() {
+    // every tile of tiles.rb (the PEI tiles' DSL as written, the standard ones
+    // from Engine::Config::Tile): as many cities, towns and paths as the DSL
+    // has, the city slots and revenue, the label
+    let cat = crate::title::g1871::tile_catalog();
+    for (name, _count, color, dsl, _hidden) in data::TILES {
+        let t = cat.get(*name).unwrap_or_else(|| panic!("tile {name} missing"));
+        let parts: Vec<&str> = dsl.split(';').map(str::trim).collect();
+        let n = |p: &str| parts.iter().filter(|x| x.starts_with(p)).count();
+        assert_eq!(t.cities.len(), n("city="), "{name} cities");
+        assert_eq!(t.towns.len(), n("town="), "{name} towns");
+        assert_eq!(t.paths.len(), n("path="), "{name} paths");
+        assert_eq!(t.color, crate::title::g1822::color_of(color), "{name} color");
+        let label = parts.iter().find_map(|p| p.strip_prefix("label=")).map(str::to_string);
+        assert_eq!(t.label, label, "{name} label");
+        for (i, c) in t.cities.iter().enumerate() {
+            let rev = crate::g1846::dsl_revenue(dsl, "city", i, color).unwrap_or(0);
+            assert_eq!(c.revenue, rev, "{name} city {i} revenue");
+            let slots = parts.iter().filter(|x| x.starts_with("city=")).nth(i).and_then(|x| {
+                x.split(',').find_map(|kv| kv.strip_prefix("slots:")).map(|v| v.parse::<u8>().unwrap())
+            });
+            assert_eq!(c.slots, slots.unwrap_or(1), "{name} city {i} slots");
+        }
+    }
+    // the custom PEI tiles: 16, the gray CX of Charlottetown among them
+    assert_eq!(data::TILES.iter().filter(|t| t.0.starts_with("PEI")).count(), 16);
+    assert_eq!(cat["PEI15"].label.as_deref(), Some("CX"));
+}
+
+#[test]
+fn the_map_holds_rubys_double_towns() {
+    // the ten double-town hexes of map.rb ("town=revenue:0;town=revenue:0")
+    let g = game(3, 1, &[]);
+    let doubles: Vec<String> =
+        g.hexes.iter().filter(|h| h.tile.towns.len() == 2).map(|h| h.id.clone()).collect();
+    let mut want: Vec<String> = data::HEX_DSL
+        .iter()
+        .filter(|(_, dsl, _)| dsl.matches("town=").count() == 2)
+        .map(|(c, _, _)| c.to_string())
+        .collect();
+    let mut got = doubles;
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(want.len(), 10);
+}
+
+#[test]
+fn forced_buy_ties_code_and_pdf() {
+    // seat 3 offers; seats 4 and 1 bid (both pass); seat 2 receives and can't
+    // pay: the richest buys. Seats 1 and 4 tie: Ruby's `max_by(&:cash)` takes
+    // seat 1 (seat order), the printed rules from the auctioneer (3, 4, 1, 2)
+    // take seat 4.
+    for (rules, want) in [(&[][..], 1u32), (&["pdf_forced_buy_ties_from_auctioneer"][..], 4u32)] {
+        let mut g = game(4, 4242, rules);
+        g.r71m().entity_index = 2;
+        let c = g.g71().unsold[&3][0].clone();
+        let v = g.g1871_company_value(&c);
+        for (p, cash) in [(1u32, v + 50), (2, 0), (3, 0), (4, v + 50)] {
+            g.g1871_player_mut(p).cash = cash;
+        }
+        g.process_action_internal(&Action::Offer { entity_id: "3".into(), company_sym: c.clone() }).unwrap();
+        assert_eq!(cur(&g), 4);
+        g.process_action_internal(&Action::Pass { entity_id: "4".into() }).unwrap();
+        g.process_action_internal(&Action::Pass { entity_id: "1".into() }).unwrap();
+        let owner = g.companies[g.g1871_co_idx(&c).unwrap()].owner.player_id();
+        assert_eq!(owner, Some(want), "{rules:?}");
+        assert!(g.r71().auction.auctioning.as_deref() != Some(c.as_str()));
+    }
+}
+
+#[test]
+fn nobody_can_pay_the_privates_pay_out() {
+    // every player below the face value: the privates in players' hands pay
+    // (the King's Mail left out) until the richest can buy
+    let mut g = game(3, 99, &[]);
+    // give seat 2 a paying private first, then make everyone poor
+    let p = cur(&g);
+    let c0 = g.g71().unsold[&p][0].clone();
+    g.process_action_internal(&Action::Offer { entity_id: p.to_string(), company_sym: c0.clone() }).unwrap();
+    while g.r71().auction.auctioning.is_some() {
+        let q = cur(&g);
+        g.process_action_internal(&Action::Pass { entity_id: q.to_string() }).unwrap();
+    }
+    let next = cur(&g);
+    let c = g.g71().unsold[&next][0].clone();
+    let v = g.g1871_company_value(&c);
+    let revenue: i32 = g.companies.iter().filter(|x| x.owner.is_player()).map(|x| x.revenue).sum();
+    if revenue == 0 || v == 0 {
+        return; // nothing pays: this seed's first sale was a P company or the UB
+    }
+    for pl in [1u32, 2, 3] {
+        g.g1871_player_mut(pl).cash = 0;
+    }
+    let before_bank = g.bank.cash;
+    g.process_action_internal(&Action::Offer { entity_id: next.to_string(), company_sym: c.clone() }).unwrap();
+    // both bidders auto-pass (no cash), the receiver can't pay: payouts
+    let owner = g.companies[g.g1871_co_idx(&c).unwrap()].owner.player_id();
+    assert!(owner.is_some(), "the forced company was bought");
+    assert!(g.bank.cash < before_bank + v, "the bank paid privates out");
+}
+
+#[test]
+fn first_sr_ties_code_and_pdf() {
+    // equal cash after the auction: Ruby's order keeps the seats (seat 1
+    // first); the variant reads "the auctioneer" as the last item's and starts
+    // there (seat 3: 3, 4, 1, 2)
+    for (rules, want) in [(&[][..], vec![1u32, 2, 3, 4]), (&["pdf_first_sr_ties_from_last_auctioneer"][..], vec![3, 4, 1, 2])] {
+        let mut g = game(4, 8, rules);
+        for p in 1..=4u32 {
+            g.g1871_player_mut(p).cash = 100;
+        }
+        g.r71m().auction.last_auctioneer = Some(3);
+        g.g1871_reorder_players_after_auction();
+        assert_eq!(g.players.iter().map(|p| p.id).collect::<Vec<_>>(), want, "{rules:?}");
+    }
+    // least cash first whatever the rule
+    let mut g = game(3, 8, &["pdf_first_sr_ties_from_last_auctioneer"]);
+    for (p, c) in [(1u32, 300), (2, 100), (3, 200)] {
+        g.g1871_player_mut(p).cash = c;
+    }
+    g.g1871_reorder_players_after_auction();
+    assert_eq!(g.players.iter().map(|p| p.id).collect::<Vec<_>>(), vec![2, 3, 1]);
+}
