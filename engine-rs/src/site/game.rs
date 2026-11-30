@@ -179,6 +179,8 @@ pub struct SiteGame {
     pub g1822: super::g1822::Records,
     /// 1817's (`g1817::Records`)
     pub g1817: super::g1817::Records,
+    /// 1846's (`g1846::Records`)
+    pub g1846: super::g1846::Records,
 }
 
 impl Clone for SiteGame {
@@ -230,6 +232,7 @@ impl Clone for SiteGame {
             seat_offset: self.seat_offset,
             g1822: self.g1822.clone(),
             g1817: self.g1817.clone(),
+            g1846: self.g1846.clone(),
         }
     }
 }
@@ -291,10 +294,20 @@ impl SiteGame {
         let family = super::g1822::TITLES.contains(&title);
         // 1817 (docs/SITE_ENGINE_RS_1817.md): 3-6 players on the site (the engine plays Ruby's 3-12), Ruby's seed
         let is_1817 = super::g1817::TITLES.contains(&title);
+        // 1846 (docs/SITE_ENGINE_RS_1846.md): base 1846, 3-5 players, `first_ed` or `second_ed_co` (not both), Ruby's
+        // seed (the deck's shuffle, the removals, the draft's redraws)
+        let is_1846 = super::g1846::TITLES.contains(&title);
+        if is_1846 {
+            if let Some(why) = super::g1846::table_problem(players.len(), &rules) {
+                return Err(unsupported(why));
+            }
+        }
         let (lo, hi) = if family {
             (2, 7)
         } else if is_1817 {
             super::g1817::PLAYERS
+        } else if is_1846 {
+            super::g1846::PLAYERS
         } else {
             (2, 6)
         };
@@ -304,7 +317,7 @@ impl SiteGame {
         let seat_offset = if family { super::g1822::SEAT_BASE } else { 0 };
         let ids: Vec<u32> = players.iter().map(|p| p.0 + seat_offset).collect();
         let names: HashMap<u32, String> = players.iter().map(|p| (p.0 + seat_offset, p.1.clone())).collect();
-        let mut game = if family || is_1817 {
+        let mut game = if family || is_1817 || is_1846 {
             // Ruby `initialize_seed`: settings.seed, else the id's first digit run (the company stacks' shuffle; 1817's
             // volatility draws)
             BaseGame::build_seeded(title, ids, names, rules, Some(super::g1822::ruby_seed(data)))
@@ -313,7 +326,7 @@ impl SiteGame {
         };
         game.site_rules = true;
         game.site = Some(Box::default());
-        let supply = if family || is_1817 {
+        let supply = if family || is_1817 || is_1846 {
             // the 1822 and 1817 engines keep Ruby's tile supply themselves (`G1822State::tile_supply_tail`,
             // `g1817_supply_instance`)
             TileSupply::new(&[])
@@ -384,6 +397,7 @@ impl SiteGame {
             seat_offset,
             g1822: Default::default(),
             g1817: Default::default(),
+            g1846: Default::default(),
         };
         g.log_start();
         g.start_log = g.take_log();
@@ -529,6 +543,17 @@ impl SiteGame {
                     e.values = values;
                 }
             }
+            if self.game.g1846.is_some() {
+                // (end_game!'s store_player_info: 1846's round, its number, 1846's player values)
+                let r = self.game.r46();
+                let (short, num) = (super::g1846::short_of(r.kind), if r.kind == crate::g1846::RoundKind::Operating { r.round_num.max(1) } else { 1 });
+                let values: Vec<(u32, i32)> = self.game.players.iter().map(|p| (p.id, self.game.g1846_player_value(p.id))).collect();
+                if let Some(e) = self.game.site.as_mut().and_then(|r| r.player_history.last_mut()) {
+                    e.round = short.to_string();
+                    e.round_num = num;
+                    e.values = values;
+                }
+            }
             self.log_game_over();
             return Ok(());
         }
@@ -537,6 +562,8 @@ impl SiteGame {
                 super::g1822::price_routes(self, a)
             } else if self.game.g1817.is_some() {
                 super::g1817::price_routes(self, a)
+            } else if self.game.g1846.is_some() {
+                super::g1846::price_routes(self, a)
             } else if self.game.title == "1867" {
                 super::g1867::price_routes(self, a).unwrap_or_default()
             } else {
@@ -581,6 +608,9 @@ impl SiteGame {
         }
         if self.game.g1817.is_some() {
             return super::g1817::apply::apply_engine(self, a);
+        }
+        if self.game.g1846.is_some() {
+            return super::g1846::apply::apply_engine(self, a);
         }
         let t = atype(a).to_string();
         let translated = if self.swapped.is_empty() { a.clone() } else { swap_city_refs(a, &self.swapped) };
@@ -1070,6 +1100,8 @@ impl SiteGame {
             super::g1822::log::start(self)
         } else if self.game.g1817.is_some() {
             super::g1817::log::start(self)
+        } else if self.game.g1846.is_some() {
+            super::g1846::log::start(self)
         } else {
             super::log::start(self)
         };
@@ -1130,6 +1162,9 @@ impl SiteGame {
         } else if self.game.g1817.is_some() {
             // Ruby `@game_end_reason` (G1817's GAME_END_CHECK: bankrupt, final_phase; the round loop's dnf)
             Some(super::g1817::end_reason(&self.game))
+        } else if self.game.g1846.is_some() {
+            // Ruby `@game_end_reason` (G1846's GAME_END_CHECK: bankrupt, bank, all_closed; the round loop's dnf)
+            Some(super::g1846::end_reason(&self.game))
         } else if self.game.title == "1867" {
             // Ruby game_end_check over GAME_END_CHECK {bank: :current_or, final_phase: :one_more_full_or_set}: the
             // latched trigger whose timing comes first in GAME_END_TIMING_PRIORITY (1867: the final phase's)

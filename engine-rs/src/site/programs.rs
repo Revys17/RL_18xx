@@ -66,6 +66,12 @@ impl StockHistory {
 
 /// The stock round's turn order and whose turn it is (Ruby's `@entities`, `@entity_index`), with the round's turn.
 pub fn stock_turn(g: &SiteGame) -> Option<(u32, Vec<u32>, usize)> {
+    if g.game.g1846.is_some() {
+        // 1846's own step machine: its stock round's players in turn order (the draft is no stock round)
+        let r = g.game.r46();
+        return (r.kind == crate::g1846::RoundKind::Stock)
+            .then(|| (g.game.turn, r.entities.iter().filter_map(|p| p.parse::<u32>().ok()).map(|p| g.site_id(p)).collect(), r.entity_index));
+    }
     if g.game.g1817.is_some() {
         // 1817's own step machine: its stock round's players in turn order
         let r = g.game.r17();
@@ -218,6 +224,9 @@ fn owner(g: &SiteGame, corp: &str) -> Option<u32> {
     if g.game.g1817.is_some() {
         return g.game.g1817_president(corp).map(|p| g.site_id(p));
     }
+    if g.game.g1846.is_some() {
+        return super::g1846::corp_owner(&g.game, corp).map(|p| g.site_id(p));
+    }
     if g.game.g1822.is_some() {
         g.game.g1822_corp_president(corp).map(|p| g.site_id(p))
     } else if g.game.title == "1867" {
@@ -230,6 +239,9 @@ fn owner(g: &SiteGame, corp: &str) -> Option<u32> {
 fn percent_of(g: &SiteGame, holder: &crate::entities::EntityId, corp: &str) -> i32 {
     if g.game.g1817.is_some() {
         return g.game.g1817_percent_of(holder, corp);
+    }
+    if g.game.g1846.is_some() {
+        return g.game.g1846_percent_of(holder, corp);
     }
     g.game.corp_idx.get(corp).map_or(0, |&ci| g.game.corporations[ci].percent_owned_by(holder) as i32)
 }
@@ -245,6 +257,10 @@ fn sale_timing(g: &SiteGame, corp: &str) -> bool {
     if g.game.g1817.is_some() {
         // G1817 SELL_AFTER :after_sr_floated: in a stock round, `corporation.operated?`
         return g.game.g17().corps.get(corp).is_some_and(|c| c.operated);
+    }
+    if g.game.g1846.is_some() {
+        // G1846 SELL_AFTER :p_any_operate: `corporation.operated?` (or the president: `shenanigan`'s own check)
+        return g.game.g46().corps.get(corp).is_some_and(|c| c.operated);
     }
     if g.game.g1822.is_some() {
         // G1822 SELL_AFTER :full_or_turn: in a stock round, `corporation.operated?`
@@ -271,7 +287,9 @@ fn shenanigan(g: &SiteGame, me: u32, other: u32, item: &HistItem, corp: &str, sh
         return Some("Short bought".into());
     }
     match item.kind.as_str() {
-        "par" => (corp_buying.is_none() || sale_timing(g, corp)).then(|| format!("Corporation {corp} parred")),
+        // (1846's :p_any_operate: the president may sell before it operates)
+        "par" => (corp_buying.is_none() || sale_timing(g, corp) || (g.game.g1846.is_some() && owner(g, corp) == Some(me)))
+            .then(|| format!("Corporation {corp} parred")),
         "buy_shares" => {
             if item.entity == corp {
                 return Some(format!("{corp} redeemed a share."));
@@ -297,6 +315,10 @@ fn shenanigan(g: &SiteGame, me: u32, other: u32, item: &HistItem, corp: &str, sh
             // (1817: its own certificates, shorts among them: `shares_for_corporation`)
             let bigger = if g.game.g1817.is_some() {
                 let st = g.game.g17();
+                st.shares.of_corp(corp).into_iter().map(|i| &st.shares.all[i]).filter(|x| x.percent > pct && (x.owner != me_e || owner(g, corp) != Some(me))).map(|x| x.percent).max()
+            } else if g.game.g1846.is_some() {
+                // (1846: its own share pool)
+                let st = g.game.g46();
                 st.shares.of_corp(corp).into_iter().map(|i| &st.shares.all[i]).filter(|x| x.percent > pct && (x.owner != me_e || owner(g, corp) != Some(me))).map(|x| x.percent).max()
             } else {
                 c.shares.iter().filter(|x| (x.percent as i32) > pct && (x.owner != me_e || owner(g, corp) != Some(me))).map(|x| x.percent as i32).max()
@@ -375,6 +397,16 @@ pub fn should_stop_1822(g: &mut SiteGame, me: u32, share: Option<&(String, u32)>
 /// history since the player's program was enabled.
 pub fn should_stop_1817(g: &mut SiteGame, me: u32, share: Option<&(String, u32)>) -> Option<String> {
     if g.game.g1817_must_sell(g.seat(me)) {
+        return Some(format!("{} must sell shares", player_name(g, me)));
+    }
+    let meta = g.program_meta.get(&me).cloned().unwrap_or((None, 0));
+    should_stop(g, me, &meta, share, &[])
+}
+
+/// `should_stop_applying_program` for 1846's stock round (`g1846::autos`): `must_sell?` (the engine's), then the
+/// history since the player's program was enabled.
+pub fn should_stop_1846(g: &mut SiteGame, me: u32, share: Option<&(String, u32)>) -> Option<String> {
+    if g.game.g1846_must_sell(g.seat(me)) {
         return Some(format!("{} must sell shares", player_name(g, me)));
     }
     let meta = g.program_meta.get(&me).cloned().unwrap_or((None, 0));
@@ -574,6 +606,9 @@ pub fn auto_actions(g: &mut SiteGame, now: i64) -> Vec<Value> {
     }
     if g.game.g1817.is_some() {
         return super::g1817::autos::auto_actions(g, now);
+    }
+    if g.game.g1846.is_some() {
+        return super::g1846::autos::auto_actions(g, now);
     }
     if g.game.title == "1867" {
         use crate::steps::{StepEntity, StepKind};
