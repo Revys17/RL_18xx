@@ -33,6 +33,9 @@ pub struct Bundle {
     /// The certificates' indices (Ruby id `"<corp>_<index>"`).
     pub shares: Vec<u32>,
     pub percent: i32,
+    /// Ruby `bundle.share_price` (an issue's or a redemption's price per
+    /// share; None: the market price).
+    pub share_price: Option<i32>,
 }
 
 impl BaseGame {
@@ -179,6 +182,16 @@ impl BaseGame {
         (price as f64 * (percent as f64 / sp as f64)).ceil() as i32
     }
 
+    /// Ruby `ShareBundle#price` with the bundle's own `share_price`.
+    pub(crate) fn g1846_bundle_price_b(&self, b: &Bundle) -> i32 {
+        let Some(sp_price) = b.share_price else { return self.g1846_bundle_price(&b.corp, b.percent) };
+        let sp = self.g46().shares.share_percent(&b.corp);
+        if sp == 0 {
+            return 0;
+        }
+        (sp_price as f64 * (b.percent as f64 / sp as f64)).ceil() as i32
+    }
+
     pub(crate) fn g1846_bundle_owner(&self, b: &Bundle) -> EntityId {
         b.shares.first().and_then(|&i| self.g1846_share(&b.corp, i)).map_or_else(EntityId::none, |s| s.owner.clone())
     }
@@ -215,7 +228,7 @@ impl BaseGame {
             owner = Some(s.owner.clone());
             shares.push(i as u32);
         }
-        let mut b = Bundle { corp: corp.to_string(), shares, percent: 0 };
+        let mut b = Bundle { corp: corp.to_string(), shares, percent: 0, share_price: None };
         b.percent = percent.unwrap_or_else(|| self.g1846_bundle_sum(&b));
         Ok(b)
     }
@@ -268,7 +281,7 @@ impl BaseGame {
         for &(_, pct, _, i) in &shares {
             acc.push(i);
             percent += pct;
-            out.push(Bundle { corp: corp.to_string(), shares: acc.clone(), percent });
+            out.push(Bundle { corp: corp.to_string(), shares: acc.clone(), percent, share_price: None });
         }
         if shares.last().map_or(false, |s| s.0) {
             // partial_bundles_for_presidents_share
@@ -276,7 +289,7 @@ impl BaseGame {
             let difference = self.g46().shares.presidents_percent(corp) - normal;
             if normal > 0 {
                 for n in 1..=(difference / normal) {
-                    out.push(Bundle { corp: corp.to_string(), shares: acc.clone(), percent: percent - normal * n });
+                    out.push(Bundle { corp: corp.to_string(), shares: acc.clone(), percent: percent - normal * n, share_price: None });
                 }
             }
         }
@@ -481,7 +494,7 @@ impl BaseGame {
                 c.ipoed = true;
             }
         }
-        let price = self.g1846_bundle_price(&corp, b.percent);
+        let price = self.g1846_bundle_price_b(b);
         let receiver = if owner.is_corporation() { owner.clone() } else { EntityId::bank() };
         let spender = if buyer.is_market() { EntityId::bank() } else { buyer.clone() };
         let money = if price == 0 { None } else { Some((spender, receiver, price)) };
@@ -494,7 +507,7 @@ impl BaseGame {
     /// the shares go to the pool (SOLD_SHARES_DESTINATION :bank).
     pub(crate) fn g1846_pool_sell_shares(&mut self, b: &Bundle, allow_president_change: bool) -> Result<(), GameError> {
         let seller = self.g1846_bundle_owner(b);
-        let price = self.g1846_bundle_price(&b.corp, b.percent);
+        let price = self.g1846_bundle_price_b(b);
         self.g1846_transfer_shares(b, &EntityId::market(), Some((EntityId::bank(), seller, price)), allow_president_change)
     }
 
@@ -527,13 +540,19 @@ impl BaseGame {
     /// Game::Base#close_corporations_in_close_cell!: every corporation in
     /// play on the `0c` cell closes. Returns whether any closed.
     pub(crate) fn g1846_close_corporations_in_close_cell(&mut self) -> bool {
+        if self.g46().closing {
+            return false;
+        }
+        self.g46m().closing = true;
         let mut any = false;
         loop {
             let next = self.g46().corporations.iter().find(|c| self.g1846_cell(c).map_or(false, |cell| cell.close())).cloned();
-            let Some(corp) = next else { return any };
+            let Some(corp) = next else { break };
             self.g1846_close_corporation(&corp);
             any = true;
         }
+        self.g46m().closing = false;
+        any
     }
 
     /// Game::Base#close_corporation for a corporation or a minor: its tokens
@@ -587,6 +606,13 @@ impl BaseGame {
         for c in owned {
             self.g1846_close_company(&c);
         }
+        self.g46m().corp_companies.remove(corp);
+        // `@round.force_next_entity! if @round.current_entity == corporation`
+        if self.r46().kind == super::RoundKind::Operating
+            && self.g1846_game_current_entity() == Some(super::Ent::Corp(corp.to_string()))
+        {
+            self.g1846_or_force_next_entity();
+        }
         let is_minor = self.g46().minors.iter().any(|m| m == corp);
         if !is_minor {
             // share_holders.keys.each { shares_by_corporation.delete }: the
@@ -614,5 +640,14 @@ impl BaseGame {
         }
         self.cert_limit = self.g1846_init_cert_limit();
         self.clear_graph_cache();
+        // (no Graph#clear: Ruby's close_corporation removes the tokens without
+        // one, so every corporation's kept compute and `can_token?` answer
+        // stay as they were until the next lay, token or minor purchase —
+        // found by the wire fuzz: a lay and a token Ruby refused)
+        // close_corporations_in_close_cell! (re-entrant: the outer loop
+        // closes the rest)
+        if !self.g46().closing {
+            self.g1846_close_corporations_in_close_cell();
+        }
     }
 }

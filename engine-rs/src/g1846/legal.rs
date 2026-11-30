@@ -254,13 +254,13 @@ impl BaseGame {
             }
             if s.president {
                 if holder.is_market() && self.g1846_receivership(corp) {
-                    out.push(Bundle { corp: corp.to_string(), shares: vec![i], percent: s.percent });
+                    out.push(Bundle { corp: corp.to_string(), shares: vec![i], percent: s.percent, share_price: None });
                 }
                 continue;
             }
             if !plain {
                 plain = true;
-                out.push(Bundle { corp: corp.to_string(), shares: vec![i], percent: s.percent });
+                out.push(Bundle { corp: corp.to_string(), shares: vec![i], percent: s.percent, share_price: None });
             }
         }
         out

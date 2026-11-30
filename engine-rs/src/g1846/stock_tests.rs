@@ -257,7 +257,7 @@ fn r17_the_receivership_buy_with_one_share_held() {
     // a player without a share cannot buy it
     give_cash(&mut g, 3, 600);
     turn_of(&mut g, 3);
-    assert!(!g.g1846_can_buy(3, &Bundle { corp: corp.clone(), shares: vec![0], percent: 20 }));
+    assert!(!g.g1846_can_buy(3, &Bundle { corp: corp.clone(), shares: vec![0], percent: 20, share_price: None }));
     // P2 (10%) buys it as the site sends it (20%), charged as one share
     turn_of(&mut g, 2);
     let cash = g.g1846_player_cash(2);

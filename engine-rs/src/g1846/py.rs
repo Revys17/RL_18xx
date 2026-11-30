@@ -251,6 +251,18 @@ impl BaseGame {
             "market": market,
             "par_prices": par_prices,
             "depot": self.depot.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            // Ruby's `upcoming.first(3)` + the discards ("d:<id>")
+            "depot_head": self.depot.trains.iter().take(3).map(|t| t.id.clone())
+                .chain(self.depot.discarded.iter().map(|t| format!("d:{}", t.id))).collect::<Vec<_>>(),
+            // the laid tiles ("<name>@<rotation>") and the assignments (hexes',
+            // and "corp:<sym>" for corporations' and minors')
+            "tiles": self.hexes.iter().filter(|h| super::track::tile_laid(&h.tile))
+                .map(|h| (h.id.clone(), json!(format!("{}@{}", h.tile.name, h.tile.rotation)))).collect::<Map<String, Value>>(),
+            "assigned": st.hex_assign.iter().filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| { let mut v = v.clone(); v.sort(); (k.clone(), json!(v)) })
+                .chain(st.corp_assign.iter().filter(|(k, v)| !v.is_empty() && (st.corporations.contains(k) || st.minors.contains(k)))
+                    .map(|(k, v)| { let mut v = v.clone(); v.sort(); (format!("corp:{k}"), json!(v)) }))
+                .collect::<Map<String, Value>>(),
             "unbuyable_trains": st.unbuyable_trains,
             "city_tokens": Value::Object(city_tokens),
             "reservations": Value::Object(reservations),
@@ -298,7 +310,13 @@ impl BaseGame {
                 cs.and_then(|o| o.player_id())
                     .or_else(|| self.corp_idx.get(&c).and_then(|&i| self.corporations[i].owner_id.player_id()))
             }
-            Ent::Company(c) => self.g1846_co_idx(&c).and_then(|i| self.companies[i].owner.player_id()),
+            // a company's owner, or its corporation's president (a pair of
+            // company lays); None for a receivership corporation (any player
+            // may post its run; the site posts the router's)
+            Ent::Company(c) => self.g1846_co_idx(&c).and_then(|i| {
+                let o = &self.companies[i].owner;
+                o.player_id().or_else(|| o.corp_sym().and_then(|corp| self.g1846_corp_owner(corp).player_id()))
+            }),
         }
     }
 
@@ -363,6 +381,50 @@ impl BaseGame {
     /// refused (and never generated), so it never gets here.
     fn g1846_ruby_dead_end(&self) -> Option<String> {
         self.g1846.as_ref()?.ruby_dead_end.clone()
+    }
+
+    /// The router's best run for `corp` (a corporation or a minor): (its
+    /// revenue, the routes as JSON with their revenues, whether it is proven
+    /// best).
+    fn g1846_router_best(&self, corp: &str) -> PyResult<(i32, String, bool)> {
+        if self.g1846.is_none() || !self.corp_idx.contains_key(corp) {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1846 corporation"));
+        }
+        let run = self.g1846_auto_routes(corp);
+        let routes: Vec<Value> = run
+            .routes
+            .iter()
+            .map(|r| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "nodes": r.nodes, "revenue": r.revenue}))
+            .collect();
+        Ok((run.revenue, Value::Array(routes).to_string(), run.exact))
+    }
+
+    /// The engine's price of recorded routes (their `revenue` ignored):
+    /// Ruby's `Route#revenue` from the `connections`, per route.
+    fn g1846_price_routes(&self, corp: &str, routes_json: &str) -> PyResult<Vec<i32>> {
+        if self.g1846.is_none() || !self.corp_idx.contains_key(corp) {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1846 corporation"));
+        }
+        let v: Value = serde_json::from_str(routes_json)
+            .map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(format!("bad routes json: {e}")))?;
+        let strs = |x: &Value| -> Vec<String> {
+            x.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        let routes: Vec<crate::actions::RouteData> = v
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|r| crate::actions::RouteData {
+                        train_name: r["train"].as_str().unwrap_or("").to_string(),
+                        hexes: strs(&r["hexes"]),
+                        revenue: None,
+                        connections: r["connections"].as_array().map(|c| c.iter().map(strs).collect()).unwrap_or_default(),
+                        nodes: strs(&r["nodes"]),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        super::route::price_recorded(self, corp, &routes).map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(e.message))
     }
 
     /// Player value (Ruby `Player#value`) by player id.

@@ -40,22 +40,29 @@
 //! their Ruby action lists and refuse to process ("not ported yet") until
 //! their stage lands.
 
+pub mod abil;
 pub mod abilities;
 pub mod corp;
 pub mod draft;
 pub mod family;
 #[cfg(test)]
 mod fuzz;
+pub mod graph;
 pub mod legal;
 pub mod market;
 #[cfg(test)]
 mod neutrality;
+pub mod operating;
 pub mod py;
+pub mod route;
 pub mod shares;
 pub mod stock;
 #[cfg(test)]
 mod stock_tests;
+pub mod tile_rules;
 pub mod tokens;
+pub mod track;
+pub mod trains;
 #[cfg(test)]
 mod tests;
 
@@ -178,27 +185,6 @@ impl Step {
             Step::BuyTrain => "BuyTrain",
         }
     }
-
-    /// The Ruby action types the step processes (its ACTIONS lists), for the
-    /// steps not ported yet: they block where Ruby's would and refuse to
-    /// process.
-    fn declared_actions(self) -> &'static [&'static str] {
-        match self {
-            Step::DraftDistribution => &["bid", "pass"],
-            Step::DiscardTrain => &["discard_train"],
-            Step::Assign => &["assign"],
-            Step::BuySellParShares => &["buy_shares", "par", "sell_shares", "pass"],
-            Step::Bankrupt => &["bankrupt"],
-            Step::SpecialToken => &["place_token"],
-            Step::SpecialTrack => &["lay_tile"],
-            Step::BuyCompany | Step::BuyCompanyBlocks => &["buy_company", "pass"],
-            Step::IssueShares => &["buy_shares", "sell_shares", "pass"],
-            Step::TrackAndToken => &["lay_tile", "place_token", "pass"],
-            Step::Route => &["run_routes"],
-            Step::Dividend => &["dividend"],
-            Step::BuyTrain => &["buy_train", "sell_shares", "pass"],
-        }
-    }
 }
 
 /// The step lists (game.rb `init_round`, `stock_round`, `operating_round`).
@@ -264,11 +250,46 @@ pub struct RoundSt {
     /// BuySellParShares' round state.
     #[serde(default)]
     pub stock: StockSt,
-    /// The Steamboat's OR-start assignment is settled for this operating
-    /// round (its `count_per_or` abilities used: the operating round's
-    /// stage sets it).
+    /// The operating round's state (Round::Operating and its steps).
     #[serde(default)]
-    pub steamboat_done: bool,
+    pub oper: operating::OperSt,
+    /// Ruby `@round.at_start` (true from the round's setup until its first
+    /// action is processed).
+    #[serde(default)]
+    pub at_start: bool,
+    /// Ruby `@active_step` (the round's memo: `@active_step ||=`, cleared by
+    /// `clear_cache!`).
+    #[serde(skip)]
+    pub memo: StepMemo,
+}
+
+/// Ruby's memoized `Round#active_step` (`@active_step ||= ...`, cleared by
+/// `clear_cache!`): set by the first `active_step` after a clear, kept while
+/// it is a step (a nil answer is recomputed), so a later read can answer a
+/// step that no longer blocks — Ruby's behaviour, which the replay follows.
+/// Interior mutability: Ruby sets it from readers.
+#[derive(Debug, Default)]
+pub struct StepMemo(std::sync::atomic::AtomicI64);
+
+impl StepMemo {
+    const UNSET: i64 = 0;
+    fn get(&self) -> Option<usize> {
+        let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        if v > 0 {
+            Some((v - 1) as usize)
+        } else {
+            None
+        }
+    }
+    fn set(&self, i: Option<usize>) {
+        self.0.store(i.map_or(Self::UNSET, |i| i as i64 + 1), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for StepMemo {
+    fn clone(&self) -> Self {
+        StepMemo(std::sync::atomic::AtomicI64::new(self.0.load(std::sync::atomic::Ordering::Relaxed)))
+    }
 }
 
 impl RoundSt {
@@ -287,7 +308,9 @@ impl RoundSt {
             pass_order: Vec::new(),
             draft: DraftSt::default(),
             stock: StockSt::default(),
-            steamboat_done: false,
+            oper: operating::OperSt::default(),
+            at_start: false,
+            memo: StepMemo::default(),
         }
     }
 
@@ -382,6 +405,51 @@ pub struct G1846State {
     /// what happened, at which move.
     #[serde(default)]
     pub ruby_dead_end: Option<String>,
+    /// The abilities' run-time state (`abil.rs`), by "owner#index".
+    #[serde(default)]
+    pub abil: BTreeMap<String, abil::AbilRt>,
+    /// `Corporation#companies` (purchase order).
+    #[serde(default)]
+    pub corp_companies: BTreeMap<String, Vec<String>>,
+    /// `hex.assignments` / `corporation.assignments` (company ids, insertion
+    /// order).
+    #[serde(default)]
+    pub hex_assign: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub corp_assign: BTreeMap<String, Vec<String>>,
+    /// The tiles' borders with a cost still standing (`tile.borders`, moved
+    /// to each laid tile; a border paid for is deleted on both sides):
+    /// (edge, type, cost) per hex.
+    #[serde(default)]
+    pub borders: BTreeMap<String, Vec<(u8, String, i32)>>,
+    /// Instances created of each unlimited tile beyond the first
+    /// (`add_extra_tile`).
+    #[serde(default)]
+    pub tile_extra: BTreeMap<String, u32>,
+    /// The trains Ruby marks `obsolete`.
+    #[serde(default)]
+    pub obsolete_trains: Vec<String>,
+    /// G1846 `@last_action` (what the forfeit rule reads).
+    #[serde(default)]
+    pub last_action: Option<operating::LastAction>,
+    /// G1846's Little Miami ivars.
+    #[serde(default)]
+    pub lm: operating::LmSt,
+    /// The raw fields of the action being processed (`operating::Pending`).
+    #[serde(default)]
+    pub pending: Option<operating::Pending>,
+    /// Ruby's Graph caches (`graph.rs`): `can_token?`'s `@tokens`,
+    /// `route_info`'s `@routes`, the last full compute per corporation.
+    #[serde(skip)]
+    pub rb_tokens: graph::Memo46,
+    #[serde(skip)]
+    pub rb_routes: graph::Memo46,
+    #[serde(skip)]
+    pub rb_graphs: graph::GraphMemo,
+    /// `@corporations_are_closing` (close_corporations_in_close_cell!'s
+    /// re-entry guard).
+    #[serde(default)]
+    pub closing: bool,
     /// The live round.
     pub round: RoundSt,
 }
@@ -475,9 +543,21 @@ impl BaseGame {
     /// list, no owner.
     pub(crate) fn g1846_close_company(&mut self, sym: &str) {
         if let Some(i) = self.g1846_co_idx(sym) {
+            // `all_abilities.dup.each { remove_ability }`: the reservations'
+            // teardown frees their slots (C&WI's in Chicago)
+            if !self.companies[i].closed {
+                for a in self.g1846_own_abilities(sym, true) {
+                    self.g1846_remove_ability(&a);
+                }
+            }
             if let Some(pid) = self.companies[i].owner.player_id() {
                 if let Some(v) = self.g46m().player_companies.get_mut(&pid) {
                     v.retain(|c| c != sym);
+                }
+            }
+            if let Some(c) = self.companies[i].owner.corp_sym().map(str::to_string) {
+                if let Some(v) = self.g46m().corp_companies.get_mut(&c) {
+                    v.retain(|x| x != sym);
                 }
             }
             self.companies[i].closed = true;
@@ -624,6 +704,25 @@ impl BaseGame {
             }
         }
 
+        // The preprinted borders with a cost (`border=edge:,type:,cost:`;
+        // Tile#borders, which Hex#lay moves to each new tile).
+        let mut borders: BTreeMap<String, Vec<(u8, String, i32)>> = BTreeMap::new();
+        for (coord, dsl, _) in fam.hex_dsl_all {
+            for part in dsl.split(';').map(str::trim) {
+                let Some(attrs) = part.strip_prefix("border=") else { continue };
+                let (mut edge, mut kind, mut cost) = (0u8, String::new(), 0i32);
+                for kv in attrs.split(',') {
+                    let (k, v) = kv.split_once(':').unwrap_or((kv, ""));
+                    match k.trim() {
+                        "edge" => edge = v.trim().parse().unwrap_or(0),
+                        "type" => kind = v.trim().to_string(),
+                        "cost" => cost = v.trim().parse().unwrap_or(0),
+                        _ => {}
+                    }
+                }
+                borders.entry(coord.to_string()).or_default().push((edge, kind, cost));
+            }
+        }
         // The preprinted icons (Part::Icon names), per hex.
         let mut icons = BTreeMap::new();
         for (coord, dsl, _) in fam.hex_dsl_all {
@@ -662,6 +761,20 @@ impl BaseGame {
             game_end_reason: None,
             final_turn: None,
             ruby_dead_end: None,
+            abil: BTreeMap::new(),
+            corp_companies: BTreeMap::new(),
+            hex_assign: BTreeMap::new(),
+            corp_assign: BTreeMap::new(),
+            borders,
+            tile_extra: BTreeMap::new(),
+            obsolete_trains: Vec::new(),
+            last_action: None,
+            lm: operating::LmSt::default(),
+            pending: None,
+            rb_tokens: graph::Memo46::default(),
+            rb_routes: graph::Memo46::default(),
+            rb_graphs: graph::GraphMemo::default(),
+            closing: false,
             round: RoundSt::new(RoundKind::Draft, 1, draft_entities),
         };
         self.g1846 = Some(Box::new(state));
@@ -833,14 +946,16 @@ impl BaseGame {
 // ---------------------------------------------------------------------------
 
 impl BaseGame {
-    /// Ruby `Round::Base#process_action` for a 1846-family game, atomically:
-    /// a rejected action leaves the game exactly as it was.
+    /// Ruby `Game::Base#process_single_action` for a 1846-family game,
+    /// atomically: a rejected action leaves the game exactly as it was.
     pub(crate) fn g1846_process_action(&mut self, action: &Action) -> Result<(), GameError> {
         if self.finished {
             return err("Game is already finished");
         }
         let backup = self.clone_for_search_without_log();
-        match self.g1846_process_inner(action) {
+        let r = self.g1846_process_inner(action);
+        self.g46m().pending = None;
+        match r {
             Ok(()) => {
                 self.move_number += 1;
                 self.g1846_sync_round_view();
@@ -850,12 +965,39 @@ impl BaseGame {
                 let log = std::mem::take(&mut self.action_log);
                 *self = backup;
                 self.action_log = log;
+                self.g46m().pending = None;
                 Err(e)
             }
         }
     }
 
     fn g1846_process_inner(&mut self, action: &Action) -> Result<(), GameError> {
+        // preprocess_action (the forfeit, Little Miami's first check)
+        self.g1846_preprocess_action(action)?;
+        self.g1846_round_process(action)?;
+        // action_processed (IC's subsidy, the forfeit, Little Miami, the
+        // close cell, @last_action)
+        self.g1846_action_processed_full(action)?;
+        // process_single_action: game_end_check (an immediate end), then the
+        // round loop.
+        let trigger = self.g1846_game_end_check();
+        if let Some((reason, timing)) = &trigger {
+            if timing == "immediate" {
+                self.g1846_end_game(reason);
+            }
+        }
+        self.g1846_transition_loop(trigger)
+    }
+
+    /// Ruby `Round::Base#process_action`: the first active step that can
+    /// process the action or blocks (a blocking step that can't refuses it),
+    /// `acted`, the step's `process_*`, `@at_start = false`, `skip_steps`,
+    /// the cache cleared, the round's `after_process`.
+    pub(crate) fn g1846_round_process(&mut self, action: &Action) -> Result<(), GameError> {
+        self.g1846_clear_cache();
+        if self.finished {
+            return err(format!("Cannot process action {}: the game is over", action.action_type()));
+        }
         let ent = self.g1846_entity(action.entity_id());
         let atype = action.action_type();
         let n = self.r46().steps.len();
@@ -884,18 +1026,10 @@ impl BaseGame {
         };
         self.r46m().acted[i] = true;
         self.g1846_step_process(i, &ent, action)?;
+        self.r46m().at_start = false;
         self.g1846_skip_steps();
-        self.g1846_after_process();
-        self.g1846_action_processed(action);
-        // process_single_action: game_end_check (an immediate end), then the
-        // round loop.
-        let trigger = self.g1846_game_end_check();
-        if let Some((reason, timing)) = &trigger {
-            if timing == "immediate" {
-                self.g1846_end_game(reason);
-            }
-        }
-        self.g1846_transition_loop(trigger)
+        self.g1846_clear_cache();
+        self.g1846_after_process(action)
     }
 
     /// Game::Base#game_end_check over G1846's `game_end_check_values`
@@ -908,7 +1042,7 @@ impl BaseGame {
             let hit = match reason {
                 // bankruptcy_limit_reached? (BANKRUPTCY_ENDS_GAME_AFTER
                 // :all_but_one)
-                "bankrupt" => self.players.iter().filter(|p| !p.bankrupt).count() <= 1,
+                "bankrupt" => self.players.iter().filter(|p| !p.bankrupt).count() == 1,
                 // @bank.broken? (sticky: Bank#check_cash breaks it)
                 "bank" => self.bank_broken,
                 // (@corporations + @companies).reject(&:closed?).empty?
@@ -961,13 +1095,38 @@ impl BaseGame {
         }
     }
 
+    // -- the memoized active step --------------------------------------------
+
+    /// Ruby `round.active_step` (no entity): the memo while it holds a step,
+    /// else the first active blocking step (memoized).
+    pub(crate) fn g1846_active_step(&self) -> Option<usize> {
+        if let Some(i) = self.r46().memo.get() {
+            return Some(i);
+        }
+        let v = self.g1846_active_step_fresh();
+        self.r46().memo.set(v);
+        v
+    }
+
+    /// The first active blocking step now (no memo).
+    pub(crate) fn g1846_active_step_fresh(&self) -> Option<usize> {
+        (0..self.r46().steps.len()).find(|&i| self.g1846_step_active(i) && self.g1846_step_blocking(i))
+    }
+
+    /// Ruby `clear_cache!`.
+    pub(crate) fn g1846_clear_cache(&self) {
+        self.r46().memo.set(None);
+    }
+
+    // -- the steps ------------------------------------------------------------
+
     /// Ruby `step.active?`.
     pub(crate) fn g1846_step_active(&self, i: usize) -> bool {
         let r = self.r46();
         match r.steps[i] {
             // Engine::Step::DiscardTrain: while a corporation is over its
-            // train limit (none can be before the operating round's stage)
-            Step::DiscardTrain => false,
+            // train limit
+            Step::DiscardTrain => !self.g1846_crowded_corps().is_empty(),
             // G1846::Step::Assign#active?: `blocking_for_steamboat? || super`
             Step::Assign => self.g1846_blocking_for_steamboat() || !r.passed[i],
             _ => !r.passed[i],
@@ -979,22 +1138,26 @@ impl BaseGame {
         match self.r46().steps[i] {
             // G1846::Step::Assign#blocks?: `blocking_for_steamboat?`
             Step::Assign => self.g1846_blocking_for_steamboat(),
-            // Bankrupt, SpecialToken, SpecialTrack, the first BuyCompany,
-            // IssueShares: not blocking (their stages port the exceptions)
-            Step::Bankrupt
-            | Step::SpecialToken
-            | Step::SpecialTrack
-            | Step::BuyCompany
-            | Step::IssueShares => false,
+            // SpecialTrack#blocks?: `@company`
+            Step::SpecialTrack => self.or46().st_company.is_some(),
+            Step::Bankrupt | Step::SpecialToken | Step::BuyCompany | Step::IssueShares => false,
             _ => true,
         }
     }
 
-    /// Ruby `step.current_entity` (`active_entities[0]`): the Steamboat
-    /// while it holds the operating round's start, else the round's entity.
+    /// Ruby `step.current_entity` (`active_entities[0]`).
     pub(crate) fn g1846_step_current_entity(&self, i: usize) -> Option<Ent> {
-        if self.r46().steps[i] == Step::Assign && self.g1846_blocking_for_steamboat() {
-            return Some(Ent::Company(stock::STEAMBOAT.to_string()));
+        match self.r46().steps[i] {
+            Step::Assign if self.g1846_blocking_for_steamboat() => {
+                return Some(Ent::Company(stock::STEAMBOAT.to_string()));
+            }
+            Step::SpecialTrack => {
+                if let Some(c) = &self.or46().st_company {
+                    return Some(Ent::Company(c.clone()));
+                }
+            }
+            Step::DiscardTrain => return self.g1846_crowded_corps().first().map(|c| Ent::Corp(c.clone())),
+            _ => {}
         }
         self.g1846_round_entity()
     }
@@ -1009,20 +1172,18 @@ impl BaseGame {
         })
     }
 
-    /// Ruby `step.blocking?` = `blocks? && !current_actions.empty?`.
+    /// Ruby `step.blocking?` = `blocks? && !current_actions.empty?`
+    /// (`current_actions`: none for a closed current entity).
     pub(crate) fn g1846_step_blocking(&self, i: usize) -> bool {
         if !self.g1846_step_blocks(i) {
             return false;
         }
         match self.g1846_step_current_entity(i) {
+            Some(Ent::Corp(c)) if self.g1846_closed(&c) => false,
+            Some(Ent::Company(c)) if self.g1846_co_idx(&c).map_or(true, |x| self.companies[x].closed) => false,
             Some(e) => !self.g1846_step_actions(i, &e).is_empty(),
             None => false,
         }
-    }
-
-    /// Ruby `round.active_step` (the first active blocking step).
-    pub(crate) fn g1846_active_step(&self) -> Option<usize> {
-        (0..self.r46().steps.len()).find(|&i| self.g1846_step_active(i) && self.g1846_step_blocking(i))
     }
 
     /// Ruby `step.actions(entity)`.
@@ -1031,51 +1192,97 @@ impl BaseGame {
         match step {
             Step::DraftDistribution => self.g1846_draft_actions(ent),
             Step::BuySellParShares => self.g1846_bsps_actions(ent),
-            // Engine::Step::Assign: a company with a usable assign ability
-            // (none in a stock round: the Steamboat's player abilities are
-            // `or_start`, the others' need a corporation owner and its turn);
-            // G1846's: `assign` and `pass` for the Steamboat while it holds
-            // the operating round's start (processing: that round's stage)
-            Step::Assign => {
-                if self.g1846_blocking_for_steamboat() && self.g1846_step_current_entity(i).as_ref() == Some(ent) {
-                    vec!["assign", "pass"]
-                } else {
-                    Vec::new()
-                }
-            }
-            // Not ported yet: the current entity's declared actions (so the
-            // round blocks where Ruby's does), nothing for the non-blocking
-            // steps.
-            _ if !self.g1846_step_blocks(i) => Vec::new(),
-            _ => {
-                if self.g1846_step_current_entity(i).as_ref() == Some(ent) {
-                    step.declared_actions().to_vec()
-                } else {
-                    Vec::new()
-                }
-            }
+            Step::Assign => self.g1846_assign_actions(ent),
+            Step::DiscardTrain => self.g1846_discard_actions(ent),
+            Step::Bankrupt => self.g1846_bankrupt_actions(ent),
+            Step::SpecialToken => self.g1846_special_token_actions(ent),
+            Step::SpecialTrack => self.g1846_special_track_actions(ent),
+            Step::BuyCompany => self.g1846_buy_company_actions(ent, false),
+            Step::BuyCompanyBlocks => self.g1846_buy_company_actions(ent, true),
+            Step::IssueShares => self.g1846_issue_actions(ent),
+            Step::TrackAndToken => self.g1846_tt_actions(ent),
+            Step::Route => self.g1846_route_actions(ent),
+            Step::Dividend => self.g1846_dividend_actions(ent),
+            Step::BuyTrain => self.g1846_buy_train_actions(ent),
         }
     }
 
     fn g1846_step_process(&mut self, i: usize, ent: &Ent, action: &Action) -> Result<(), GameError> {
-        match self.r46().steps[i] {
+        let step = self.r46().steps[i];
+        // Step#process_pass (log, pass!) for the steps without their own
+        if let Action::Pass { .. } = action {
+            match step {
+                Step::DraftDistribution | Step::BuySellParShares | Step::Assign | Step::SpecialTrack => {}
+                _ => {
+                    self.g1846_step_pass(i);
+                    return Ok(());
+                }
+            }
+        }
+        match step {
             Step::DraftDistribution => self.g1846_draft_process(ent, action),
             Step::BuySellParShares => self.g1846_bsps_process(ent, action),
-            s => err(format!("1846: {} is not ported yet", s.ruby_name())),
+            Step::Assign => self.g1846_assign_process(ent, action),
+            Step::DiscardTrain => self.g1846_discard_process(action),
+            Step::Bankrupt => self.g1846_bankrupt_process(ent),
+            Step::SpecialToken => self.g1846_special_token_process(ent, action),
+            Step::SpecialTrack => self.g1846_special_track_process(ent, action),
+            Step::BuyCompany | Step::BuyCompanyBlocks => self.g1846_buy_company_process(ent, action),
+            Step::IssueShares => self.g1846_issue_process(i, ent, action),
+            Step::TrackAndToken => self.g1846_tt_process(i, ent, action),
+            Step::Route => self.g1846_route_process(i, ent, action),
+            Step::Dividend => self.g1846_dividend_process(i, ent, action),
+            Step::BuyTrain => self.g1846_buy_train_process(i, ent, action),
         }
     }
 
-    /// Ruby `step.skip!` (default: `pass!`; BuySellParShares' passes the
-    /// player too: "has no valid actions and passes").
-    fn g1846_step_skip(&mut self, i: usize) {
+    /// Ruby `step.pass!` (Passer#pass!, with the steps' overrides).
+    pub(crate) fn g1846_step_pass(&mut self, i: usize) {
         match self.r46().steps[i] {
             Step::BuySellParShares => self.g1846_bsps_pass(),
+            // G1846 Assign#pass!: `@round.start_operating` (in an operating
+            // round; never reached in the stock round)
+            Step::Assign => {
+                if self.r46().kind == RoundKind::Operating {
+                    self.g1846_or_start_operating();
+                }
+            }
+            Step::Dividend => self.g1846_dividend_pass(i),
+            Step::BuyTrain => {
+                let o = self.or46m();
+                o.last_share_sold_price = None;
+                o.last_share_issued_price = None;
+                self.r46m().passed[i] = true;
+            }
             _ => self.r46m().passed[i] = true,
         }
     }
 
-    /// Ruby `Round::Base#skip_steps`.
+    /// Ruby `step.skip!` (default: `pass!`).
+    fn g1846_step_skip(&mut self, i: usize) {
+        match self.r46().steps[i] {
+            // G1846 Dividend#skip!
+            Step::Dividend => {
+                let _ = self.g1846_dividend_skip(i);
+            }
+            // G1846 BuyTrain#skip!: the receivership train buy (no pass)
+            Step::BuyTrain => {
+                let _ = self.g1846_receivership_train_buy(true);
+            }
+            _ => self.g1846_step_pass(i),
+        }
+    }
+
+    /// Ruby `Round::Base#skip_steps` (nothing while the round's entity is
+    /// closed).
     pub(crate) fn g1846_skip_steps(&mut self) {
+        if self.r46().kind == RoundKind::Operating {
+            if let Some(e) = self.g1846_or_entity() {
+                if self.g1846_closed(&e) {
+                    return;
+                }
+            }
+        }
         for i in 0..self.r46().steps.len() {
             if !self.g1846_step_active(i) || !self.g1846_step_blocks(i) {
                 continue;
@@ -1089,14 +1296,22 @@ impl BaseGame {
 
     /// Ruby `@round.after_process(action)` (Round::Draft has none;
     /// Round::Stock moves to the next player once no step is active).
-    fn g1846_after_process(&mut self) {
-        if self.r46().kind == RoundKind::Stock && self.g1846_active_step().is_none() {
-            self.g1846_stock_next_entity();
+    fn g1846_after_process(&mut self, action: &Action) -> Result<(), GameError> {
+        match self.r46().kind {
+            RoundKind::Stock => {
+                if self.g1846_active_step().is_none() {
+                    self.g1846_stock_next_entity();
+                }
+                Ok(())
+            }
+            RoundKind::Operating => self.g1846_or_after_process(action),
+            RoundKind::Draft => Ok(()),
         }
     }
 
-    /// Ruby `@round.setup` (finalize_round_setup).
+    /// Ruby `@round.setup` (finalize_round_setup: `at_start` first).
     pub(crate) fn g1846_round_setup(&mut self) {
+        self.r46m().at_start = true;
         match self.r46().kind {
             // Round::Stock#setup: skip_steps; next_entity! unless active_step
             RoundKind::Stock => {
@@ -1120,7 +1335,8 @@ impl BaseGame {
             RoundKind::Stock => {
                 self.r46().entities.iter().all(|p| p.parse::<u32>().map_or(false, |p| self.g1846_player_passed(p)))
             }
-            _ => self.g1846_active_step().is_none(),
+            RoundKind::Operating => self.g1846_or_finished(),
+            RoundKind::Draft => self.g1846_active_step().is_none(),
         }
     }
 
@@ -1272,7 +1488,6 @@ impl BaseGame {
         }
         out
     }
-
     /// Ruby `@game.end_game!` bookkeeping.
     pub(crate) fn g1846_end_game(&mut self, reason: &str) {
         self.g46m().game_end_reason = Some(reason.to_string());

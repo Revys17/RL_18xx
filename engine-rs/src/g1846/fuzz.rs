@@ -149,7 +149,7 @@ fn g1846_generator_is_complete_on_shares() {
                     for holder in [EntityId::corporation(c), EntityId::market()] {
                         let any = g.g1846_shares_of(&holder, c).into_iter().any(|i| {
                             let pct = g.g1846_share(c, i).map_or(10, |s| s.percent);
-                            let b = super::corp::Bundle { corp: c.clone(), shares: vec![i], percent: pct };
+                            let b = super::corp::Bundle { corp: c.clone(), shares: vec![i], percent: pct, share_price: None };
                             let m = g.g1846_share_move(&pid.to_string(), &b, false);
                             let mut cl = g.clone_for_search_without_log();
                             cl.g1846_process_action(&m.action).is_ok()

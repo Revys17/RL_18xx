@@ -43,7 +43,7 @@ use crate::entities::EntityId;
 use crate::game::BaseGame;
 
 use super::corp::Bundle;
-use super::{err, Ent, RoundKind, Step};
+use super::{err, Ent, Step};
 
 /// What `@round.current_actions` holds, as the step reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,7 +222,7 @@ impl BaseGame {
             }
         }
         let Some((i, pct)) = min else { return false };
-        let b = Bundle { corp: corp.to_string(), shares: vec![i], percent: pct };
+        let b = Bundle { corp: corp.to_string(), shares: vec![i], percent: pct, share_price: None };
         self.g1846_player_cash(pid) >= self.g1846_bundle_price(corp, pct) && self.g1846_can_gain(pid, &b)
     }
 
@@ -251,7 +251,7 @@ impl BaseGame {
     pub(crate) fn g1846_first_treasury_share(&self, corp: &str) -> Option<Bundle> {
         let i = *self.g1846_shares_of(&EntityId::corporation(corp), corp).first()?;
         let pct = self.g1846_share(corp, i)?.percent;
-        Some(Bundle { corp: corp.to_string(), shares: vec![i], percent: pct })
+        Some(Bundle { corp: corp.to_string(), shares: vec![i], percent: pct, share_price: None })
     }
 
     /// `can_ipo_any?`: nothing bought this turn, and a corporation in play
@@ -437,21 +437,26 @@ impl BaseGame {
     // The game's hooks
     // -----------------------------------------------------------------------
 
-    /// G1846#action_processed (then Game::Base's): IC's par subsidy (its
-    /// `remove: 'par'` ability goes, the bank pays it its par price), then
-    /// the corporations on the close cell close; if that leaves the acting
-    /// entity nothing to do, the round moves on. (The forfeit of a paired
-    /// company lay and Little Miami's checks are the operating round's.)
-    ///
-    /// Ruby asks the round's MEMOIZED `active_step` there (`@active_step
-    /// ||=`, set by `after_process` and kept until the next action clears
-    /// it): the step that was blocking before the corporations closed, even
-    /// if the closing left it nothing (the next player could buy the
-    /// closing corporation's pool shares at $0 until it closed). So the step
-    /// is taken before the closing and asked after it. The memo also cuts
-    /// the round's `next_entity!` there to ONE step (`start_entity`'s
-    /// `next_entity! unless active_step` reads the stale memo), with two
-    /// consequences, both checked against Ruby on the wire fuzz:
+    /// G1846#action_processed's IC subsidy: IC's par gives it its par price
+    /// from the bank (its `remove: 'par'` ability goes).
+    pub(crate) fn g1846_ic_par_subsidy(&mut self, action: &Action) {
+        if let Action::Par { corporation_sym, share_price, .. } = action {
+            if corporation_sym == IC {
+                self.g1846_remove_ability_when(IC, false, "par");
+                let _ = self.g1846_spend(&EntityId::bank(), *share_price, &EntityId::corporation(IC));
+            }
+        }
+    }
+
+    /// Game::Base#action_processed's `@round.next_entity!` in a stock round,
+    /// after a corporation closed on the close cell and left the memoized
+    /// active step nothing to do. Ruby asks the round's MEMOIZED
+    /// `active_step` there (`@active_step ||=`, set by `after_process` and
+    /// kept until the next action clears it): the step that was blocking
+    /// before the corporation closed. The memo also cuts the round's
+    /// `next_entity!` to ONE step (`start_entity`'s `next_entity! unless
+    /// active_step` reads the stale memo), with two consequences, both
+    /// checked against Ruby on the wire fuzz:
     /// - if that step's player has nothing to do and passes and so every
     ///   player has passed, the round ends WITHOUT `finish_round` (no
     ///   sold-out or pool moves at that stock round's end) — the engine does
@@ -460,39 +465,18 @@ impl BaseGame {
     ///   step and stops (any action: "No step found"): a Ruby dead end, where
     ///   the engine follows the printed rules and goes on to the next player
     ///   who can act (`g1846_stock_next_entity`).
-    pub(crate) fn g1846_action_processed(&mut self, action: &Action) {
-        let memo = self.g1846_active_step();
-        if let Action::Par { corporation_sym, share_price, .. } = action {
-            if corporation_sym == IC {
-                let abil = self.fam46().corporation_abilities_of(IC);
-                for (i, a) in abil.iter().enumerate() {
-                    if a.remove == "par" && !self.g46().removed_abilities.iter().any(|(e, j)| e == IC && *j == i) {
-                        self.g46m().removed_abilities.push((IC.to_string(), i));
-                    }
-                }
-                let _ = self.g1846_spend(&EntityId::bank(), *share_price, &EntityId::corporation(IC));
-            }
-        }
-        if self.g1846_close_corporations_in_close_cell() {
-            let Some(bi) = memo else { return };
-            let Some(ent) = self.g1846_step_current_entity(bi) else { return };
-            if self.g1846_step_actions(bi, &ent).is_empty() {
-                self.g1846_skip_steps();
-                // @round.next_entity! under the stale memo
-                if self.r46().kind == RoundKind::Stock {
-                    self.g1846_stock_next_entity_once();
-                    if !self.g1846_stock_finished() && self.g1846_active_step().is_none() {
-                        // Ruby's dead end (above): the printed rules' turn order
-                        let what = format!(
-                            "move {}: a corporation closed in the stock round and Ruby's round was left with no \
-                             active step; the turn passed on by the printed rules",
-                            self.move_number + 1
-                        );
-                        self.g46m().ruby_dead_end.get_or_insert(what);
-                        self.g1846_stock_next_entity();
-                    }
-                }
-            }
+    pub(crate) fn g1846_stock_next_entity_after_close(&mut self) {
+        self.g1846_stock_next_entity_once();
+        if !self.g1846_stock_finished() && self.g1846_active_step_fresh().is_none() {
+            // Ruby's dead end (above): the printed rules' turn order
+            let what = format!(
+                "move {}: a corporation closed in the stock round and Ruby's round was left with no active step; \
+                 the turn passed on by the printed rules",
+                self.move_number + 1
+            );
+            self.g46m().ruby_dead_end.get_or_insert(what);
+            self.g1846_clear_cache();
+            self.g1846_stock_next_entity();
         }
     }
 
@@ -637,37 +621,5 @@ impl BaseGame {
     /// G1846#block_for_steamboat? (`steamboat.owned_by_player?`).
     pub(crate) fn g1846_block_for_steamboat(&self) -> bool {
         self.g1846_co_idx(STEAMBOAT).map_or(false, |i| !self.companies[i].closed && self.companies[i].owner.is_player())
-    }
-
-    /// G1846::Step::Assign#blocking_for_steamboat?: in an operating round, a
-    /// player-owned Steamboat whose OR-start assignment is still open while
-    /// a floated minor or corporation can take it. (The assignments
-    /// themselves are the operating round's stage; until then every floated
-    /// entity is assignable.)
-    pub(crate) fn g1846_blocking_for_steamboat(&self) -> bool {
-        if self.r46().kind != RoundKind::Operating || !self.g1846_block_for_steamboat() || self.r46().steamboat_done {
-            return false;
-        }
-        let st = self.g46();
-        st.minors.iter().chain(st.corporations.iter()).any(|c| self.corporations[self.g1846_ci(c)].floated)
-    }
-
-    /// Round::Operating#setup with G1846's `after_setup`: the privates pay,
-    /// the trains are fresh, and unless a player-owned Steamboat holds the
-    /// round's start, the first operator starts.
-    pub(crate) fn g1846_operating_setup(&mut self) {
-        self.g1846_payout_companies();
-        let ents = self.r46().entities.clone();
-        for e in ents {
-            let ci = self.g1846_ci(&e);
-            for t in &mut self.corporations[ci].trains {
-                t.operated = false;
-            }
-        }
-        if !self.g1846_block_for_steamboat() {
-            // start_operating (the operating round's stage ports the rest:
-            // a closed entity skipped, the turn's steps)
-            self.g1846_skip_steps();
-        }
     }
 }
