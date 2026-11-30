@@ -223,3 +223,29 @@ def test_generator_holds_back_the_sale_into_the_dead_end(name):
     moves = json.loads(g.g1846_legal_moves_json("rules"))
     assert moves and all({k: v for k, v in m["wire"].items() if k != "id"} != sale for m in moves)
 
+
+def test_receivership_with_no_valid_route_runs_nothing():
+    """A receivership corporation (IC) whose graph has a route available, so Route blocks, but no valid route: its
+    tokens are a Chicago city and a city it cannot leave (Ruby's own AutoRouter#path walk finds no route either). Every
+    Ruby row matches (test_regression_walk_matches_ruby); then the generator's one move is the router's run, empty.
+    Ruby refuses it (its round's receivership withhold finds no step after the Dividend's skip) and has no other move;
+    the engine takes it by the printed rules (nothing earned, the withhold done by the skip) and says so."""
+    game = json.loads((REGRESSION / "receivership_no_valid_route.json").read_text())
+    g = _engine(game)
+    for a in game["actions"]:
+        g.process_action(dict(a))
+    assert g.g1846_ruby_dead_end() is None
+    snap = json.loads(g.g1846_snapshot())
+    assert (snap["round"], snap["ent"], snap["corps"]["IC"]["owner"]) == ("Operating", "IC", "market")
+    price = snap["corps"]["IC"]["p"]
+    for policy in ("rules", "restricted"):
+        moves = json.loads(g.g1846_legal_moves_json(policy))
+        assert [m["wire"] for m in moves] == [
+            {"entity": "IC", "entity_type": "corporation", "routes": [], "type": "run_routes"}
+        ]
+    g.process_action(dict(moves[0]["wire"], id=game["actions"][-1]["id"] + 1))
+    assert "no valid route" in g.g1846_ruby_dead_end() and "printed rules" in g.g1846_ruby_dead_end()
+    snap = json.loads(g.g1846_snapshot())
+    assert snap["corps"]["IC"]["p"] < price and snap["ent"] != "IC"
+    assert json.loads(g.g1846_legal_moves_json("rules"))
+
