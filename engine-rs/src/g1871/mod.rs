@@ -57,6 +57,8 @@ mod fuzz;
 pub mod legal;
 pub mod load;
 pub mod market;
+#[cfg(test)]
+mod neutrality;
 pub mod peir;
 pub mod pool;
 pub mod py;
