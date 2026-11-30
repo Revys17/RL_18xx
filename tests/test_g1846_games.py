@@ -89,8 +89,16 @@ STALE_MEMO = {
     # GT's turn starts on a memoized BuyTrain; the generator then offered the president's sale, which Ruby raises on
     "stale_memo_ruby_raises_on_sale.json": "GT",
 }
-# Ruby's dead end after a president's emergency sale (§12.31 finding 2): `must_spend` leaves no train to buy
-EBUY_STUCK = {"ebuy_partial_president_cert.json": "PRR", "ebuy_whole_president_cert.json": "ERIE"}
+# Ruby's dead end after a president's emergency sale (§12.31 finding 2, §12.35): `must_spend` leaves no train the
+# money reaches; the operating corporation, and how many sales from the walk's end the one the generator now holds
+# back is (a partial president's certificate when the cash sufficed; a whole 20% certificate when its 10% would do; a
+# sale toward a 5-train the money cannot reach; a sale whose only continuation is such a sale)
+EBUY_STUCK = {
+    "ebuy_partial_president_cert.json": ("PRR", 1),
+    "ebuy_whole_president_cert.json": ("ERIE", 1),
+    "ebuy_sale_toward_unreachable_train.json": ("IC", 1),
+    "ebuy_sale_chain_into_dead_end.json": ("GT", 2),
+}
 NOT_RUBYS = {STUCK, *STALE_MEMO}
 
 
@@ -176,7 +184,7 @@ def test_emergency_sale_dead_end_lifts_the_variant_rule(name):
         assert g.g1846_ruby_dead_end() is None
         g.process_action(dict(a))
     assert "must_spend" in g.g1846_ruby_dead_end()
-    corp = EBUY_STUCK[name]
+    corp = EBUY_STUCK[name][0]
     for policy in ("rules", "restricted"):
         moves = json.loads(g.g1846_legal_moves_json(policy))
         assert moves and all(m["wire"]["type"] == "buy_train" and m["wire"]["entity"] == corp for m in moves)
@@ -198,4 +206,20 @@ def test_restricted_policy_falls_back_to_the_cross_player_moves():
     rules = json.loads(g.g1846_legal_moves_json("rules"))
     assert restricted and restricted == rules
     assert all(m["wire"]["type"] == "buy_train" and m["range"] for m in restricted)
+
+
+@pytest.mark.parametrize("name", sorted(EBUY_STUCK))
+def test_generator_holds_back_the_sale_into_the_dead_end(name):
+    """The sale that led the walk into Ruby's must_spend dead end is no longer generated where it was played: the
+    printed rules allow a president's sale only as an emergency sale of the shares needed, and the generator holds back
+    a sale after which Ruby leaves no way on (one further sale looked at) while another move is left."""
+    game = json.loads((REGRESSION / name).read_text())
+    back = EBUY_STUCK[name][1]
+    g = _engine(game)
+    for a in game["actions"][:-back]:
+        g.process_action(dict(a))
+    sale = {k: v for k, v in game["actions"][-back].items() if k != "id"}
+    assert sale["type"] == "sell_shares" and sale["entity_type"] == "player"
+    moves = json.loads(g.g1846_legal_moves_json("rules"))
+    assert moves and all({k: v for k, v in m["wire"].items() if k != "id"} != sale for m in moves)
 
