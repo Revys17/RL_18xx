@@ -331,7 +331,51 @@ impl BaseGame {
         if g.or46().st_company.as_deref() != Some(entity_id.as_str()) {
             return true;
         }
-        !g.g1846_legal_moves_with(policy).is_empty()
+        g.g1846_has_legal_move(policy)
+    }
+
+    /// Whether `g1846_legal_moves_with(policy)` would offer anything: the
+    /// same candidates, checks and fallback, stopping at the first move that
+    /// passes (a pair's pass usually). `g1846_pair_completes` asks this of
+    /// every first lay of a pair; building the whole list there made a
+    /// corporation holding several pair companies (Michigan Central, Ohio &
+    /// Indiana, Little Miami) cost minutes a position (the scrape's 258074
+    /// @120). The answer is the list's emptiness exactly: a move offered
+    /// under the policy, held back or not, makes the list non-empty (held
+    /// moves are offered when nothing else is; in the operating round a
+    /// policy other than RULES falls back to Ruby's set, whose candidates
+    /// include the policy's).
+    pub(crate) fn g1846_has_legal_move(&mut self, policy: CrossPlayerPolicy) -> bool {
+        if self.finished || self.g1846.is_none() {
+            return false;
+        }
+        let Some(bi) = self.g1846_active_step() else { return false };
+        let Some(ent) = self.g1846_step_current_entity(bi) else { return false };
+        let mut cands: Vec<Move> = Vec::new();
+        match self.r46().steps[bi] {
+            Step::DraftDistribution => self.g1846_gen_draft(&ent, &mut cands),
+            Step::BuySellParShares => self.g1846_gen_bsps(&ent, &mut cands),
+            Step::DiscardTrain | Step::Assign if self.r46().kind != RoundKind::Operating => {}
+            _ => {
+                let (t, r, g) = (self.g46().rb_tokens.snapshot(), self.g46().rb_routes.snapshot(), self.g46().rb_graphs.snapshot());
+                let memo = self.r46().memo.clone();
+                self.g1846_gen_or(bi, &ent, policy, &mut cands);
+                self.g46().rb_tokens.restore(t);
+                self.g46().rb_routes.restore(r);
+                self.g46().rb_graphs.restore(g);
+                self.r46m().memo = memo;
+            }
+        }
+        let mut memo = HashMap::new();
+        for m in &cands {
+            if self.g1846_move_check(m, &mut memo).is_some() && self.g1846_pair_completes(m, policy) {
+                return true;
+            }
+        }
+        if policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
+            return self.g1846_has_legal_move(CrossPlayerPolicy::RULES);
+        }
+        false
     }
 
     /// Apply a move (its raw `share_price` / `percent` set first, as the
