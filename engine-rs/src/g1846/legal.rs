@@ -32,8 +32,10 @@
 //! RESTRICTED by default, `policy="rules"` for Ruby's set) is taken and kept
 //! for the operating round, which has the cross-player choices (trains from
 //! another player's corporation, `buy_company` of another player's private
-//! or minor). No move of the draft or the stock round involves another
-//! player's holdings, so both policies give the same moves there.
+//! or minor); where it leaves no move, the dropped moves are offered (the
+//! fallback of g1822 and g1867). No move of the draft or the stock round
+//! involves another player's holdings, so both policies give the same moves
+//! there.
 
 use serde_json::{json, Map, Value};
 
@@ -181,6 +183,15 @@ impl BaseGame {
             if self.g1846_move_applies(&m) && self.g1846_pair_completes(&m, policy) {
                 out.push(m);
             }
+        }
+        if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
+            // the cross-player fallback (g1822's and g1867's CROSS_FALLBACK):
+            // where the policy leaves nothing, the moves it dropped (a train
+            // from another player's corporation, another player's private or
+            // minor) are the corporation's only way on — e.g. after a
+            // president's emergency sale the depot's variants can fall below
+            // `must_spend` while the other corporations' trains stay buyable
+            return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
         out
     }
