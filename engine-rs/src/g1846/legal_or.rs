@@ -59,6 +59,24 @@ impl BaseGame {
             }
         }
         self.g1846_gen_or_entity(bi, ent, policy, out);
+        if let Ent::Company(x) = ent {
+            // a company pair (MC, O&I, Little Miami) between its two lays
+            // blocks SpecialTrack: the corporation's other companies can still
+            // act at the steps before it (Ruby's `process_action` takes an
+            // action of any entity a step up to the blocking one lists);
+            // G1846's `preprocess_action` then forfeits the pair's second lay
+            if self.r46().steps[bi] == Step::SpecialTrack {
+                if let Some(c) = self.g1846_company_corp(x) {
+                    if !self.g1846_receivership(&c) {
+                        for co in self.g1846_corp_companies(&c) {
+                            if &co != x {
+                                self.g1846_gen_or_entity(bi, &Ent::Company(co), policy, out);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Ent::Corp(c) = ent {
             // the corporation's companies' abilities
             for co in self.g1846_corp_companies(c) {

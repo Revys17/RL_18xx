@@ -214,7 +214,8 @@ const MAX_MOVES_1846_FULL: usize = 3000;
 /// The full-game walks: the same 18 cases (seeds + 1000) through every round to the game's end (or 3,000 moves):
 /// every position's sorted move dicts and price ranges, the move chosen (a ranged move at its low end) and the end
 /// state. Pinned at the operating round's stage of the 1846 port (branch port/g1846); re-pinned (intended) when the
-/// presidents' BuyTrain sales were cut to the printed rules' emergency sales (fix round 1, port log §12.38).
+/// presidents' BuyTrain sales were cut to the printed rules' emergency sales, and when a company pair's blocking
+/// SpecialTrack began to offer the corporation's other companies' moves (fix round 1, port log §12.38).
 #[rustfmt::skip]
 const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
     use Pick::*;
@@ -230,7 +231,7 @@ const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
         (4, 2854, 1, false, Busy, 0xc97b2bdfcf62dafb), // 545 moves, ends in Operating
         (4, 2855, 1, true, Uniform, 0xe15dd35c555fcdfd), // 851 moves, ends in Operating
         (4, 2856, 2, false, Busy, 0x24a808cdc704a3be), // 355 moves, ends in Operating
-        (4, 2857, 2, true, Uniform, 0x1bdc434af90153c9), // 387 moves, ends in Operating
+        (4, 2857, 2, true, Uniform, 0xbfda256c93e70139), // 516 moves, ends in Operating
         (5, 2858, 0, false, Busy, 0x83c56fd5b9f9232c), // 439 moves, ends in Operating
         (5, 2859, 0, true, Uniform, 0x2629630ce893f435), // 368 moves, ends in Stock
         (5, 2860, 1, false, Busy, 0x1f4e41bbd164e7d0), // 639 moves, ends in Operating
