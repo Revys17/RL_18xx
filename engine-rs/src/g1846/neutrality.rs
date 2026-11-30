@@ -7,7 +7,11 @@
 //! The first pin's walks stop at the first operating round, so the operating round's stage left their digests
 //! unchanged; a change to what the draft or the first stock round offers or does moves them. The second pin
 //! (`training_neutrality_1846_full_walks`, the operating round's stage) walks the same cases (seeds + 1000)
-//! through every round to the game's end: any change to the rules or the generator of any round moves it. Like `crate::neutrality`'s pins:
+//! through every round to the game's end: any change to the rules or the generator of any round moves it. The
+//! third (`training_neutrality_1846_legal_move_walks`, the training session's check as for 1822 and 1817, at the end
+//! of the file, added when the port was finished for review) hashes every position's moves in the GENERATOR'S ORDER
+//! under BOTH policies, with a pick that keeps corporations alive so that every walk reaches the bank's break: a
+//! change to the generator's order moves it too. Like `crate::neutrality`'s pins:
 //! nothing here depends on hash-map order, and a digest is re-pinned only for an intended change, said so in its
 //! commit. Each walk prints its line to paste:
 //!
@@ -277,4 +281,293 @@ fn training_neutrality_1846_walk_is_deterministic() {
         let b = walk_1846(players, seed, RULES_1846[combo], policy, pick);
         assert_eq!(a, b);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The legal-move walks (the training session's check, as for 1822 and 1817): at every position the RESTRICTED list
+// and the `rules` list, each in the GENERATOR'S ORDER (each move's index, its 18xx.games dict and its price range),
+// then the index and the move chosen from the walk's policy. Unlike the two pins above (sorted move dicts, random
+// play), the pick keeps corporations alive (routes run, dividends mostly paid, depot trains bought, few sales), so the
+// walks reach the late game: the later phases, the receiverships, the bank's break. A change to what any round
+// offers, to the order the generator lists it in, or to what a move does moves the digests.
+//
+//   cargo test --release --no-default-features --features python neutrality_1846_legal -- --nocapture
+
+/// The steady pick's chance of each kind of move where it is offered (else the walk passes where it may). An
+/// operating round's `buy_shares` / `sell_shares` is a corporation's redemption / issue (`or_` keys).
+const STEADY_1846: &[(&str, f64)] = &[
+    ("bid", 0.9),
+    ("place_token", 0.6),
+    ("lay_tile", 0.7),
+    ("par", 0.35),
+    ("buy_shares", 0.4),
+    ("buy_company", 0.3),
+    ("assign", 0.25),
+    ("or_sell_shares", 0.05),
+    ("or_buy_shares", 0.05),
+    ("sell_shares", 0.03),
+];
+
+/// The steady pick's kind of a move: its action type, an operating round's share move prefixed `or_`.
+fn steady_kind(g: &crate::game::BaseGame, m: &super::legal::Move) -> String {
+    let t = m.action.action_type();
+    if g.r46().kind == RoundKind::Operating && matches!(t, "buy_shares" | "sell_shares") {
+        format!("or_{t}")
+    } else {
+        t.to_string()
+    }
+}
+
+/// The steady pick: the move's index in `moves` (never `bankrupt` while anything else is offered).
+fn pick_steady(g: &crate::game::BaseGame, moves: &[super::legal::Move], rng: &mut StdRng) -> usize {
+    let kinds: Vec<String> = moves.iter().map(|m| steady_kind(g, m)).collect();
+    let of = |t: &str| -> Vec<usize> { (0..moves.len()).filter(|&i| kinds[i] == t).collect() };
+    let one = |v: &[usize], rng: &mut StdRng| v[rng.gen_range(0..v.len())];
+    let real: Vec<usize> = (0..moves.len()).filter(|&i| kinds[i] != "bankrupt").collect();
+    if real.is_empty() {
+        return 0;
+    }
+    // routes are always run; the dividend mostly paid; a forced discard taken; a depot train mostly bought
+    if let Some(&i) = of("run_routes").first() {
+        return i;
+    }
+    let div = of("dividend");
+    if !div.is_empty() {
+        let r = rng.gen::<f64>();
+        let want = if r < 0.7 { "payout" } else if r < 0.85 { "half" } else { "withhold" };
+        return div
+            .iter()
+            .copied()
+            .find(|&i| g.g1846_move_wire(&moves[i])["kind"] == want)
+            .unwrap_or_else(|| one(&div, rng));
+    }
+    let discard = of("discard_train");
+    if !discard.is_empty() {
+        return one(&discard, rng);
+    }
+    let depot: Vec<usize> = of("buy_train").into_iter().filter(|&i| moves[i].price.is_none()).collect();
+    if !depot.is_empty() && rng.gen::<f64>() < 0.85 {
+        return one(&depot, rng);
+    }
+    let others: Vec<usize> = of("buy_train").into_iter().filter(|&i| moves[i].price.is_some()).collect();
+    if !others.is_empty() && rng.gen::<f64>() < 0.05 {
+        return one(&others, rng);
+    }
+    for &(t, p) in STEADY_1846 {
+        let v = of(t);
+        if !v.is_empty() && rng.gen::<f64>() < p {
+            return one(&v, rng);
+        }
+    }
+    let pass = of("pass");
+    if !pass.is_empty() {
+        return pass[0];
+    }
+    let calm: Vec<usize> =
+        real.iter().copied().filter(|&i| !matches!(kinds[i].as_str(), "sell_shares" | "or_sell_shares")).collect();
+    if !calm.is_empty() {
+        one(&calm, rng)
+    } else {
+        one(&real, rng)
+    }
+}
+
+/// A price on the move's range: the low end most of the time, else a grid point near it, else anywhere.
+fn pick_price_steady(m: &super::legal::Move, rng: &mut StdRng) -> super::legal::Move {
+    match m.price {
+        Some(r) => {
+            let n = (r.hi - r.lo).max(0) / r.step.max(1);
+            let x = rng.gen::<f64>();
+            let k = if x < 0.6 { 0 } else if x < 0.9 { rng.gen_range(0..=n.min(4)) } else { rng.gen_range(0..=n) };
+            m.with_price(r.lo + k * r.step.max(1))
+        }
+        None => m.clone(),
+    }
+}
+
+/// A list in the generator's order: its length, then each move's index, dict and range.
+fn hash_moves(h: &mut Fnv, g: &crate::game::BaseGame, moves: &[super::legal::Move]) {
+    h.u64(moves.len() as u64);
+    for (i, m) in moves.iter().enumerate() {
+        h.u64(i as u64);
+        h.str(&g.g1846_move_wire(m).to_string());
+        match m.price {
+            Some(r) => {
+                h.i64(r.lo as i64);
+                h.i64(r.hi as i64);
+                h.i64(r.step as i64);
+            }
+            None => h.i64(i64::MIN),
+        }
+    }
+}
+
+/// What a legal-move walk saw: its digest, the moves applied, and where it ended.
+#[derive(Debug, Clone)]
+struct LegalWalk {
+    digest: u64,
+    moves: usize,
+    positions_rules_only: usize,
+    finished: bool,
+    reason: String,
+    round: String,
+    phase: String,
+    kinds: std::collections::BTreeMap<String, usize>,
+    /// Positions where a receivership corporation acts, and the Ruby dead ends the walk recorded (neither hashed).
+    receivership: usize,
+    dead_ends: u32,
+}
+
+/// One legal-move walk: both policies' lists hashed at every position, the walk's policy picking.
+fn walk_1846_legal(players: u32, seed: u64, rules: &[&str], rules_policy: bool, max_moves: usize) -> LegalWalk {
+    let mut g = new_game(players, seed, rules);
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut h = Fnv::new();
+    let mut moves = 0usize;
+    let mut rules_only = 0usize;
+    let mut kinds = std::collections::BTreeMap::new();
+    let mut receivership = 0usize;
+    while moves < max_moves && !g.finished {
+        let restricted = g.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+        let all = g.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
+        hash_moves(&mut h, &g, &restricted);
+        hash_moves(&mut h, &g, &all);
+        if all.len() != restricted.len() {
+            rules_only += 1;
+        }
+        let legal = if rules_policy { &all } else { &restricted };
+        if legal.is_empty() {
+            panic!("1846 {players}p seed {seed}: no move in {:?}", g.r46().kind);
+        }
+        let k = pick_steady(&g, legal, &mut rng);
+        let m = pick_price_steady(&legal[k], &mut rng);
+        if g.g1846_receivership(m.action.entity_id()) {
+            receivership += 1;
+        }
+        h.u64(k as u64);
+        h.str(&g.g1846_move_wire(&m).to_string());
+        *kinds.entry(format!("{}:{}", g.r46().kind.ruby_name(), m.action.action_type())).or_insert(0) += 1;
+        g.g1846_apply_move(&m)
+            .unwrap_or_else(|e| panic!("1846 {players}p seed {seed}: generated move refused: {}", e.message));
+        moves += 1;
+    }
+    h.str(&end_state(&g));
+    h.u64(g.finished as u64);
+    let result: std::collections::BTreeMap<u32, i32> = g.g1846_results().into_iter().collect();
+    for (p, v) in result {
+        h.u64(p as u64);
+        h.i64(v as i64);
+    }
+    let s = g.g1846_snapshot_value().unwrap_or_default();
+    LegalWalk {
+        digest: h.0,
+        moves,
+        positions_rules_only: rules_only,
+        finished: g.finished,
+        reason: s["game_end_reason"].as_str().unwrap_or("").to_string(),
+        round: g.r46().kind.ruby_name().to_string(),
+        phase: g.phase.name.clone(),
+        kinds,
+        receivership,
+        dead_ends: g.g46().ruby_dead_ends,
+    }
+}
+
+const MAX_MOVES_1846_LEGAL: usize = 3000;
+
+/// 18 walks: 3-5 players x the three rule sets x both policies (each player count and each rule set walked under
+/// both).
+fn cases_1846_legal() -> Vec<(u32, u64, usize, bool)> {
+    (0..18u64)
+        .map(|k| {
+            let players = 3 + (k % 3) as u32;
+            let combo = (k / 6) as usize;
+            let rules = k % 6 >= 3;
+            (players, 5846 + k, combo, rules)
+        })
+        .collect()
+}
+
+/// (players, seed, rule set (RULES_1846), rules policy?, digest): pinned on branch port/g1846 when the port was
+/// finished for review (the engine of the port's last engine commit, 23343f6).
+#[rustfmt::skip]
+const PINNED_1846_LEGAL: &[(u32, u64, usize, bool, u64)] = &[
+    (3, 5846, 0, false, 0x6daa35c86324b39f), // 417 moves, finished (bank), ends in Operating (phase II), rules-only moves at 103 positions
+    (4, 5847, 0, false, 0xf5994ce7766b0118), // 695 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 246 positions
+    (5, 5848, 0, false, 0xc1f919d42d3212c7), // 613 moves, finished (bank), ends in Operating (phase III), rules-only moves at 268 positions
+    (3, 5849, 0, true, 0x007f356eae07215d), // 391 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 63 positions
+    (4, 5850, 0, true, 0x1718c9eae448a70a), // 579 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 120 positions
+    (5, 5851, 0, true, 0x3abac67539944e64), // 697 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 145 positions
+    (3, 5852, 1, false, 0x1f825831e97068f6), // 265 moves, finished (bank), ends in Operating (phase II), rules-only moves at 76 positions
+    (4, 5853, 1, false, 0x5d252d01e0002aa0), // 442 moves, finished (bank), ends in Operating (phase III), rules-only moves at 209 positions
+    (5, 5854, 1, false, 0x41bb931f3cfd7ac9), // 753 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 209 positions
+    (3, 5855, 1, true, 0x3ac00850069b249b), // 555 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 124 positions
+    (4, 5856, 1, true, 0x1c11b4f9e2e8158e), // 660 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 142 positions
+    (5, 5857, 1, true, 0xf3fa2eed25e779a8), // 756 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 184 positions
+    (3, 5858, 2, false, 0xfd771cdc49d4a414), // 575 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 129 positions
+    (4, 5859, 2, false, 0x04b23210b81ecf82), // 452 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 116 positions
+    (5, 5860, 2, false, 0xe17723871df99e41), // 704 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 194 positions
+    (3, 5861, 2, true, 0xd20be61611c8b6b9), // 468 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 89 positions
+    (4, 5862, 2, true, 0x60c7b604d239c3e7), // 571 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 142 positions
+    (5, 5863, 2, true, 0xcc261b87d98133f0), // 787 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 179 positions
+];
+
+/// The legal-move walks: 18 cases (3-5 players, the three rule sets, both policies) through every round to the
+/// game's end or 3,000 moves, both policies' lists in the generator's order at every position.
+#[test]
+fn training_neutrality_1846_legal_move_walks() {
+    let mut got = Vec::new();
+    let mut total = 0;
+    let mut finished = 0;
+    let mut all = Fnv::new();
+    let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let (mut receivership, mut dead_ends, mut rules_only) = (0usize, 0u32, 0usize);
+    for (players, seed, combo, rules) in cases_1846_legal() {
+        let w = walk_1846_legal(players, seed, RULES_1846[combo], rules, MAX_MOVES_1846_LEGAL);
+        total += w.moves;
+        for (k, v) in &w.kinds {
+            *kinds.entry(k.clone()).or_insert(0) += v;
+        }
+        finished += w.finished as usize;
+        receivership += w.receivership;
+        dead_ends += w.dead_ends;
+        rules_only += w.positions_rules_only;
+        all.u64(w.digest);
+        eprintln!(
+            "    ({players}, {seed}, {combo}, {rules}, 0x{:016x}), // {} moves, {}, ends in {} (phase {}), rules-only moves at {} positions",
+            w.digest,
+            w.moves,
+            if w.finished { format!("finished ({})", w.reason) } else { "cut".to_string() },
+            w.round,
+            w.phase,
+            w.positions_rules_only
+        );
+        got.push((players, seed, combo, rules, w.digest));
+    }
+    eprintln!(
+        "training neutrality 1846 (legal-move walks): {} walks, {total} moves, {finished} finished, digest 0x{:016x}",
+        got.len(),
+        all.0
+    );
+    eprintln!(
+        "    positions with rules-only moves {rules_only}, receivership moves {receivership}, Ruby dead ends recorded {dead_ends}"
+    );
+    eprintln!("    moves played (round:type): {kinds:?}");
+    assert_eq!(got.len(), PINNED_1846_LEGAL.len(), "the pinned 1846 legal-move list and the cases differ: re-pin (module doc)");
+    for (g, p) in got.iter().zip(PINNED_1846_LEGAL) {
+        assert_eq!((g.0, g.1, g.2, g.3), (p.0, p.1, p.2, p.3), "the pinned 1846 legal-move list's order changed");
+        assert_eq!(
+            g.4, p.4,
+            "1846's generator, its order or its rules changed: {}p seed {} rules {:?} policy rules {}",
+            g.0, g.1, RULES_1846[g.2], g.3
+        );
+    }
+}
+
+/// The same legal-move walk twice gives the same digest (the generator's order depends on no hash-map order).
+#[test]
+fn training_neutrality_1846_legal_move_walk_is_deterministic() {
+    let a = walk_1846_legal(4, 11, RULES_1846[1], true, 400);
+    let b = walk_1846_legal(4, 11, RULES_1846[1], true, 400);
+    assert_eq!((a.digest, a.moves), (b.digest, b.moves));
 }
