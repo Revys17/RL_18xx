@@ -4,8 +4,10 @@
 //! optional rule and both cross-player policies. A walk fails on a panic, on
 //! a generated move the engine refuses, on a state of a ported round with no
 //! move, and on certificates and `share_holders` that disagree where Ruby's
-//! agree (every path but the receivership buy keeps them equal). It stops
-//! where the operating round's stage begins.
+//! agree (every path but the receivership buy keeps them equal). The first
+//! walks stop where the operating round begins; `g1846_fuzz_whole_games`
+//! plays whole games (every round, every generated move applied, a ranged
+//! move at a random price) to their end.
 
 use std::collections::HashMap;
 
@@ -56,7 +58,7 @@ pub(crate) fn walk(g: &mut BaseGame, seed: u64, policy: CrossPlayerPolicy, busy:
         if !seen.contains(&t) {
             seen.push(t);
         }
-        g.g1846_process_action(&m.action)
+        g.g1846_apply_move(&m)
             .unwrap_or_else(|e| panic!("seed {seed}: generated {:?} refused: {}", m.action, e.message));
         check_holders(g);
         n += 1;
@@ -114,7 +116,7 @@ fn g1846_policies_agree_before_the_operating_round() {
             let wb: Vec<String> = b.iter().map(|m| g.g1846_move_wire(m).to_string()).collect();
             assert_eq!(wa, wb);
             let m = pick(&a, &mut rng, 0.8).clone();
-            g.g1846_process_action(&m.action).unwrap();
+            g.g1846_apply_move(&m).unwrap();
             n += 1;
         }
         assert_eq!(g.r46().kind, RoundKind::Operating);
@@ -141,7 +143,7 @@ fn g1846_generator_is_complete_on_shares() {
                     for b in g.g1846_bundles_for_corporation(&me, c) {
                         let m = g.g1846_share_move(&pid.to_string(), &b, true);
                         let mut cl = g.clone_for_search_without_log();
-                        let ok = cl.g1846_process_action(&m.action).is_ok();
+                        let ok = cl.g1846_apply_move(&m).is_ok();
                         assert_eq!(ok, wires.contains(&g.g1846_move_wire(&m).to_string()), "sell {b:?}");
                     }
                     // a buy: some offered buy of the same corporation and
@@ -152,7 +154,7 @@ fn g1846_generator_is_complete_on_shares() {
                             let b = super::corp::Bundle { corp: c.clone(), shares: vec![i], percent: pct, share_price: None };
                             let m = g.g1846_share_move(&pid.to_string(), &b, false);
                             let mut cl = g.clone_for_search_without_log();
-                            cl.g1846_process_action(&m.action).is_ok()
+                            cl.g1846_apply_move(&m).is_ok()
                         });
                         let offered = moves.iter().any(|m| match &m.action {
                             crate::actions::Action::BuyShares { corporation_sym, share_indices, .. } => {
@@ -168,7 +170,7 @@ fn g1846_generator_is_complete_on_shares() {
                 }
             }
             let m = pick(&moves, &mut rng, 0.8).clone();
-            g.g1846_process_action(&m.action).unwrap();
+            g.g1846_apply_move(&m).unwrap();
             n += 1;
         }
     }
@@ -197,4 +199,68 @@ fn g1846_generator_offers_the_receivership_buy() {
     st::turn_of(&mut g, 3);
     let wires: Vec<String> = g.g1846_legal_moves().iter().map(|m| g.g1846_move_wire(m).to_string()).collect();
     assert!(!wires.iter().any(|w| w.contains(&want)), "{wires:?}");
+}
+
+/// Walk whole games (every round) over the generator's moves. Returns the
+/// moves applied and the action types seen.
+pub(crate) fn walk_full(g: &mut BaseGame, seed: u64, policy: CrossPlayerPolicy, busy: f64, max_moves: usize) -> (usize, Vec<String>) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut seen: Vec<String> = Vec::new();
+    let mut n = 0;
+    while n < max_moves && !g.finished {
+        let moves = g.g1846_legal_moves_with(policy);
+        assert!(
+            !moves.is_empty(),
+            "seed {seed}: no move in {:?} {} (step {:?}, entity {:?})",
+            g.r46().kind,
+            g.r46().round_num,
+            g.g1846_active_step().map(|i| g.r46().steps[i]),
+            g.g1846_active_step().and_then(|i| g.g1846_step_current_entity(i))
+        );
+        let m = pick(&moves, &mut rng, busy).clone();
+        let m = match m.price {
+            Some(r) if r.hi > r.lo => m.with_price(rng.gen_range(r.lo..=r.hi)),
+            _ => m,
+        };
+        let t = m.action.action_type().to_string();
+        if !seen.contains(&t) {
+            seen.push(t);
+        }
+        g.g1846_apply_move(&m)
+            .unwrap_or_else(|e| panic!("seed {seed} move {n}: generated {:?} refused: {}", m.action, e.message));
+        n += 1;
+    }
+    (n, seen)
+}
+
+#[test]
+fn g1846_fuzz_whole_games() {
+    let mut seen_all: Vec<String> = Vec::new();
+    let mut total = 0;
+    let mut ended = 0;
+    let n_walks = std::env::var("G1846_FUZZ_WALKS").ok().and_then(|s| s.parse().ok()).unwrap_or(18u64);
+    for k in 0..n_walks {
+        let players = 3 + (k % 3) as u32;
+        let rules = RULES[((k / 3) % 3) as usize];
+        let seed = 7000 + k;
+        let policy = if k % 2 == 0 { CrossPlayerPolicy::RESTRICTED } else { CrossPlayerPolicy::RULES };
+        let busy = [0.6, 0.8, 0.9][(k % 3) as usize];
+        let mut g = new_game(players, seed, rules);
+        let (n, seen) = walk_full(&mut g, seed, policy, busy, 3000);
+        total += n;
+        if g.finished {
+            ended += 1;
+        }
+        eprintln!("walk {k}: {players}p {rules:?} {n} moves, finished {} ({:?})", g.finished, g.g46().game_end_reason);
+        for t in seen {
+            if !seen_all.contains(&t) {
+                seen_all.push(t);
+            }
+        }
+    }
+    eprintln!("1846 whole-game fuzz: {ended} of {n_walks} ended, {total} moves, types {seen_all:?}");
+    assert_eq!(ended, n_walks, "a walk did not reach the game's end in 3,000 moves");
+    for t in ["lay_tile", "place_token", "run_routes", "dividend", "buy_train", "buy_company", "assign", "bankrupt"] {
+        assert!(seen_all.iter().any(|s| s == t), "no walk generated {t}");
+    }
 }

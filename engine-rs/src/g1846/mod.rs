@@ -49,6 +49,7 @@ pub mod family;
 mod fuzz;
 pub mod graph;
 pub mod legal;
+pub mod legal_or;
 pub mod market;
 #[cfg(test)]
 mod neutrality;

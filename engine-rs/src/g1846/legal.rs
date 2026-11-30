@@ -54,11 +54,14 @@ pub struct Move {
     pub price: Option<PriceRange>,
     /// The certificates' Ruby ids (buy / sell), for the wire form.
     pub shares: Vec<String>,
+    /// A company's issue or redemption: the bundle's `share_price` (Ruby
+    /// trusts the action's; the wire carries it).
+    pub share_price: Option<i32>,
 }
 
 impl Move {
     pub(crate) fn plain(action: Action) -> Move {
-        Move { action, price: None, shares: Vec::new() }
+        Move { action, price: None, shares: Vec::new(), share_price: None }
     }
 
     /// The move with its price-bearing parameter set to `p`.
@@ -93,29 +96,43 @@ pub fn g1846_generator_status(step: Step, action_type: &str) -> GenStatus {
             ReplayOnly("never offered in 1846: no phase lets players trade privates, no private is the bank's")
         }
         (Step::BuySellParShares, _) => ReplayOnly("not offered by the stock round"),
-        (Step::Assign, "assign" | "pass") => NotPorted,
-        (Step::DiscardTrain, "discard_train") => NotPorted,
+        (Step::Assign, "assign") => Generated,
+        (Step::Assign, "pass") => Generated,
+        (Step::DiscardTrain, "discard_train") => Generated,
+        (Step::Bankrupt, "bankrupt") => Generated,
+        (Step::SpecialToken, "place_token") => Generated,
+        (Step::SpecialToken, "pass") => ReplayOnly("SpecialToken's pass is a teleport's; 1846 has none"),
+        (Step::SpecialTrack, "lay_tile" | "pass") => Generated,
+        (Step::BuyCompany | Step::BuyCompanyBlocks, "buy_company" | "pass") => Generated,
+        (Step::IssueShares, "buy_shares" | "sell_shares") => Generated,
+        (Step::IssueShares, "pass") => ReplayOnly("IssueShares does not block in 1846: no pass is offered"),
+        (Step::TrackAndToken, "lay_tile" | "place_token" | "pass") => Generated,
+        (Step::Route, "run_routes") => Generated,
+        (Step::Dividend, "dividend") => Generated,
+        (Step::BuyTrain, "buy_train" | "sell_shares" | "pass") => Generated,
         (
-            Step::Bankrupt
+            Step::Assign
+            | Step::DiscardTrain
+            | Step::Bankrupt
             | Step::SpecialToken
             | Step::SpecialTrack
             | Step::BuyCompany
+            | Step::BuyCompanyBlocks
             | Step::IssueShares
             | Step::TrackAndToken
             | Step::Route
             | Step::Dividend
-            | Step::BuyTrain
-            | Step::BuyCompanyBlocks,
+            | Step::BuyTrain,
             _,
-        ) => NotPorted,
-        (Step::Assign | Step::DiscardTrain, _) => ReplayOnly("not offered by this step"),
+        ) => ReplayOnly("not offered by this step"),
     }
 }
 
 impl BaseGame {
-    /// Whether the live round's steps are ported (the generator moves there).
+    /// Whether the live round's steps are ported (the generator moves there):
+    /// every round is, since the operating round's stage.
     pub fn g1846_round_ported(&self) -> bool {
-        self.g1846.is_some() && !self.finished && self.r46().kind != RoundKind::Operating
+        self.g1846.is_some() && !self.finished
     }
 
     /// The legal moves under the title's cross-player policy.
@@ -125,7 +142,7 @@ impl BaseGame {
     }
 
     /// The legal moves under `policy` (see the module docs).
-    pub fn g1846_legal_moves_with(&mut self, _policy: CrossPlayerPolicy) -> Vec<Move> {
+    pub fn g1846_legal_moves_with(&mut self, policy: CrossPlayerPolicy) -> Vec<Move> {
         if self.finished || self.g1846.is_none() {
             return Vec::new();
         }
@@ -135,10 +152,69 @@ impl BaseGame {
         match self.r46().steps[bi] {
             Step::DraftDistribution => self.g1846_gen_draft(&ent, &mut cands),
             Step::BuySellParShares => self.g1846_gen_bsps(&ent, &mut cands),
-            // the operating round: its stage
+            Step::DiscardTrain | Step::Assign if self.r46().kind != RoundKind::Operating => {
+                // (the stock round's DiscardTrain / Assign never act in 1846)
+            }
+            _ => {
+                // the operating round: snapshot Ruby's graph caches (the
+                // generator's questions must not leave answers Ruby's replay
+                // never asked)
+                let (t, r, g) = (self.g46().rb_tokens.snapshot(), self.g46().rb_routes.snapshot(), self.g46().rb_graphs.snapshot());
+                let memo = self.r46().memo.clone();
+                self.g1846_gen_or(bi, &ent, policy, &mut cands);
+                self.g46().rb_tokens.restore(t);
+                self.g46().rb_routes.restore(r);
+                self.g46().rb_graphs.restore(g);
+                self.r46m().memo = memo;
+            }
+        }
+        // the same move twice (an entity's step and its company's) once
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for m in cands {
+            let key = format!("{}|{:?}", self.g1846_move_wire(&m), m.price.map(|r| (r.lo, r.hi)));
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            if self.g1846_move_applies(&m) && self.g1846_pair_completes(&m, policy) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// A company's first lay of a pair (`must_lay_together`: MC, O&I,
+    /// Little Miami) is offered only if the company then has a move: Little
+    /// Miami's second lay, or its pass, must connect H12 and G13 (Ruby's
+    /// post-check), so a first lay no second can complete would leave the
+    /// round with no legal action — Ruby's dead end; the printed rules allow
+    /// no such lay (the port log lists this).
+    fn g1846_pair_completes(&self, m: &Move, policy: CrossPlayerPolicy) -> bool {
+        let Action::LayTile { entity_id, .. } = &m.action else { return true };
+        if !matches!(self.g1846_entity(entity_id), Ent::Company(_)) {
+            return true;
+        }
+        let mut g = self.clone_for_search_without_log();
+        if g.g1846_apply_move(m).is_err() {
+            return false;
+        }
+        if g.or46().st_company.as_deref() != Some(entity_id.as_str()) {
+            return true;
+        }
+        !g.g1846_legal_moves_with(policy).is_empty()
+    }
+
+    /// Apply a move (its raw `share_price` / `percent` set first, as the
+    /// PyO3 entry does for a recorded action).
+    pub fn g1846_apply_move(&mut self, m: &Move) -> Result<(), crate::actions::GameError> {
+        match &m.action {
+            Action::BuyShares { percent, .. } | Action::SellShares { percent, .. } => {
+                self.g1846_set_pending(m.share_price, Some(*percent as i32));
+            }
             _ => {}
         }
-        cands.into_iter().filter(|m| self.g1846_move_applies(m)).collect()
+        self.g1846_process_action(&m.action)
     }
 
     /// The move applies to a clone (a ranged move at both ends).
@@ -149,7 +225,7 @@ impl BaseGame {
         };
         ends.iter().all(|e| {
             let mut g = self.clone_for_search_without_log();
-            g.g1846_process_action(&e.action).is_ok()
+            g.g1846_apply_move(e).is_ok()
         })
     }
 
@@ -237,7 +313,7 @@ impl BaseGame {
                 share_indices,
             }
         };
-        Move { action, price: None, shares }
+        Move { action, price: None, shares, share_price: b.share_price }
     }
 
     /// The certificates a holder offers a buyer: its first buyable 10%
@@ -357,9 +433,74 @@ impl BaseGame {
             Action::BuyShares { percent, .. } | Action::SellShares { percent, .. } => {
                 o.insert("shares".into(), json!(m.shares));
                 o.insert("percent".into(), json!(percent));
+                if let Some(p) = m.share_price {
+                    o.insert("share_price".into(), json!(p));
+                }
+            }
+            Action::LayTile { hex_id, tile_id, rotation, .. } => {
+                o.insert("hex".into(), json!(hex_id));
+                o.insert("tile".into(), json!(tile_id));
+                o.insert("rotation".into(), json!(rotation));
+            }
+            Action::PlaceToken { hex_id, city_index, .. } => {
+                // Ruby City#id: "<tile id>-<index>"
+                let tile = self.g1846_ruby_tile_id(hex_id);
+                o.insert("city".into(), json!(format!("{tile}-{city_index}")));
+            }
+            Action::RunRoutes { routes, .. } => {
+                // (no revenue: Ruby prices and checks each route)
+                let rs: Vec<Value> = routes
+                    .iter()
+                    .map(|r| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "nodes": r.nodes}))
+                    .collect();
+                o.insert("routes".into(), json!(rs));
+            }
+            Action::Dividend { kind, .. } => {
+                o.insert("kind".into(), json!(kind.as_str()));
+            }
+            Action::BuyTrain { train_name, price, variant, .. } => {
+                o.insert("train".into(), json!(train_name));
+                o.insert("price".into(), json!(price));
+                if let Some(v) = variant {
+                    o.insert("variant".into(), json!(v));
+                }
+            }
+            Action::DiscardTrain { train_name, .. } => {
+                o.insert("train".into(), json!(train_name));
+            }
+            Action::BuyCompany { company_sym, price, .. } => {
+                o.insert("company".into(), json!(company_sym));
+                o.insert("price".into(), json!(price));
+            }
+            Action::Assign { target, target_type, .. } => {
+                o.insert("target".into(), json!(target));
+                let t = if target_type == "hex" {
+                    "hex"
+                } else if self.g46().minors.iter().any(|m| m == target) {
+                    "minor"
+                } else {
+                    "corporation"
+                };
+                o.insert("target_type".into(), json!(t));
             }
             _ => {}
         }
         Value::Object(o)
+    }
+
+    /// Ruby `Tile#id` of a hex's tile: a laid tile's instance; a preprinted
+    /// tile's "<hex>-<its index in its map.rb HEXES group>" (`Tile.for(...,
+    /// index:)` counts the coordinates sharing its colour and code).
+    pub(crate) fn g1846_ruby_tile_id(&self, hex: &str) -> String {
+        if let Some(&hi) = self.hex_idx.get(hex) {
+            if super::track::tile_laid(&self.hexes[hi].tile) {
+                return self.hexes[hi].tile.id.clone();
+            }
+        }
+        let all = self.fam46().hex_dsl_all;
+        let Some(pos) = all.iter().position(|(c, _, _)| *c == hex) else { return format!("{hex}-0") };
+        let (_, dsl, color) = all[pos];
+        let idx = all[..pos].iter().filter(|(_, d, c)| *d == dsl && *c == color).count();
+        format!("{hex}-{idx}")
     }
 }
