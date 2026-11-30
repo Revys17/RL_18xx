@@ -132,6 +132,10 @@ def rust_dump(game: dict) -> list[dict]:
         action = dict(action)
         if action.get("entity_type") == "player":
             action["entity"] = action["user"] = base + seat[action["entity"]]
+        # (the players `purchase_for` / `borrow_from` name, renumbered as the entity is: 1871's Union Bank purchases)
+        for key in ("purchase_for", "borrow_from"):
+            if action.get(f"{key}_type") == "player" and action.get(key) in seat:
+                action[key] = base + seat[action[key]]
         try:
             rust.process_action(action)
         except BaseException as exc:  # noqa: BLE001 — incl. pyo3 panics

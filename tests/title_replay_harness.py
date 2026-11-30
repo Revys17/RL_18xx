@@ -148,6 +148,15 @@ def ruby_filtered_actions(actions: list[dict], mark_auto: bool = False) -> list[
     return out
 
 
+def _map_player_refs(action: dict, player_mapping: dict) -> None:
+    """Renumber the players an action names besides its entity: Ruby's ``purchase_for`` / ``borrow_from`` (with
+    ``*_type`` "player"; 1871's Union Bank purchases: a player buys for the Union Bank, id -1, borrowing from
+    themself). Ids outside the game's players (the Union Bank's -1) stay."""
+    for key in ("purchase_for", "borrow_from"):
+        if action.get(f"{key}_type") == "player" and action.get(key) in player_mapping:
+            action[key] = player_mapping[action[key]]
+
+
 def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> ReplayReport:
     """Replay one recorded 18xx.games/fixture game dict through the Rust
     engine. Raises TitleUnsupported / ReplayError; returns a ReplayReport.
@@ -199,6 +208,7 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
                 )
             action["entity"] = mapped
             action["user"] = mapped
+        _map_player_refs(action, player_mapping)
         if on_action is not None:
             on_action(rust, i, action)
         try:
@@ -224,6 +234,7 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
                     )
                 auto["entity"] = mapped
                 auto["user"] = mapped
+            _map_player_refs(auto, player_mapping)
             try:
                 rust.process_action(auto)
             except BaseException as exc:
