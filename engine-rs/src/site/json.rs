@@ -181,7 +181,15 @@ pub fn action_from_json(a: &Value) -> Result<Action, GameError> {
         "discard_train" => Action::DiscardTrain { entity_id, train_name: s(a, "train")? },
         "buy_company" => Action::BuyCompany { entity_id, company_sym: s(a, "company")?, price: i(a, "price")? },
         "bankrupt" => Action::Bankrupt { entity_id },
-        "choose" => Action::Choose { entity_id, choice: s(a, "choice")? },
+        // (1817's corporation size is an integer choice, as Ruby's pages post it: `{"choice": 5}`; Ruby compares it as
+        // one, `choices.include?(size)`. A string as before.)
+        "choose" => Action::Choose {
+            entity_id,
+            choice: match get(a, "choice") {
+                Some(v) if v.is_number() => int(v).map(|n| n.to_string()).ok_or_else(|| GameError::new("'choice' must be an integer or a string"))?,
+                _ => s(a, "choice")?,
+            },
+        },
         // 1867's merger round (docs/SITE_ENGINE_RS_1867.md §3.1): one wire type `merge` for adding a minor, naming
         // the major of a merger or of a conversion (Ruby's step state tells them apart); `convert`; `remove_token`
         // (ReduceTokens: a city by id and its slot)
@@ -202,6 +210,10 @@ pub fn action_from_json(a: &Value) -> Result<Action, GameError> {
             target: s(a, "target")?,
             target_type: opt_s(a, "target_type")?.unwrap_or_else(|| "hex".into()),
         },
+        // 1817's (docs/SITE_ENGINE_RS_1817.md), as `Action::from_py_dict` reads them
+        "take_loan" => Action::TakeLoan { entity_id, loan: opt_i(a, "loan")?.map(|l| l as u32) },
+        "payoff_loan" => Action::PayoffLoan { entity_id, loan: opt_i(a, "loan")?.map(|l| l as u32) },
+        "short" => Action::Short { entity_id, corporation_sym: s(a, "corporation")? },
         other => return Err(GameError::new(format!("unsupported action type: {other}"))),
     })
 }
@@ -368,6 +380,20 @@ mod tests {
         s.laid("8-2", "H12");
         assert_eq!(s.next("8"), Some("8-0"));
         assert_eq!(s.next("16"), None);
+    }
+
+    #[test]
+    fn an_integer_choice_reads_as_its_string() {
+        // 1817's size: Ruby's pages post an integer
+        let a = action_from_json(&json!({"type": "choose", "entity": 4, "choice": 5})).unwrap();
+        assert!(matches!(a, Action::Choose { ref choice, .. } if choice == "5"));
+        let b = action_from_json(&json!({"type": "choose", "entity": 4, "choice": "double"})).unwrap();
+        assert!(matches!(b, Action::Choose { ref choice, .. } if choice == "double"));
+        assert!(action_from_json(&json!({"type": "choose", "entity": 4, "choice": 2.5})).is_err());
+        let c = action_from_json(&json!({"type": "take_loan", "entity": "NYC", "entity_type": "corporation", "loan": 69})).unwrap();
+        assert!(matches!(c, Action::TakeLoan { loan: Some(69), .. }));
+        let d = action_from_json(&json!({"type": "short", "entity": 7, "corporation": "PLE"})).unwrap();
+        assert!(matches!(d, Action::Short { ref corporation_sym, .. } if corporation_sym == "PLE"));
     }
 
     #[test]

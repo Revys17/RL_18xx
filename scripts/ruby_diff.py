@@ -65,10 +65,13 @@ def ensure_gems(gems: Path) -> None:
 TOKENS = False
 
 # The Ruby rig per title. The default: the ruby:3.2-slim image over a tobymao clone, with the require_all gem
-# dir mounted. 1817's reference is the site's fork (--ruby-repo ~/workspace/18xx-next), run in the site's own
-# image (which carries its gems) with no network (docs/RUST_PORT_1817_1871_1846.md "Port log").
+# dir mounted. 1817's and 1846's reference is the site's fork (--ruby-repo ~/workspace/18xx-next), run in the site's
+# own image (which carries its gems) with no network (docs/RUST_PORT_1817_1871_1846.md "Port log", "Port log (1846)").
 DEFAULT_RIG = {"image": "ruby:3.2-slim", "network": None, "gems": True}
-RUBY_RIGS = {"1817": {"image": "18xx_rack:dev", "network": "none", "gems": False}}
+RUBY_RIGS = {
+    "1817": {"image": "18xx_rack:dev", "network": "none", "gems": False},
+    "1846": {"image": "18xx_rack:dev", "network": "none", "gems": False},
+}
 
 
 def ruby_rig(title: str | None) -> dict:
@@ -182,6 +185,48 @@ def rust_dump(game: dict) -> list[dict]:
                 "finished": snap["finished"],
                 "bank": snap["bank"],
             }
+        elif title == "1846":
+            snap = json.loads(rust.g1846_snapshot())
+            in_play = set(snap["corporations"])
+            row = {
+                "id": fid,
+                "round": snap["round"],
+                "step": snap["step"],
+                "ent": _seat_name((snap["ent"] or "").removeprefix("player:") or None, base),
+                "phase": snap["phase"],
+                "corps": {c.sym: {"p": snap["corps"][c.sym]["p"], "cash": c.cash, "fl": c.floated,
+                                  "tr": [t.name for t in c.trains]}
+                          for c in rust.corporations if c.sym in in_play},
+                "pcash": {str(p["id"] - base): p["cash"] for p in snap["players"]},
+                "deck": snap["draft"]["deck"],
+                "choices": [[p - base, cs] for p, cs in snap["draft"]["choices"]],
+                "removals": snap["removals"],
+                "rand": snap["rand"],
+                "companies": {c["sym"]: _owner_seat(c["owner"], base) for c in snap["companies"]
+                              if c.get("owner") and not c.get("closed")},
+                "prices": {c["sym"]: c["min_bid"] for c in snap["companies"] if not c.get("closed")},
+                "minors": {m: {"owner": _owner_seat(v["owner"], base) if v["owner"] else None, "cash": v["cash"],
+                               "fl": v["fl"], "closed": v["closed"], "tr": v["tr"]}
+                           for m, v in snap["minors"].items()},
+                "order": [p - base for p in snap["order"]],
+                "passed": [p["id"] - base for p in snap["players"] if p["passed"]],
+                "cert_limit": snap["cert_limit"],
+                "train_ids": {s: v["tr"] for s, v in snap["corps"].items()},
+                "depot": snap["depot_head"],
+                # (the operating round's stage: the laid tiles, the assignments)
+                "tiles": snap["tiles"],
+                "assigned": snap["assigned"],
+                "finished": snap["finished"],
+                "bank": snap["bank"],
+                # (the stock round's stage)
+                "shares": {s: [[i, pct, _owner_seat(o, base)] for i, pct, o, _pres in v["shares"]]
+                           for s, v in snap["corps"].items()},
+                "holders": {s: [[_owner_seat(o, base), pct] for o, pct in v["holders"]] for s, v in snap["corps"].items()},
+                "corp_owner": {s: _owner_seat(v["owner"], base) if v["owner"] else None for s, v in snap["corps"].items()},
+                "corp_tokens": {s: v["tokens"] for s, v in snap["corps"].items()},
+                "ipoed": [s for s in snap["corporations"] if snap["corps"][s]["ipoed"]],
+                "cells": {s: v["cell"] for s, v in snap["corps"].items() if v["cell"] is not None},
+            }
         else:
             rt, _, step, _ = rust.debug_state()
             row = {
@@ -240,7 +285,7 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
             out.append(f"{sym} cash rs={ca['cash']} rb={cb['cash']}")
         if title.startswith("1822") and sorted(ca["tr"]) != sorted(cb["tr"]):
             out.append(f"{sym} trains rs={ca['tr']} rb={cb['tr']}")
-    if title.startswith("1822") or title == "1817":
+    if title.startswith("1822") or title in ("1817", "1846"):
         for sym, cb in b["corps"].items():
             if sym not in a["corps"] and (cb["fl"] or cb["cash"]):
                 out.append(f"{sym} missing in rust")
@@ -266,6 +311,27 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
             if k in b and a.get(k) != b.get(k):
                 if isinstance(b[k], dict):
                     d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}
+                    out.append(f"{k} {d}")
+                else:
+                    out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
+        if not (a.get("finished") or b.get("finished")):
+            for k in ("step", "ent"):
+                if a.get(k) != b.get(k):
+                    out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
+    if title == "1846":
+        for sym, ca in a["corps"].items():
+            cb = b["corps"].get(sym)
+            if cb is not None and sorted(ca["tr"]) != sorted(cb["tr"]):
+                out.append(f"{sym} trains rs={ca['tr']} rb={cb['tr']}")
+        # (the draft's deck and picks, the removals and Ruby's RNG state from the first action on: one draw out of
+        # place changes the whole game, docs §8.8 R13)
+        for k in ("deck", "choices", "removals", "rand", "companies", "prices", "minors", "order", "passed",
+                  "cert_limit", "train_ids", "depot", "phase", "shares", "holders", "corp_owner", "corp_tokens", "ipoed",
+                  "cells", "tiles", "assigned"):
+            if k in b and a.get(k) != b.get(k):
+                if isinstance(b[k], dict):
+                    d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}
+                    d.update({c: (v, None) for c, v in a.get(k, {}).items() if c not in b[k]})
                     out.append(f"{k} {d}")
                 else:
                     out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
@@ -360,7 +426,8 @@ def main() -> int:
         rb_files = list(ex.map(rb, paths))
 
     results = {}
-    summary = {"no_divergence": 0, "diverges": 0, "ruby_rejects": 0, "rust_rejects": 0, "result_differs": 0}
+    summary = {"no_divergence": 0, "diverges": 0, "ruby_rejects": 0, "rust_rejects": 0, "result_differs": 0,
+               "ruby_rejects_rust_accepts": 0}
     for p, rbf in zip(paths, rb_files):
         game = json.load(open(p))
         title = game.get("title", args.title)
@@ -409,6 +476,11 @@ def main() -> int:
             act = next((a for a in game["actions"] if a["id"] == fid), {})
             act = {k: v for k, v in act.items() if k not in ("created_at", "user", "entity_type", "auto_actions")}
             print(f"{p.stem} DIVERGES @{fid} {json.dumps(act)[:140]} | {'; '.join(d[:4])} | {' | '.join(tags)}")
+        elif rb_exc and not (rs_exc and rs_exc["id"] <= rb_exc["id"]):
+            # Ruby refuses an action Rust accepts: not a no-divergence result
+            # (the states agreed up to Ruby's refusal)
+            summary["ruby_rejects_rust_accepts"] += 1
+            print(f"{p.stem} RUBY REJECTS, RUST ACCEPTS @{rb_exc['id']} | {' | '.join(tags)}")
         else:
             summary["no_divergence"] += 1
             # (a Rust refusal ends the compared rows: the states agreed up to it)
