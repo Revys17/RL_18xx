@@ -290,6 +290,31 @@ class _LockedClient:
         return Locked(server)
 
 
+class _ValueOnlyClient:
+    """The critic as a ``lockstep.GenericEvaluator`` value client: a value-only forward (the evaluator reads only its
+    ``win`` / ``score``; the full forward also scored every legal row), in-process under ``lock``."""
+
+    def __init__(self, model, lock, device="cpu"):
+        self.model = model
+        self.lock = lock
+        self.device = device
+
+    def send_inputs(self, arrays: dict, price_eps: float = 0.0, want_price_logp: bool = False, compress: bool = True):
+        return arrays
+
+    def receive_outputs(self, pending):
+        import torch
+
+        from rl18xx.agent.alphazero.generic_inference import GenericReply
+
+        with self.lock, torch.no_grad():
+            out = self.model(_to_device(pending, self.device), value_only=True)
+            win = torch.softmax(out["win_logits"].float(), dim=-1).cpu().numpy()
+            score = out["score"].float().cpu().numpy()
+        empty = np.zeros(0, dtype=np.float32)
+        return GenericReply(0, empty, np.zeros(0, dtype=np.int64), empty, win, score)
+
+
 class TitledSystem:
     """One title's networks for the analysis: the policy (priors, prices) at ``temperature``, the critic (None:
     policy only) and the search's settings (``generic_search.BOT_SEARCH`` and the spec's options)."""
@@ -332,7 +357,6 @@ class TitledSystem:
             self.critic.eval()
         self.play = title_play(self.title)
         self.policy_server = LocalGenericServer(self.policy, seed=0)
-        self.critic_server = LocalGenericServer(self.critic, seed=0) if self.critic is not None else None
         self.trained_counts = _trained_counts(self.policy_path)
         policy_label = f"generic:{checkpoint_label(self.policy_path)}@{self.temperature:g}"
         value_label = f"generic:{checkpoint_label(self.critic_path)}#win" if self.critic_path else None
@@ -367,7 +391,10 @@ class TitledSystem:
         from rl18xx.agent.alphazero.lockstep import GenericEvaluator
 
         return GenericEvaluator(
-            _LockedClient(self.policy_server, lock), _LockedClient(self.critic_server, lock), "win", compress=False
+            _LockedClient(self.policy_server, lock),
+            _ValueOnlyClient(self.critic, lock, self.device),
+            "win",
+            compress=False,
         )
 
 

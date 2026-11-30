@@ -189,6 +189,23 @@ def test_eval_matches_the_analysis(analyser_1867, result_1867):
     assert [p["win"] for p in ev["positions"]] == [p["win"] for p in result_1867["positions"]]
 
 
+def test_value_only_critic_matches_the_full_forward(analyser_1867):
+    import threading
+
+    from rl18xx.agent.alphazero import model_generic as mg
+    from rl18xx.agent.alphazero.generic_inference import LocalGenericClient, LocalGenericServer
+
+    sg = analyser_1867.site_game(load(G1867))
+    games = [v.state for v in TA.TitledWalker(sg).visits(stop=120) if v.k % 10 == 5]
+    arrays = mg.build_inputs(games, [mg.legal_actions(g) for g in games], dedupe_maps=True)
+    critic = analyser_1867.system.critic
+    full = LocalGenericClient(LocalGenericServer(critic))
+    fast = TA._ValueOnlyClient(critic, threading.Lock())
+    a = full.receive_outputs(full.send_inputs(arrays, compress=False))
+    b = fast.receive_outputs(fast.send_inputs(arrays))
+    assert np.allclose(a.win, b.win, atol=1e-5) and np.allclose(a.score, b.score, atol=1e-5)
+
+
 def test_think(analyser_1867):
     from rl18xx.agent.advisor.advisor import SearchJob
 
