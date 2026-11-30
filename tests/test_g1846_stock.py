@@ -88,7 +88,8 @@ def _walk(players: int, seed: int, rules: list[str], policy: str | None) -> tupl
     g = engine_rs.BaseGame.new_titled("1846", {i: f"Player {i}" for i in range(1, players + 1)}, rules or None, seed)
     rng = random.Random(seed)
     n = 0
-    while g.g1846_round_ported() and not g.finished and n < 3000:
+    # to the first operating round (the whole game's walks are test_g1846_games.py's and the crate's fuzz)
+    while not g.finished and n < 3000 and json.loads(g.g1846_snapshot())["round"] != "Operating":
         moves = json.loads(g.g1846_legal_moves_json(policy))
         assert moves, f"no move at {n}"
         busy = [m for m in moves if m["wire"]["type"] != "pass"]
@@ -125,6 +126,12 @@ def test_generator_status_table():
                        ("BuySellParShares", "pass")]:
         assert s(step, kind) == "generated", (step, kind)
     assert s("BuySellParShares", "buy_company").startswith("replay_only")
-    for step, kind in [("TrackAndToken", "lay_tile"), ("Route", "run_routes"), ("BuyTrain", "buy_train"),
-                       ("Assign", "assign")]:
-        assert s(step, kind) == "not_ported", (step, kind)
+    # the operating round (stage 3): every step's actions, but two passes no 1846 step offers
+    for step, kind in [("TrackAndToken", "lay_tile"), ("TrackAndToken", "place_token"), ("Route", "run_routes"),
+                       ("Dividend", "dividend"), ("BuyTrain", "buy_train"), ("BuyTrain", "sell_shares"),
+                       ("Assign", "assign"), ("SpecialTrack", "lay_tile"), ("SpecialToken", "place_token"),
+                       ("BuyCompany", "buy_company"), ("IssueShares", "buy_shares"), ("IssueShares", "sell_shares"),
+                       ("DiscardTrain", "discard_train"), ("Bankrupt", "bankrupt")]:
+        assert s(step, kind) == "generated", (step, kind)
+    assert s("IssueShares", "pass").startswith("replay_only")
+    assert s("SpecialToken", "pass").startswith("replay_only")

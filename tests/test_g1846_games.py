@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+import engine_rs
 from tests.title_replay_harness import supported_titles
 
 pytestmark = pytest.mark.skipif("1846" not in supported_titles(), reason="engine lacks 1846")
@@ -77,6 +78,41 @@ def test_the_fixtures_reach_every_round_and_every_end():
     assert {"bank", "all_closed", "bankrupt", "dnf", "manually_ended"} <= ends
 
 
-@pytest.mark.parametrize("entry", REG_GAMES, ids=[g["file"] for g in REG_GAMES])
+STUCK = "closed_last_operator_ruby_stuck.json"
+
+
+@pytest.mark.parametrize("entry", [g for g in REG_GAMES if g["file"] != STUCK],
+                         ids=[g["file"] for g in REG_GAMES if g["file"] != STUCK])
 def test_regression_walk_matches_ruby(entry):
     _compare(json.loads((REGRESSION / entry["file"]).read_text()), entry["rows"])
+
+
+def test_closed_last_operator_follows_the_printed_rules():
+    """A generator walk where the operating round's last corporation (GT) closes as its turn begins: its president
+    sold its share at $10 in B&O's BuyTrain, which ended B&O's turn. Ruby's round is left on the closed GT with a stale
+    memoized step and no move for anyone (a dead end); the engine matches every Ruby row before that last move, then
+    ends the round by the printed rules (a closed corporation does not operate) and says so."""
+    from scripts.ruby_diff import diffs, rust_dump, split
+
+    entry = next(g for g in REG_GAMES if g["file"] == STUCK)
+    game = json.loads((REGRESSION / STUCK).read_text())
+    states, _final, exc = split(rust_dump(game))
+    rb_states, _rb_final, rb_exc = split(entry["rows"])
+    assert exc is None and rb_exc is None
+    last = game["actions"][-1]["id"]
+    for fid, rb in rb_states.items():
+        if fid != last:
+            assert diffs(states[fid], rb, "1846") == [], f"file action {fid}"
+    rb = rb_states[last]
+    assert rb["round"] == "Operating" and rb["ent"] == "GT" and "GT" not in rb["corps"]
+    g = engine_rs.BaseGame.new_titled(
+        "1846", {p["id"]: p["name"] for p in game["players"]}, game["settings"]["optional_rules"] or None,
+        game["settings"]["seed"],
+    )
+    for a in game["actions"]:
+        assert g.g1846_ruby_dead_end() is None
+        g.process_action(dict(a))
+    assert "printed rules" in g.g1846_ruby_dead_end()
+    snap = json.loads(g.g1846_snapshot())
+    assert (snap["round"], snap["round_num"], snap["ent"]) == ("Operating", 2, "B&O")
+    assert json.loads(g.g1846_legal_moves_json("rules"))
