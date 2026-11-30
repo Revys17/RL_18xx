@@ -1632,6 +1632,21 @@ def build_parser():
         "/api/health): the local copy of 18xx.games (9292) has an engine panel. Repeatable",
     )
     p.add_argument(
+        "--api-token-file", type=str, default=None,
+        help="A file holding the token the site's server sends (X-Advisor-Token) on /api/analysis*: required "
+        "there when given (the site asks from a container, without an Origin); without it those routes answer "
+        "extension origins only",
+    )
+    p.add_argument(
+        "--require-token", action="store_true",
+        help="Require the --api-token-file token on every /api/* route, not only /api/analysis*, and answer no "
+        "extension origins: for an instance that serves the site's server only",
+    )
+    p.add_argument(
+        "--analysis-cache-dir", type=str, default="~/.cache/rl18xx-advisor/analysis",
+        help="Where finished analyses are kept (one JSON file each), so a restart keeps them",
+    )
+    p.add_argument(
         "--bots", action="store_true",
         help="Also play bot seats: on the local copy of 18xx.games and/or 18xx.games, each switched on and off "
         "on the admin page /admin (rl18xx/agent/advisor/bot_hub.py)",
