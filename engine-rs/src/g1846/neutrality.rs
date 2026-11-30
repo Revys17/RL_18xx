@@ -217,7 +217,8 @@ const MAX_MOVES_1846_FULL: usize = 3000;
 /// presidents' BuyTrain sales were cut to the printed rules' emergency sales, and when a company pair's blocking
 /// SpecialTrack began to offer the corporation's other companies' moves (fix round 1, port log §12.38); and when the
 /// generator began to hold back a sale into a recorded Ruby dead end (fix round 2, §12.41: four walks), and a sale of
-/// a receivership corporation's shares, which Ruby's menu lacks (§12.41: twelve walks).
+/// a receivership corporation's shares, which Ruby's menu lacks (§12.41: twelve walks), and when a close-cell close
+/// that ends the game at once in Ruby (all closed) stopped counting as a dead end (§12.41: one walk).
 #[rustfmt::skip]
 const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
     use Pick::*;
@@ -236,7 +237,7 @@ const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
         (4, 2857, 2, true, Uniform, 0xbfda256c93e70139), // 516 moves, ends in Operating
         (5, 2858, 0, false, Busy, 0x4473cc4a638dde78), // 426 moves, ends in Operating
         (5, 2859, 0, true, Uniform, 0x734ddd7339f2f9a8), // 482 moves, ends in Operating
-        (5, 2860, 1, false, Busy, 0xd63c95975bce1b13), // 707 moves, ends in Stock
+        (5, 2860, 1, false, Busy, 0x3ebca54a01b8e373), // 705 moves, ends in Stock
         (5, 2861, 1, true, Uniform, 0xfb126248bd36032c), // 639 moves, ends in Stock
         (5, 2862, 2, false, Busy, 0xf3eab43fe3bfb1bf), // 583 moves, ends in Operating
         (5, 2863, 2, true, Uniform, 0x64c0c4d5c1515ffe), // 425 moves, ends in Stock

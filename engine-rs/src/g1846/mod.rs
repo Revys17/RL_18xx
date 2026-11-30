@@ -1073,6 +1073,13 @@ impl BaseGame {
         self.g1846_after_process(action)
     }
 
+    /// `game_end_check_all_closed?`: `(@corporations + @companies).reject(&:closed?).empty?`.
+    pub(crate) fn g1846_all_closed(&self) -> bool {
+        let st = self.g46();
+        st.corporations.iter().all(|c| self.corporations[self.g1846_ci(c)].closed)
+            && st.companies.iter().all(|c| self.g1846_co_idx(c).map_or(true, |i| self.companies[i].closed))
+    }
+
     /// Game::Base#game_end_check over G1846's `game_end_check_values`
     /// (GAME_END_CHECK without the 2p variant's `final_train`), with
     /// GAME_END_TIMING_PRIORITY.
@@ -1086,12 +1093,7 @@ impl BaseGame {
                 "bankrupt" => self.players.iter().filter(|p| !p.bankrupt).count() == 1,
                 // @bank.broken? (sticky: Bank#check_cash breaks it)
                 "bank" => self.bank_broken,
-                // (@corporations + @companies).reject(&:closed?).empty?
-                "all_closed" => {
-                    let st = self.g46();
-                    st.corporations.iter().all(|c| self.corporations[self.g1846_ci(c)].closed)
-                        && st.companies.iter().all(|c| self.g1846_co_idx(c).map_or(true, |i| self.companies[i].closed))
-                }
+                "all_closed" => self.g1846_all_closed(),
                 // 2p only (game_end_check_values drops it)
                 _ => false,
             };

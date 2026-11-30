@@ -464,10 +464,19 @@ impl BaseGame {
     /// - if a player who has not passed is left, Ruby's round has no active
     ///   step and stops (any action: "No step found"): a Ruby dead end, where
     ///   the engine follows the printed rules and goes on to the next player
-    ///   who can act (`g1846_stock_next_entity`).
+    ///   who can act (`g1846_stock_next_entity`) — unless every corporation
+    ///   and company is now closed: Ruby's `game_end_check` then ends the
+    ///   game at once after the action (`all_closed: :immediate`), so Ruby is
+    ///   not stuck and its turn order stands (found by fix round 2's wire
+    ///   fuzz, `fuzz_4p_s286_base` @431).
     pub(crate) fn g1846_stock_next_entity_after_close(&mut self) {
         self.g1846_stock_next_entity_once();
         if !self.g1846_stock_finished() && self.g1846_active_step_fresh().is_none() {
+            if self.g1846_all_closed()
+                && self.fam46().game_end_check.iter().any(|&(r, a)| r == "all_closed" && a == "immediate")
+            {
+                return;
+            }
             // Ruby's dead end (above): the printed rules' turn order
             let what = format!(
                 "move {}: a corporation closed in the stock round and Ruby's round was left with no active step; \
