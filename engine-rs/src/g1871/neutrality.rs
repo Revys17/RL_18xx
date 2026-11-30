@@ -47,7 +47,14 @@ impl Fnv {
 /// stock round read.
 const RULES_1871: [&[&str]; 2] = [
     &[],
-    &["pdf_bid_multiple_of_5", "pdf_forced_buy_ties_from_auctioneer", "pdf_first_sr_ties_from_last_auctioneer", "pdf_unlimited_pool"],
+    &[
+        "pdf_bid_multiple_of_5",
+        "pdf_forced_buy_ties_from_auctioneer",
+        "pdf_first_sr_ties_from_last_auctioneer",
+        "pdf_unlimited_pool",
+        "pdf_no_presidents_certificate_sale",
+        "pdf_presidency_ties_in_turn_order",
+    ],
 ];
 
 const MAX_MOVES_1871: usize = 2000;

@@ -391,3 +391,73 @@ fn the_unlimited_pool_rule() {
         assert!(g.g1871_fit_in_bank(&b));
     }
 }
+
+#[test]
+fn the_presidents_certificate_is_never_sold_under_the_printed_rules() {
+    for pdf in [false, true] {
+        let mut g = game(3, 15);
+        if pdf {
+            g.optional_rules = vec!["pdf_no_presidents_certificate_sale".to_string()];
+        }
+        let ml = g.g1871_mainline();
+        let pres = g.g71().corps[&ml].owner.player_id().unwrap();
+        let other = g.players.iter().map(|x| x.id).find(|&x| x != pres).unwrap();
+        let pres_e = EntityId::player(pres);
+        for i in g.g71().shares.shares_of(&pres_e, &ml) {
+            if !g.g71().shares.all[i].president {
+                g.g1871_transfer_shares(&[i], &EntityId::market(), false);
+            }
+        }
+        give(&mut g, &ml, 1, &pres_e);
+        give(&mut g, &ml, 2, &EntityId::player(other));
+        g.g71m().corps.get_mut(&ml).unwrap().operated = true;
+        turn_of(&mut g, pres);
+        let with_cert: Vec<Bundle> = g
+            .g1871_bundles_for_corporation(&pres_e, &ml)
+            .into_iter()
+            .filter(|b| g.g1871_bundle_pres(b).is_some() && g.g1871_can_sell(&pres_e, b))
+            .collect();
+        assert_eq!(with_cert.is_empty(), pdf, "pdf {pdf}: {with_cert:?}");
+        let offered = g.g1871_legal_moves().iter().any(|m| {
+            matches!(&m.action, Action::SellShares { share_indices, .. } if share_indices.contains(&0))
+        });
+        assert_eq!(offered, !pdf);
+    }
+}
+
+#[test]
+fn presidency_ties_code_and_printed_reading() {
+    for pdf in [false, true] {
+        let mut g = game(3, 21);
+        if pdf {
+            g.optional_rules = vec!["pdf_presidency_ties_in_turn_order".to_string()];
+        }
+        let ml = g.g1871_mainline();
+        let x = g.g71().corps[&ml].owner.player_id().unwrap();
+        let others: Vec<u32> = g.players.iter().map(|p| p.id).filter(|&p| p != x).collect();
+        let (y, z) = (others[0], others[1]);
+        // every plain Mainline share to the market, then X 30% (the certificate and one), Y and Z 30% each
+        for i in g.g71().shares.of_corp(&ml) {
+            let s = &g.g71().shares.all[i];
+            if !s.president && !s.owner.is_market() {
+                g.g1871_transfer_shares(&[i], &EntityId::market(), false);
+            }
+        }
+        give_with(&mut g, &ml, 1, &EntityId::player(x), false);
+        give_with(&mut g, &ml, 3, &EntityId::player(y), false);
+        give_with(&mut g, &ml, 3, &EntityId::player(z), false);
+        // turn order Z, X, Y: after X comes Y; the first is Z
+        let order = [z, x, y];
+        g.players.sort_by_key(|p| order.iter().position(|&o| o == p.id).unwrap());
+        g.r71m().entities = order.to_vec();
+        g.g71m().corps.get_mut(&ml).unwrap().operated = true;
+        turn_of(&mut g, x);
+        let mine: Vec<usize> = g.g71().shares.shares_of(&EntityId::player(x), &ml);
+        let plain = *mine.iter().find(|&&i| !g.g71().shares.all[i].president).unwrap();
+        let (a, pe) = sell(x, &ml, &[index(&g, plain)], 10);
+        act(&mut g, a, pe).unwrap();
+        let want = if pdf { z } else { y };
+        assert_eq!(g.g71().corps[&ml].owner, EntityId::player(want), "pdf {pdf}");
+        check_holders(&g);
+    }
+}

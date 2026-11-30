@@ -44,6 +44,21 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // the code's MARKET_SHARE_LIMIT is 80 (`fit_in_bank?`: a sale that would
     // put more than 80% of a company in the market is refused).
     ("unlimited_pool", false, true),
+    // The president's certificate is never sold (PDF 6.4: "The player does
+    // not sell the president's certificate. It may only be transferred
+    // between players and the Union Bank."); the code sells it in a bundle
+    // (`all_bundles_for_corporation`'s partial bundle: the 20% certificate
+    // counted as 10%, or whole) once another holder has 20% (`can_dump?`),
+    // and the presidency passes. (The stock round's.)
+    ("no_presidents_certificate_sale", false, true),
+    // A presidency tie between players who do not hold the certificate goes
+    // to the first in turn order (PDF 6.6: "Ties are broken in favor of the
+    // current owner of the President's Certificate, then by player turn
+    // order"; the Union Bank never wins a tie). The code
+    // (`player_distance_for_president`) takes the first in turn order AFTER
+    // the old president, the usual 18xx reading; the text does not say
+    // where turn order starts, so this is the literal reading as a variant.
+    ("presidency_ties_in_turn_order", false, true),
     // Track on N18 only with the Vernon River Bridge owner's permission until
     // VR closes (PDF 12.2). Ruby's engine never blocks N18
     // (`blocks_hexes_consent` is not a `blocks_hexes` the tracker checks): the

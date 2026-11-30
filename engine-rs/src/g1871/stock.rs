@@ -35,7 +35,8 @@
 //!   (SELL_BUY_ORDER :sell_buy), into a market holding at most 80%
 //!   (MARKET_SHARE_LIMIT; `pdf_unlimited_pool`: no limit), the price one row
 //!   down per sale (SELL_MOVEMENT :down_block); the president's certificate
-//!   only when another holder has 20%.
+//!   only when another holder has 20% (never under
+//!   `pdf_no_presidents_certificate_sale`).
 //! - `pass`; `must_sell?` (over the cert limit with something to sell)
 //!   leaves only `sell_shares`. Holding above 60% is allowed
 //!   (`can_hold_above_corp_limit?`).
@@ -502,6 +503,9 @@ impl BaseGame {
     /// BuySellParShares#can_sell?(entity, bundle) as 1871 configures it.
     pub(crate) fn g1871_can_sell(&self, seller: &EntityId, b: &Bundle) -> bool {
         if b.shares.is_empty() || self.g1871_bundle_owner(b) != *seller {
+            return false;
+        }
+        if self.g1871_pdf("no_presidents_certificate_sale") && self.g1871_bundle_pres(b).is_some() {
             return false;
         }
         let operated = self.g71().corps.get(&b.corp).map_or(false, |c| c.operated);

@@ -410,9 +410,13 @@ impl BaseGame {
                 majority.iter().filter(|p| st.shares.percent_of(p, &corp) >= ppct).cloned().collect();
             // Ruby's min_by: the first of the least distance
             let mut best: Option<(i64, EntityId)> = None;
+            let in_turn_order = self.g1871_pdf("presidency_ties_in_turn_order");
             for p in eligible {
                 let d = if previous_president.is_market() {
                     0
+                } else if in_turn_order {
+                    // the first in turn order (the Union Bank never wins a tie)
+                    self.g1871_turn_order_rank(&p)
                 } else {
                     self.g1871_player_distance_for_president(&previous_president, &p)
                 };
@@ -476,6 +480,16 @@ impl BaseGame {
             self.g71m().shares.move_share(first, &owner);
         }
         Ok(())
+    }
+
+    /// A holder's place in turn order (`@players`, the Union Bank after every
+    /// player) for `pdf_presidency_ties_in_turn_order`.
+    fn g1871_turn_order_rank(&self, p: &EntityId) -> i64 {
+        if *p == ub_id() {
+            return self.g1871_ruby_players().len() as i64 + 1;
+        }
+        let pid = p.player_id();
+        self.players.iter().position(|x| Some(x.id) == pid).map_or(i64::MAX, |i| i as i64)
     }
 
     /// Ruby `SharePool#buy_shares(entity, bundle, exchange:, borrow_from:,
