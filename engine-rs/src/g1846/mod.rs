@@ -979,8 +979,10 @@ impl BaseGame {
         // action_processed (IC's subsidy, the forfeit, Little Miami, the
         // close cell, @last_action)
         self.g1846_action_processed_full(action)?;
-        // Ruby's dead end on a closed last operator (the printed rules)
+        // Ruby's dead ends on a closed last operator and on a stale memoized
+        // step (the printed rules)
         self.g1846_or_closed_last_entity();
+        self.g1846_or_settle_stale_memo();
         // process_single_action: game_end_check (an immediate end), then the
         // round loop.
         let trigger = self.g1846_game_end_check();
@@ -989,7 +991,27 @@ impl BaseGame {
                 self.g1846_end_game(reason);
             }
         }
-        self.g1846_transition_loop(trigger)
+        self.g1846_transition_loop(trigger.clone())?;
+        // a new operating round's turn can start on a stale memo too; the
+        // loop goes on as Ruby's would have (the same end check's locals)
+        while self.g1846_or_settle_stale_memo() {
+            self.g1846_transition_loop(trigger.clone())?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::g1846_or_stale_memo`] until the round's turn is not on a stale
+    /// memo (each turn it ends can start the next one on one). Returns
+    /// whether it acted.
+    fn g1846_or_settle_stale_memo(&mut self) -> bool {
+        let mut acted = false;
+        for _ in 0..64 {
+            if !self.g1846_or_stale_memo() {
+                break;
+            }
+            acted = true;
+        }
+        acted
     }
 
     /// Ruby `Round::Base#process_action`: the first active step that can

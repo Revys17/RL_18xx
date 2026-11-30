@@ -291,6 +291,49 @@ impl BaseGame {
         self.g1846_clear_cache();
     }
 
+    /// Ruby's dead end on a stale memo (§12.31 finding 1), checked after
+    /// every action and after the round transitions: the operating round's
+    /// memoized active step (`@active_step ||=`) holds a step that no longer
+    /// blocks, and no step blocks now. Two ways in: `start_operating` asks
+    /// `finished?` BEFORE `skip_steps` (its log line), and skipping an earlier
+    /// step takes the memoized one's moves away (IssueShares passed takes
+    /// the issuable shares out of the buying power, a Dividend skip moves the
+    /// price); or `action_processed` changes the operator's moves after the
+    /// round memoized its step (another corporation closing on the close
+    /// cell takes its trains out of the operator's BuyTrain). `finished?`
+    /// reads the memo, so the round never ends: every action is "No step
+    /// found", `bankrupt` raises (`@game.active_step` is nil) and so does the
+    /// president's BuyTrain sale (`can_issue?(@round.current_entity)`, nil).
+    /// The printed rules (and Ruby's own `after_process`, which ends a turn
+    /// when no step blocks): the operator's turn is over. The memo is
+    /// cleared and the round moves on (`next_entity!`; at the last operator
+    /// the round is finished), and the case is recorded. Returns whether it
+    /// acted.
+    pub(crate) fn g1846_or_stale_memo(&mut self) -> bool {
+        if self.finished || self.r46().kind != RoundKind::Operating {
+            return false;
+        }
+        let Some(memo) = self.r46().memo.get() else { return false };
+        if self.g1846_active_step_fresh().is_some() || !self.g1846_or_any_to_act() {
+            return false;
+        }
+        let e = self.g1846_or_entity().unwrap_or_default();
+        let r = self.r46();
+        let what = format!(
+            "move {}: the operating round's memoized step ({}) no longer blocks {e}'s turn (operator {} of {}) and \
+             no step does; Ruby's round was left with no move; the turn ended by the printed rules",
+            self.move_number + 1,
+            r.steps[memo].ruby_name(),
+            r.entity_index + 1,
+            r.entities.len()
+        );
+        self.g46m().ruby_dead_end.get_or_insert(what);
+        self.g1846_clear_cache();
+        self.g1846_or_next_entity();
+        let _ = self.g1846_or_finished_mut();
+        true
+    }
+
     /// `next_entity!` (Round::Operating).
     pub(crate) fn g1846_or_next_entity(&mut self) {
         if self.g1846_or_advance() {
