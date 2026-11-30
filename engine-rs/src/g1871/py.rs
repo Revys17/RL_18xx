@@ -143,6 +143,7 @@ impl BaseGame {
                     "closed": c.closed,
                     "owner": owner_v(&cs.owner),
                     "full_name": cs.full_name,
+                    "operated": cs.operated,
                     "float_percent": cs.float_percent,
                     "capitalization": cs.capitalization,
                     "tokens": c.tokens.iter().map(|t| self.g1871_token_loc(sym, t)).collect::<Vec<_>>(),
@@ -191,7 +192,8 @@ impl BaseGame {
             .filter_map(|&at| st.market.cell(at))
             .map(|c| json!([c.price, c.row, c.column]))
             .collect();
-        let mut ub_shares: Vec<String> = st.shares.all.iter().filter(|s| s.owner == ub_id()).map(|s| s.id()).collect();
+        let ub = ub_id();
+        let mut ub_shares: Vec<String> = st.shares.owned_by(&ub).map(|s| s.id()).collect();
         ub_shares.sort();
         let mut v = json!({
             "round": r.kind.ruby_name(),
@@ -206,7 +208,22 @@ impl BaseGame {
             "pass_order": r.pass_order,
             "ub": {"cash": st.ub_cash, "shares": ub_shares},
             "bank": self.bank.cash,
-            "cert_limit": data::cert_limit(self.players.len() as u8),
+            "cert_limit": self.g1871_cert_limit(),
+            "priority": self.g1871_priority_deal_player(),
+            "last_to_act": r.last_to_act,
+            "bank_bought": r.bank_bought,
+            "current_actions": r.stock.current_actions.iter().map(|a| match a {
+                super::stock::TurnAct::Buy { corp } => format!("buy:{corp}"),
+                super::stock::TurnAct::Sell { corp, percent } => format!("sell:{corp}:{percent}"),
+                super::stock::TurnAct::Par { corp } => format!("par:{corp}"),
+                super::stock::TurnAct::Exchange => "exchange".to_string(),
+                super::stock::TurnAct::Split { corp } => format!("split:{corp}"),
+            }).collect::<Vec<_>>(),
+            "players_sold": r.stock.players_sold.iter().filter(|(_, m)| !m.is_empty())
+                .map(|(k, m)| (k.clone(), json!(m.iter().map(|(c, w)| (c.clone(), json!(match w {
+                    super::stock::Sold::Now => "now",
+                    super::stock::Sold::Prev => "prev",
+                }))).collect::<Map<String, Value>>()))).collect::<Map<String, Value>>(),
             "companies": companies,
             "player_companies": st.player_companies.iter().filter(|(_, v)| !v.is_empty())
                 .map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<String, Value>>(),
@@ -291,10 +308,22 @@ impl BaseGame {
         self.g1871.as_ref().map_or_else(Vec::new, |s| s.leniencies.clone())
     }
 
-    /// Whether the live round's steps are ported (the auction; the stock
-    /// round's stage comes later).
+    /// Whether the live round's steps are ported (the auction and the stock
+    /// round; the operating round is a later stage).
     fn g1871_round_ported(&self) -> bool {
-        self.g1871.as_ref().map_or(false, |s| s.round.kind == super::RoundKind::Auction)
+        self.g1871
+            .as_ref()
+            .map_or(false, |s| matches!(s.round.kind, super::RoundKind::Auction | super::RoundKind::Stock))
+    }
+
+    /// The setup check's hook: with `on`, the action that ends a stock round
+    /// is taken and the engine stops at the operating round's start (no step,
+    /// every action refused) instead of refusing it (the operating round is
+    /// a later stage).
+    fn g1871_park_at_operating_round(&mut self, on: bool) {
+        if let Some(st) = self.g1871.as_deref_mut() {
+            st.park_at_or = on;
+        }
     }
 
     /// Player value (Ruby `Player#value`, the Union Bank's worth with its

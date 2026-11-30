@@ -39,17 +39,22 @@
 //! made inside the step, as Ruby's `@round.process_action` makes them; a
 //! record never carries them.
 //!
-//! Status (the foundation stage): data, setup and seeding as Ruby's (the
-//! company shuffle that picks the Mainline, the Shortline and the Union
-//! Bank's random share; the PEIR tokens and P companies; the neutral token;
-//! the piles), the round sequence, and the initial auction (`auction.rs`).
-//! The stock round's steps are declared with their Ruby step list; the stock
-//! round's start (who acts first, who is passed for want of an action) is
-//! Ruby's, and every stock-round action is refused ("not ported yet") until
-//! its stage lands.
+//! Status: data, setup and seeding as Ruby's (the company shuffle that picks
+//! the Mainline, the Shortline and the Union Bank's random share; the PEIR
+//! tokens and P companies; the neutral token; the piles), the round sequence,
+//! the initial auction (`auction.rs`), and the stock round (`stock.rs`: buy,
+//! sell, par, the Union Bank's purchases, the exchanges; the share pool with
+//! money and presidency swaps in `pool.rs`; the PEIR's hand-off and shrinking
+//! share count in `peir.rs`). The split (SplitCorporation, `split` /
+//! `choose`) and the operating round are later stages: a `split` is refused,
+//! and so is the action that would end a stock round (the operating round
+//! is not ported yet) unless the setup check's `park_at_or` stops the engine
+//! at the operating round's start.
 
 pub mod auction;
 pub mod market;
+pub mod peir;
+pub mod pool;
 pub mod py;
 pub mod rules;
 pub mod shares;
@@ -69,6 +74,7 @@ use crate::title::g1871_data as data;
 
 pub use auction::AuctionSt;
 use market::Market;
+pub use stock::{Pending, StockSt};
 use shares::{ub_id, SharePool};
 
 pub fn err<T>(msg: impl Into<String>) -> Result<T, GameError> {
@@ -96,6 +102,11 @@ pub enum RoundKind {
     Auction,
     /// G1871::Round::Stock.
     Stock,
+    /// Engine::Round::Operating: not ported yet. With `park_at_or` (the
+    /// setup check's hook) the engine stops here after the stock round's end
+    /// (no step, every action refused); otherwise the action that would end
+    /// the stock round is refused.
+    Operating,
 }
 
 impl RoundKind {
@@ -104,6 +115,7 @@ impl RoundKind {
         match self {
             RoundKind::Auction => "Auction",
             RoundKind::Stock => "Stock",
+            RoundKind::Operating => "Operating",
         }
     }
 }
@@ -144,6 +156,7 @@ pub fn round_steps(kind: RoundKind) -> Vec<Step> {
     match kind {
         RoundKind::Auction => vec![Auction],
         RoundKind::Stock => vec![Exchange, SplitCorporation, BuySellParSplitShares],
+        RoundKind::Operating => vec![],
     }
 }
 
@@ -181,6 +194,9 @@ pub struct RoundSt {
     /// G1871::Round::Stock `@bank_bought` (the Union Bank's once-per-round
     /// purchase made).
     pub bank_bought: bool,
+    /// BuySellParShares' round state (`current_actions`, `players_sold`).
+    #[serde(default)]
+    pub stock: StockSt,
 }
 
 impl RoundSt {
@@ -200,6 +216,7 @@ impl RoundSt {
             at_start: false,
             auction: AuctionSt::default(),
             bank_bought: false,
+            stock: StockSt::default(),
         }
     }
 
@@ -304,6 +321,18 @@ pub struct G1871State {
     pub leniencies: Vec<String>,
     /// The live round.
     pub round: RoundSt,
+    /// The next action's fields the shared `Action` has no room for
+    /// ([`Pending`]); taken by the action.
+    #[serde(default)]
+    pub pending: Option<Pending>,
+    /// Ruby `@cert_limit` once it is recomputed (None: CERT_LIMIT by the
+    /// player count; see `g1871_cert_limit`).
+    #[serde(default)]
+    pub cert_limit: Option<i32>,
+    /// The setup check's hook: the stock round's end stops in an
+    /// `Operating` round with no step instead of being refused.
+    #[serde(default)]
+    pub park_at_or: bool,
 }
 
 impl BaseGame {
@@ -343,6 +372,16 @@ impl BaseGame {
             return Ent::Corp(id.to_string());
         }
         Ent::Company(id.to_string())
+    }
+
+    /// [`Self::g1871_entity`] with the action's `entity_type` (the company
+    /// SB against the corporation SB).
+    pub(crate) fn g1871_entity_typed(&self, id: &str, entity_type: Option<&str>) -> Ent {
+        match entity_type {
+            Some("company") => Ent::Company(id.to_string()),
+            Some("corporation") if self.corp_idx.contains_key(id) => Ent::Corp(id.to_string()),
+            _ => self.g1871_entity(id),
+        }
     }
 
     pub(crate) fn g1871_player_passed(&self, pid: u32) -> bool {
@@ -525,6 +564,9 @@ impl BaseGame {
             game_end_reason: None,
             leniencies: Vec::new(),
             round: RoundSt::new(RoundKind::Auction, 1, entities),
+            pending: None,
+            cert_limit: None,
+            park_at_or: false,
         };
         self.g1871 = Some(Box::new(state));
         self.turn = 1;
@@ -758,90 +800,41 @@ impl BaseGame {
 }
 
 // ---------------------------------------------------------------------------
-// The share pool's operations (the parts the auction runs)
+// The share pool's operations at setup and in the auction (with money and
+// presidency swaps: `pool.rs`)
 // ---------------------------------------------------------------------------
 
 impl BaseGame {
-    /// SharePool#transfer_shares(bundle, to, price: 0): `share_holders` moved
-    /// by the bundle's percent, the shares moved; then, with
-    /// `allow_president_change`, the presidency check (the majority of the
-    /// players' and the Union Bank's holdings; nobody becomes president
-    /// below the president's certificate's percent).
+    /// SharePool#transfer_shares(bundle, to, price: 0): the certificates (all
+    /// of one owner) with their whole percent, no money; the presidency
+    /// check with `allow_president_change` (`pool.rs`).
     pub(crate) fn g1871_transfer_shares(&mut self, shares: &[usize], to: &EntityId, allow_president_change: bool) {
         if shares.is_empty() {
             return;
         }
         let corp = self.g71().shares.all[shares[0]].corp.clone();
-        let from = self.g71().shares.all[shares[0]].owner.clone();
         let pct: i32 = shares.iter().map(|&i| self.g71().shares.all[i].percent).sum();
-        let st = self.g71m();
-        st.shares.holders_add(&corp, &from, -pct);
-        st.shares.holders_add(&corp, to, pct);
-        for &i in shares {
-            st.shares.move_share(i, to);
-        }
-        if !allow_president_change {
-            return;
-        }
-        self.g1871_president_check(&corp, &from, shares, to);
-    }
-
-    /// The presidency part of SharePool#transfer_shares (Ruby's
-    /// `allow_president_sale` is false for 1871). Called after the shares
-    /// moved; `owner` is the bundle's previous owner.
-    fn g1871_president_check(&mut self, corp: &str, owner: &EntityId, bundle: &[usize], to: &EntityId) {
-        let st = self.g71();
-        let previous_president = st.corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
-        let holders = st.shares.player_share_holders(corp);
-        let max_shares = holders.iter().map(|(_, p)| *p).max().unwrap_or(0);
-        let majority: Vec<EntityId> = holders.iter().filter(|(_, p)| *p == max_shares).map(|(o, _)| o.clone()).collect();
-        if !previous_president.is_none() && majority.iter().any(|p| *p == previous_president) {
-            return;
-        }
-        let pres_share_owner = st.shares.presidents_share(corp).map(|s| s.owner.clone());
-        let mut president = if previous_president.is_none() {
-            majority.iter().find(|p| Some(*p) == pres_share_owner.as_ref()).cloned()
-        } else {
-            None
-        };
-        if president.is_none() {
-            let ppct = st.shares.presidents_percent(corp);
-            let eligible: Vec<EntityId> =
-                majority.iter().filter(|p| st.shares.percent_of(p, corp) >= ppct).cloned().collect();
-            president = eligible.into_iter().min_by_key(|p| {
-                if previous_president.is_none() {
-                    0
-                } else {
-                    self.g1871_player_distance_for_president(&previous_president, p)
-                }
-            });
-        }
-        let Some(president) = president else { return };
-        self.g71m().corps.get_mut(corp).unwrap().owner = president.clone();
-        let bundle_has_pres = bundle.iter().any(|&i| self.g71().shares.all[i].president);
-        if *to == president && previous_president == *owner && bundle_has_pres {
-            return;
-        }
-        // (the presidency swap: a later stage; never reached by the setup
-        // and the auction, whose transfers make no president this way)
-        if *owner == president || previous_president.is_none() {
-            return;
-        }
-        self.g1871_record_leniency(format!("presidency swap of {corp} not ported yet"));
+        let b = pool::Bundle { corp, shares: shares.to_vec(), percent: pct };
+        // (no money moves, so the transfer cannot fail)
+        let _ = self.g1871_transfer(&b, to, None, None, allow_president_change);
     }
 
     /// G1871#player_distance_for_president: the Union Bank always loses
-    /// (players + 1); otherwise the seat distance among non-bankrupt players.
-    fn g1871_player_distance_for_president(&self, a: &EntityId, b: &EntityId) -> i64 {
+    /// (`players.size + 1`, the Union Bank counted in `@players`); otherwise
+    /// the seat distance over `players.reject(&:bankrupt)` (the Union Bank
+    /// last among them).
+    pub(crate) fn g1871_player_distance_for_president(&self, a: &EntityId, b: &EntityId) -> i64 {
         if a.is_none() || b.is_none() {
             return 0;
         }
         if *a == ub_id() || *b == ub_id() {
             return self.g1871_ruby_players().len() as i64 + 1;
         }
-        let live: Vec<u32> = self.players.iter().filter(|p| !p.bankrupt).map(|p| p.id).collect();
-        let ia = a.player_id().and_then(|x| live.iter().position(|&p| p == x)).unwrap_or(0) as i64;
-        let ib = b.player_id().and_then(|x| live.iter().position(|&p| p == x)).unwrap_or(0) as i64;
+        let mut live: Vec<EntityId> =
+            self.players.iter().filter(|p| !p.bankrupt).map(|p| EntityId::player(p.id)).collect();
+        live.push(ub_id());
+        let ia = live.iter().position(|x| x == a).unwrap_or(0) as i64;
+        let ib = live.iter().position(|x| x == b).unwrap_or(0) as i64;
         if ia < ib {
             ib - ia
         } else {
@@ -849,26 +842,18 @@ impl BaseGame {
         }
     }
 
-    /// SharePool#buy_shares(entity, bundle, exchange: :free): `ipoed` when
-    /// the bundle holds the president's certificate or the corporation has a
-    /// player president; the shares move at no price; the float check.
+    /// SharePool#buy_shares(entity, bundle, exchange: :free): the
+    /// certificates at no price (`pool.rs`).
     pub(crate) fn g1871_buy_shares_free(&mut self, to: &EntityId, shares: &[usize], allow_president_change: bool) {
         if shares.is_empty() {
             return;
         }
         let corp = self.g71().shares.all[shares[0]].corp.clone();
-        let has_pres = shares.iter().any(|&i| self.g71().shares.all[i].president);
-        let floated_before = self.g1871_floated(&corp);
-        {
-            let cs = self.g71m().corps.get_mut(&corp).unwrap();
-            if has_pres || cs.owner.is_player() {
-                cs.ipoed = true;
-            }
-        }
-        self.g1871_transfer_shares(shares, to, allow_president_change);
-        if floated_before != self.g1871_floated(&corp) {
-            self.g1871_float_corporation(&corp);
-        }
+        let pct: i32 = shares.iter().map(|&i| self.g71().shares.all[i].percent).sum();
+        let b = pool::Bundle { corp, shares: shares.to_vec(), percent: pct };
+        // (free: no money moves; the setup's and the auction's free shares
+        // float no PEIR company, so this cannot fail)
+        let _ = self.g1871_pool_buy(to, &b, true, None, allow_president_change);
     }
 
     /// Corporation#floated? (`@floated ||= ...`): sticky once true.
@@ -907,26 +892,29 @@ impl BaseGame {
     }
 
     /// G1871#float_corporation: Game::Base's (STOCK_MARKET_TOKEN_TIMING
-    /// :par, so no market move; `:full` capitalization: the bank pays par x
-    /// total shares), then the PEIR hand-off for a PEIR company (a later
-    /// stage: no PEIR company floats in the auction).
+    /// :par, so no market move; `:full` capitalization: the bank pays the
+    /// company its `par_price` — the market price, `always_market_price` —
+    /// times its ten shares; `:incremental` / `:none` nothing), then the PEIR
+    /// hand-off for a PEIR-homed company (`peir.rs`).
     pub(crate) fn g1871_float_corporation(&mut self, corp: &str) {
+        self.g1871_capitalize(corp);
+        if let Err(e) = self.g1871_peir_handoff(corp) {
+            self.g1871_record_leniency(format!("{corp}'s PEIR hand-off: {}", e.message));
+        }
+    }
+
+    /// Game::Base#float_corporation's capitalisation.
+    fn g1871_capitalize(&mut self, corp: &str) {
         let cap = self.g71().corps[corp].capitalization.clone();
-        if cap != "incremental" && cap != "none" {
-            let par = self.g71().corps[corp].par.and_then(|at| self.g71().market.cell(at)).map_or(0, |c| c.price);
-            let total = self.g71().shares.total_shares(corp);
-            let amount = par * total;
-            let ci = self.g1871_ci(corp);
-            self.corporations[ci].cash += amount;
-            self.bank.cash -= amount;
+        if cap == "incremental" || cap == "none" {
+            return;
         }
-        let num = data::NUMBERS.iter().find(|(s, _)| *s == corp).map(|(_, n)| *n);
-        if let Some(n) = num {
-            let p = format!("P{n}");
-            if self.g71().peir_companies.contains(&p) {
-                self.g1871_record_leniency(format!("{corp} floated: the PEIR hand-off is not ported yet"));
-            }
-        }
+        let par = self.g1871_cell_price(self.g1871_par_price_cell(corp)).unwrap_or(0);
+        let total = self.g71().shares.total_shares(corp);
+        let amount = par * total;
+        let ci = self.g1871_ci(corp);
+        self.corporations[ci].cash += amount;
+        self.bank.cash -= amount;
     }
 
     /// Note an action Ruby processes that the engine takes as Ruby does but
@@ -949,8 +937,10 @@ impl BaseGame {
         if self.finished {
             return err("Game is already finished");
         }
+        // the action's extra fields (`Pending`), consumed by it
+        let pending = self.g71m().pending.take().unwrap_or_default();
         let backup = self.clone_for_search_without_log();
-        let r = self.g1871_process_inner(action);
+        let r = self.g1871_process_inner(action, &pending);
         match r {
             Ok(()) => {
                 self.move_number += 1;
@@ -966,8 +956,11 @@ impl BaseGame {
         }
     }
 
-    fn g1871_process_inner(&mut self, action: &Action) -> Result<(), GameError> {
-        self.g1871_round_process(action)?;
+    fn g1871_process_inner(&mut self, action: &Action, pending: &Pending) -> Result<(), GameError> {
+        if self.r71().kind == RoundKind::Operating {
+            return err(format!("1871: the operating round is not ported yet ({})", action.action_type()));
+        }
+        self.g1871_round_process_with(action, pending)?;
         // (game_end_check: bankrupt :immediate / final_phase — the
         // operating round's stages)
         self.g1871_transition_loop()
@@ -979,10 +972,15 @@ impl BaseGame {
     /// the round's `after_process`. The auction's hidden auto actions come
     /// back here (Ruby's `@round.process_action` inside the step).
     pub(crate) fn g1871_round_process(&mut self, action: &Action) -> Result<(), GameError> {
+        self.g1871_round_process_with(action, &Pending::default())
+    }
+
+    /// [`Self::g1871_round_process`] with the action's extra fields.
+    pub(crate) fn g1871_round_process_with(&mut self, action: &Action, pending: &Pending) -> Result<(), GameError> {
         if self.finished {
             return err(format!("Cannot process action {}: the game is over", action.action_type()));
         }
-        let ent = self.g1871_entity(action.entity_id());
+        let ent = self.g1871_entity_typed(action.entity_id(), pending.entity_type.as_deref());
         let atype = action.action_type();
         let n = self.r71().steps.len();
         let mut chosen = None;
@@ -1009,7 +1007,7 @@ impl BaseGame {
             return err(format!("No step found for action {} (entity {})", atype, action.entity_id()));
         };
         self.r71m().acted[i] = true;
-        self.g1871_step_process(i, &ent, action)?;
+        self.g1871_step_process(i, &ent, action, pending)?;
         self.r71m().at_start = false;
         self.g1871_skip_steps();
         self.g1871_after_process()
@@ -1061,13 +1059,16 @@ impl BaseGame {
         match self.r71().steps[i] {
             Step::Auction => self.g1871_auction_actions(ent),
             Step::BuySellParSplitShares => self.g1871_bsps_actions(ent),
-            Step::Exchange | Step::SplitCorporation => Vec::new(),
+            Step::Exchange => self.g1871_exchange_actions(ent),
+            Step::SplitCorporation => Vec::new(),
         }
     }
 
-    fn g1871_step_process(&mut self, i: usize, ent: &Ent, action: &Action) -> Result<(), GameError> {
+    fn g1871_step_process(&mut self, i: usize, ent: &Ent, action: &Action, pending: &Pending) -> Result<(), GameError> {
         match self.r71().steps[i] {
             Step::Auction => self.g1871_auction_process(ent, action),
+            Step::BuySellParSplitShares => self.g1871_bsps_process(ent, action, pending),
+            Step::Exchange => self.g1871_exchange_process(ent, action, pending),
             s => err(format!("1871: {} is not ported yet ({})", s.ruby_name(), action.action_type())),
         }
     }
@@ -1077,13 +1078,7 @@ impl BaseGame {
     pub(crate) fn g1871_step_pass(&mut self, i: usize) {
         self.r71m().passed[i] = true;
         if self.r71().steps[i] == Step::BuySellParSplitShares {
-            if let Some(Ent::Player(p)) = self.g1871_round_entity() {
-                // (`@round.current_actions` is empty at a turn's start)
-                if !self.r71().pass_order.contains(&p) {
-                    self.r71m().pass_order.push(p);
-                }
-                self.g1871_pass_player(p);
-            }
+            self.g1871_bsps_pass();
         }
     }
 
@@ -1117,6 +1112,7 @@ impl BaseGame {
                 }
                 Ok(())
             }
+            RoundKind::Operating => Ok(()),
         }
     }
 
@@ -1129,6 +1125,8 @@ impl BaseGame {
             RoundKind::Auction => self.g1871_active_step().is_none(),
             // Round::Stock#finished?: every player passed
             RoundKind::Stock => self.r71().entities.iter().all(|&p| self.g1871_player_passed(p)),
+            // (parked: not ported)
+            RoundKind::Operating => false,
         }
     }
 
@@ -1164,7 +1162,8 @@ impl BaseGame {
                 self.g1871_new_stock_round();
                 self.g1871_stock_setup()
             }
-            RoundKind::Stock => err("1871: the operating round is not ported yet"),
+            RoundKind::Stock => self.g1871_end_stock_round(),
+            RoundKind::Operating => err("1871: the operating round is not ported yet"),
         }
     }
 
@@ -1264,7 +1263,7 @@ impl BaseGame {
     fn g1871_shares_value(&self, holder: &EntityId) -> i32 {
         let st = self.g71();
         let mut v = 0;
-        for s in st.shares.all.iter().filter(|s| &s.owner == holder) {
+        for s in st.shares.owned_by(holder) {
             let Some(cs) = st.corps.get(&s.corp) else { continue };
             if !cs.ipoed {
                 continue;

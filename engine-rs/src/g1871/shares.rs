@@ -48,6 +48,12 @@ pub struct Share {
     pub counts_for_limit: bool,
     /// The share's place in its owner's `shares_by_corporation[corp]` list.
     pub seq: u64,
+    /// Out of its owner's list (Ruby's `owner.shares_by_corporation[peir]
+    /// .delete(share)` when a PEIR company floats): the certificate stays in
+    /// `@_shares` (`shares_for_corporation` lists it, with its last owner and
+    /// percent) but no holder has it.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 impl Share {
@@ -86,6 +92,7 @@ impl SharePool {
                 buyable: true,
                 counts_for_limit: true,
                 seq,
+                deleted: false,
             });
         }
         let total: i32 = percents.iter().map(|&p| p as i32).sum();
@@ -106,15 +113,22 @@ impl SharePool {
     /// Ruby `owner.shares_of(corp)`: positions in `all`, in the owner's list
     /// order.
     pub fn shares_of(&self, owner: &EntityId, corp: &str) -> Vec<usize> {
-        let mut v: Vec<usize> =
-            (0..self.all.len()).filter(|&i| self.all[i].corp == corp && &self.all[i].owner == owner).collect();
+        let mut v: Vec<usize> = (0..self.all.len())
+            .filter(|&i| self.all[i].corp == corp && &self.all[i].owner == owner && !self.all[i].deleted)
+            .collect();
         v.sort_by_key(|&i| self.all[i].seq);
         v
     }
 
     /// Ruby `owner.percent_of(corp)`.
     pub fn percent_of(&self, owner: &EntityId, corp: &str) -> i32 {
-        self.all.iter().filter(|s| s.corp == corp && &s.owner == owner).map(|s| s.percent).sum()
+        self.all.iter().filter(|s| s.corp == corp && &s.owner == owner && !s.deleted).map(|s| s.percent).sum()
+    }
+
+    /// Ruby `holder.shares` (every corporation's, in `@_shares` order; a
+    /// deleted certificate is no holder's).
+    pub fn owned_by<'a>(&'a self, holder: &'a EntityId) -> impl Iterator<Item = &'a Share> + 'a {
+        self.all.iter().filter(move |s| &s.owner == holder && !s.deleted)
     }
 
     /// The position of the share with Ruby id `"<corp>_<index>"`.

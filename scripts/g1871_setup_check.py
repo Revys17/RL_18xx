@@ -1,6 +1,8 @@
-"""1871 setup and auction check: engine-rs's state of a recorded game at its start, after every action of the
-initial auction, and once the auction has ended, field by field against the REAL Ruby engine's (tobymao/18xx master,
-1871's reference; scripts/g1871_ruby_setup.rb dumps it).
+"""1871 setup, auction and first stock round check: engine-rs's state of a recorded game at its start, after every
+action of the initial auction, once the auction has ended, after every action of the first stock round, and at the
+first stock round's end (the operating round's start, before its setup: the engine stops there with
+`g1871_park_at_operating_round`), field by field against the REAL Ruby engine's (tobymao/18xx master, 1871's
+reference; scripts/g1871_ruby_setup.rb dumps it).
 
     # Ruby's side, once per set of games (the site's image over the tobymao clone, no network, read-only mounts):
     docker run --rm --network none -e ENGINE_LOG_LEVEL=3 -v <tobymao clone>:/18xx:ro \\
@@ -19,7 +21,9 @@ order with the Mainline, the Shortline and the random corporation, the PEIR's sh
 corporation (price and cell with its place in the stack, par, cash, floated, ipoed, closed, president, name, float
 percent, capitalization, tokens, trains, companies, certificates with Ruby's ids, percents, owners, president flag and
 buyable flag, `share_holders`), the tranches, the par prices, every city's tokens and reservations, the blockers, the
-depot, Ruby's RNG state (`@rand`: every draw counted), and the map as built (at action 0 only).
+depot, Ruby's RNG state (`@rand`: every draw counted), the map as built (at action 0 only); and the stock round's
+state: the priority deal, the last to act, the Union Bank's purchase this round, the turn's actions
+(`current_actions`), what each holder sold this round (`players_sold`), each corporation's `operated?`.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ FIELDS = (
     "ub", "bank", "cert_limit", "companies", "player_companies", "piles", "auction", "corporations", "mainline",
     "shortline", "random_corporation", "peir_corporation_shares", "peir_company_shares", "peir_shares", "corps",
     "tranches", "current_tranch_index", "par_prices", "city_tokens", "reservations", "blockers", "depot", "rand",
-    "finished",
+    "finished", "priority", "last_to_act", "bank_bought", "current_actions", "players_sold",
 )
 
 def diff_states(rs: dict, rb: dict, rules: list[str]) -> list[str]:
@@ -73,8 +77,8 @@ def _actions_with_fids(game: dict) -> list[dict]:
 
 
 def compare_game(game: dict, ruby_row: dict) -> list[str]:
-    """Differences between engine-rs and Ruby for one game: at action 0, after each auction action, and once the
-    auction has ended."""
+    """Differences between engine-rs and Ruby for one game: at action 0, after each auction action, once the
+    auction has ended, after each action of the first stock round, and at its end."""
     import engine_rs
 
     if ruby_row.get("crash"):
@@ -83,11 +87,20 @@ def compare_game(game: dict, ruby_row: dict) -> list[str]:
     players = {i + 1: f"Player {i + 1}" for i in range(len(game["players"]))}
     seat = {p["id"]: i + 1 for i, p in enumerate(game["players"])}
     rust = engine_rs.BaseGame.new_titled(game["title"], players, rules or None, game_seed(game))
+    rust.g1871_park_at_operating_round(True)
     problems = [f"initial {d}" for d in diff_states(json.loads(rust.g1871_snapshot(True)), ruby_row["initial"], rules)]
     targets = {r["fid"]: r for r in ruby_row.get("auction") or []}
-    last = ruby_row.get("auction_last_fid")
+    auction_last = ruby_row.get("auction_last_fid")
+    if auction_last is not None:
+        targets[auction_last] = ruby_row["after_auction"]
+    targets.update({r["fid"]: r for r in ruby_row.get("stock") or []})
+    last = ruby_row.get("stock_last_fid")
     if last is not None:
-        targets[last] = ruby_row["after_auction"]
+        targets[last] = ruby_row["sr_end"]
+    elif ruby_row.get("stock"):
+        last = ruby_row["stock"][-1]["fid"]
+    else:
+        last = auction_last
     if not targets:
         return problems
     acts = _actions_with_fids(game)
@@ -98,6 +111,10 @@ def compare_game(game: dict, ruby_row: dict) -> list[str]:
             break
         if action.get("entity_type") == "player":
             action["entity"] = action["user"] = seat[action["entity"]]
+        # (a player named by `borrow_from` / `purchase_for`, renumbered as the entity is; -1 is the Union Bank)
+        for k in ("borrow_from", "purchase_for"):
+            if action.get(f"{k}_type") == "player" and action.get(k) in seat:
+                action[k] = seat[action[k]]
         try:
             rust.process_action(action)
         except BaseException as exc:  # noqa: BLE001 -- incl. pyo3 panics; the report says which action
@@ -105,9 +122,11 @@ def compare_game(game: dict, ruby_row: dict) -> list[str]:
         if i + 1 < len(acts) and acts[i + 1].get("_fid") == fid:
             continue
         if fid in targets:
-            where = "after auction" if fid == last else f"@{fid}"
+            where = (
+                "sr end" if fid == ruby_row.get("stock_last_fid") else "after auction" if fid == auction_last else f"@{fid}"
+            )
             problems += [f"{where} {d}" for d in diff_states(json.loads(rust.g1871_snapshot()), targets[fid], rules)]
-            if problems and where != "after auction":
+            if problems:
                 # the first diverging action is enough
                 return problems
     return problems
@@ -121,7 +140,8 @@ def main() -> int:
     ap.add_argument("--json", help="write {file: [differences]} here")
     args = ap.parse_args()
     rows = [json.loads(line) for p in args.ruby for line in open(p)]
-    summary = {"games": 0, "equal": 0, "differ": 0, "ruby_raises": 0, "auction_ended": 0, "auction_actions": 0}
+    summary = {"games": 0, "equal": 0, "differ": 0, "ruby_raises": 0, "auction_ended": 0, "auction_actions": 0,
+               "sr1_ended": 0, "sr1_actions": 0}
     by_players: dict[int, list[int]] = {}
     by_rules: dict[str, list[int]] = {}
     out = {}
@@ -138,6 +158,9 @@ def main() -> int:
         summary["auction_actions"] += len(row.get("auction") or []) + (1 if row.get("auction_last_fid") else 0)
         if row.get("after_auction") is not None:
             summary["auction_ended"] += 1
+        summary["sr1_actions"] += len(row.get("stock") or []) + (1 if row.get("stock_last_fid") else 0)
+        if row.get("sr_end") is not None:
+            summary["sr1_ended"] += 1
         probs = compare_game(game, row)
         n = len(game["players"])
         rk = "+".join(sorted((game.get("settings") or {}).get("optional_rules") or [])) or "base"

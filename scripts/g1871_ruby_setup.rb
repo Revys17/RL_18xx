@@ -12,9 +12,15 @@
 # One JSON line per game: {"file", "initial": <state at action 0, with the
 # map>, "after_auction": <state once the round is no longer the auction, or
 # null>, "auction_last_fid": <the file id of the action that ended it>,
-# "auction": [<state after each auction action, keyed by file id>]}. Players
-# are keyed by SEAT (1-based recorded order) as "player:<seat>", the Union Bank
-# as "player:-1"; no names are written.
+# "auction": [<state after each auction action, keyed by file id>], "stock":
+# [<state after each action of the first stock round but the last>],
+# "sr_end": <the state at the first stock round's end, taken as Ruby starts
+# the operating round (`operating_round`, after `reorder_players` and the
+# round counter; before the operating round's setup), as the engine's
+# `g1871_park_at_operating_round` stops>, "stock_last_fid": <the file id of
+# the action that ended the first stock round>}. Players are keyed by SEAT
+# (1-based recorded order) as "player:<seat>", the Union Bank as "player:-1";
+# no names are written.
 require 'json'
 $LOAD_PATH.unshift('/18xx/lib')
 require 'engine'
@@ -36,6 +42,27 @@ end
 
 def cell(sp)
   sp ? [sp.price, sp.coordinates[0], sp.coordinates[1]] : nil
+end
+
+def sid_of(g, seat, p)
+  return nil unless p
+  return -1 if p == g.union_bank
+
+  seat[p.id]
+end
+
+def turn_acts(g)
+  return [] unless g.round.is_a?(Engine::Game::G1871::Round::Stock)
+
+  g.round.current_actions.map do |a|
+    case a
+    when Engine::Action::BuyShares then "buy:#{a.bundle.corporation.id}"
+    when Engine::Action::SellShares then "sell:#{a.bundle.corporation.id}:#{a.bundle.percent}"
+    when Engine::Action::Par then "par:#{a.corporation.id}"
+    when Engine::Action::Split then "split:#{a.corporation.id}"
+    else 'exchange'
+    end
+  end
 end
 
 def snap(g, seat, with_map: true)
@@ -77,6 +104,7 @@ def snap(g, seat, with_map: true)
       'closed' => c.closed?,
       'owner' => owner_s(g, c.owner, seat),
       'full_name' => c.full_name,
+      'operated' => c.operated?,
       'float_percent' => c.float_percent,
       'capitalization' => c.capitalization.to_s,
       'tokens' => c.tokens.map { |t| token_loc(t) },
@@ -124,6 +152,17 @@ def snap(g, seat, with_map: true)
     'ub' => { 'cash' => g.union_bank.cash, 'shares' => g.union_bank.shares.map(&:id).sort },
     'bank' => g.bank.cash,
     'cert_limit' => g.cert_limit,
+    'priority' => sid_of(g, seat, g.priority_deal_player),
+    'last_to_act' => sid_of(g, seat, g.round.last_to_act),
+    'bank_bought' => g.round.respond_to?(:bank_bought) ? !!g.round.bank_bought : false,
+    'current_actions' => turn_acts(g),
+    'players_sold' => (if g.round.is_a?(Engine::Game::G1871::Round::Stock)
+                         g.round.players_sold.reject { |_, m| m.empty? }.to_h do |p, m|
+                           [owner_s(g, p, seat), m.to_h { |c, w| [c.id, w.to_s] }]
+                         end
+                       else
+                         {}
+                       end),
     'companies' => g.companies.map do |c|
       { 'sym' => c.id, 'value' => c.value, 'revenue' => c.revenue, 'owner' => owner_s(g, c.owner, seat),
         'closed' => c.closed? }
@@ -151,6 +190,31 @@ def snap(g, seat, with_map: true)
   }
 end
 
+# The first stock round's end, as Ruby starts the operating round
+# (Game::Base#new_operating_round calls `operating_round` after
+# `reorder_players` and the round counter; the operating round's setup
+# follows): what the engine's `g1871_park_at_operating_round` stops at.
+module SrEndHook
+  def operating_round(round_num)
+    if $capture_sr_end && @round.is_a?(Engine::Game::G1871::Round::Stock) && !$sr_end
+      s = snap(self, $seat, with_map: false)
+      s['round'] = 'Operating'
+      s['round_num'] = round_num
+      s['step'] = nil
+      s['ent'] = nil
+      s['pass_order'] = []
+      s['last_to_act'] = nil
+      s['bank_bought'] = false
+      s['current_actions'] = []
+      s['players_sold'] = {}
+      s['priority'] = sid_of(self, $seat, @players.reject { |p| p == @union_bank }.first)
+      $sr_end = s
+    end
+    super
+  end
+end
+Engine::Game::G1871::Game.prepend(SrEndHook)
+
 out = File.open(ARGV[0], 'w')
 # the games: paths, or "@<list file>" naming one path per line
 paths = ARGV[1..].flat_map { |a| a.start_with?('@') ? File.readlines(a[1..], chomp: true).reject(&:empty?) : [a] }
@@ -158,7 +222,10 @@ paths.each do |path|
   data = JSON.parse(File.read(path))
   seat = {}
   data['players'].each_with_index { |p, i| seat[p['id'] || p['name']] = i + 1 }
-  row = { 'file' => File.basename(path), 'auction' => [] }
+  $seat = seat
+  $capture_sr_end = false
+  $sr_end = nil
+  row = { 'file' => File.basename(path), 'auction' => [], 'stock' => [] }
   begin
     actions = data['actions']
     filtered, = Engine::Game::Base.filtered_actions(actions)
@@ -166,20 +233,43 @@ paths.each do |path|
     g = Engine::Game.load(data, at_action: 0)
     row['initial'] = snap(g, seat)
     row['after_auction'] = nil
+    in_auction = true
+    $capture_sr_end = true
     ids.each do |id|
       g.process_to_action(id)
       if g.exception
         row['exception'] = { 'id' => id, 'message' => g.exception.to_s[0, 200] }
         break
       end
-      unless g.round.is_a?(Engine::Game::G1871::Round::Auction)
-        row['after_auction'] = snap(g, seat, with_map: false)
+      if in_auction
+        if g.round.is_a?(Engine::Game::G1871::Round::Auction)
+          s = snap(g, seat, with_map: false)
+          s['fid'] = id
+          row['auction'] << s
+          next
+        end
+        in_auction = false
         row['auction_last_fid'] = id
+        if $sr_end
+          # (the first stock round ended as it began: nobody could act)
+          row['after_auction'] = $sr_end
+          row['sr_end'] = $sr_end
+          row['stock_last_fid'] = id
+          break
+        end
+        row['after_auction'] = snap(g, seat, with_map: false)
+        next
+      end
+      if $sr_end
+        row['sr_end'] = $sr_end
+        row['stock_last_fid'] = id
         break
       end
+      break unless g.round.is_a?(Engine::Game::G1871::Round::Stock)
+
       s = snap(g, seat, with_map: false)
       s['fid'] = id
-      row['auction'] << s
+      row['stock'] << s
     end
   rescue StandardError, ScriptError => e
     row['crash'] = "#{e.class}: #{e.message}"[0, 200]
