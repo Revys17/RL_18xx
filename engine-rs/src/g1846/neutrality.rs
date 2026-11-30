@@ -4,8 +4,10 @@
 //! `first_ed`, `second_ed_co`) and both cross-player policies, and hashes every position's moves (sorted
 //! 18xx.games dicts and price ranges), the move chosen, and fixed fields of the state where the walk ends.
 //!
-//! The walks stop at the first operating round, so the operating round's stage leaves these digests unchanged; a
-//! change to what the draft or the first stock round offers or does moves them. Like `crate::neutrality`'s pins:
+//! The first pin's walks stop at the first operating round, so the operating round's stage left their digests
+//! unchanged; a change to what the draft or the first stock round offers or does moves them. The second pin
+//! (`training_neutrality_1846_full_walks`, the operating round's stage) walks the same cases (seeds + 1000)
+//! through every round to the game's end: any change to the rules or the generator of any round moves it. Like `crate::neutrality`'s pins:
 //! nothing here depends on hash-map order, and a digest is re-pinned only for an intended change, said so in its
 //! commit. Each walk prints its line to paste:
 //!
@@ -54,11 +56,24 @@ enum Pick {
 
 /// One walk: its digest, the moves applied, and the round it ended in.
 fn walk_1846(players: u32, seed: u64, rules: &[&str], policy: CrossPlayerPolicy, pick: Pick) -> (u64, usize, String) {
+    walk_1846_to(players, seed, rules, policy, pick, false, MAX_MOVES_1846)
+}
+
+/// A walk to the first operating round, or (`full`) through every round to the game's end or `max` moves.
+fn walk_1846_to(
+    players: u32,
+    seed: u64,
+    rules: &[&str],
+    policy: CrossPlayerPolicy,
+    pick: Pick,
+    full: bool,
+    max: usize,
+) -> (u64, usize, String) {
     let mut g = new_game(players, seed, rules);
     let mut rng = StdRng::seed_from_u64(seed);
     let mut h = Fnv::new();
     let mut moves = 0usize;
-    while moves < MAX_MOVES_1846 && !g.finished && matches!(g.r46().kind, RoundKind::Draft | RoundKind::Stock) {
+    while moves < max && !g.finished && (full || matches!(g.r46().kind, RoundKind::Draft | RoundKind::Stock)) {
         let legal = g.g1846_legal_moves_with(policy);
         let mut rows: Vec<(String, Option<(i32, i32, i32)>, usize)> = legal
             .iter()
@@ -95,7 +110,7 @@ fn walk_1846(players: u32, seed: u64, rules: &[&str], policy: CrossPlayerPolicy,
         let m = legal[rows[k].2].clone();
         h.u64(k as u64);
         h.str(&g.g1846_move_wire(&m).to_string());
-        g.g1846_process_action(&m.action)
+        g.g1846_apply_move(&m)
             .unwrap_or_else(|e| panic!("1846 {players}p seed {seed}: generated move refused: {}", e.message));
         moves += 1;
     }
@@ -189,6 +204,60 @@ fn training_neutrality_1846_walks() {
         assert_eq!(
             g.5, p.5,
             "1846's generator or rules changed: {}p seed {} rules {:?} policy rules {} {:?}",
+            g.0, g.1, RULES_1846[g.2], g.3, g.4
+        );
+    }
+}
+
+const MAX_MOVES_1846_FULL: usize = 3000;
+
+/// The full-game walks: the same 18 cases (seeds + 1000) through every round to the game's end (or 3,000 moves):
+/// every position's sorted move dicts and price ranges, the move chosen (a ranged move at its low end) and the end
+/// state. Pinned at the operating round's stage of the 1846 port (branch port/g1846).
+#[rustfmt::skip]
+const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
+    use Pick::*;
+    &[
+        (3, 2846, 0, false, Busy, 0x78d0bbfd0f299b56), // 124 moves, ends in Operating
+        (3, 2847, 0, true, Uniform, 0xf6cb54adb0196daa), // 154 moves, ends in Stock
+        (3, 2848, 1, false, Busy, 0x9b3176185d779e9d), // 333 moves, ends in Stock
+        (3, 2849, 1, true, Uniform, 0x19b1adcf8eaf7ef5), // 590 moves, ends in Operating
+        (3, 2850, 2, false, Busy, 0x9731fe184f696056), // 328 moves, ends in Operating
+        (3, 2851, 2, true, Uniform, 0x04c14a8c2fd252cb), // 299 moves, ends in Operating
+        (4, 2852, 0, false, Busy, 0xb11bffa98392042a), // 351 moves, ends in Operating
+        (4, 2853, 0, true, Uniform, 0x2fd66ed7f489c0f1), // 378 moves, ends in Operating
+        (4, 2854, 1, false, Busy, 0x3aa98a090c349972), // 169 moves, ends in Stock
+        (4, 2855, 1, true, Uniform, 0x8b195f584101a56e), // 587 moves, ends in Operating
+        (4, 2856, 2, false, Busy, 0x5451318e2d781e9a), // 282 moves, ends in Stock
+        (4, 2857, 2, true, Uniform, 0x39a334aff2ff5468), // 220 moves, ends in Stock
+        (5, 2858, 0, false, Busy, 0x8fe6b14ce090aa8f), // 490 moves, ends in Operating
+        (5, 2859, 0, true, Uniform, 0xb32a4ca1a684cacc), // 454 moves, ends in Operating
+        (5, 2860, 1, false, Busy, 0xb1147afb1d7c57ac), // 511 moves, ends in Operating
+        (5, 2861, 1, true, Uniform, 0x07a90745333436db), // 609 moves, ends in Operating
+        (5, 2862, 2, false, Busy, 0xc1d1f56cc199c763), // 593 moves, ends in Operating
+        (5, 2863, 2, true, Uniform, 0x489966f47ae86065), // 745 moves, ends in Operating
+    ]
+};
+
+#[test]
+fn training_neutrality_1846_full_walks() {
+    let mut got = Vec::new();
+    let mut total = 0;
+    for (players, seed, combo, rules, pick) in cases_1846() {
+        let seed = seed + 1000;
+        let policy = if rules { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED };
+        let (digest, n, round) = walk_1846_to(players, seed, RULES_1846[combo], policy, pick, true, MAX_MOVES_1846_FULL);
+        total += n;
+        eprintln!("        ({players}, {seed}, {combo}, {rules}, {pick:?}, 0x{digest:016x}), // {n} moves, ends in {round}");
+        got.push((players, seed, combo, rules, pick, digest));
+    }
+    eprintln!("training neutrality 1846 (full games): {} walks, {total} moves", got.len());
+    assert_eq!(got.len(), PINNED_1846_FULL.len(), "the pinned 1846 full list and the cases differ: re-pin (module doc)");
+    for (g, p) in got.iter().zip(PINNED_1846_FULL) {
+        assert_eq!((g.0, g.1, g.2, g.3), (p.0, p.1, p.2, p.3), "the pinned 1846 full list's order changed");
+        assert_eq!(
+            g.5, p.5,
+            "1846's generator or rules changed: {}p seed {} rules {:?} policy rules {} {:?} (full game)",
             g.0, g.1, RULES_1846[g.2], g.3, g.4
         );
     }
