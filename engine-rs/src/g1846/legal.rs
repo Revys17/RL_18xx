@@ -5,15 +5,16 @@
 //! ([`PriceRange`], the type 1867's, 1822's and 1817's generators use; the
 //! move's action holds the range's low end). No move of the draft or the
 //! stock round has a free price (the draft's bid price is ignored; shares
-//! cost the market price), so every move here is plain; the operating
-//! round's stage brings the ranges (`buy_company` at $1 .. face, trains
-//! between corporations).
+//! cost the market price), so every move there is plain; the operating
+//! round has the ranges (`buy_company` at $1 .. face, trains between
+//! corporations).
 //!
 //! Soundness: each candidate is built from the rules the step checks, then
 //! applied to a clone, so every move offered is one the engine — and Ruby,
 //! which the engine follows — accepts. Which steps generate what is
-//! [`g1846_generator_status`]; the operating round's steps generate nothing
-//! until their stage.
+//! [`g1846_generator_status`]: every step's actions but two replay-only
+//! passes no 1846 step offers. The operating round's moves are
+//! `legal_or.rs`'s.
 //!
 //! **The draft** (blind: the generator offers the chooser only their own
 //! offered cards, the top players + 2 of the deck). The printed rules say a

@@ -252,6 +252,45 @@ impl BaseGame {
         true
     }
 
+    /// Ruby's dead end (§12.22), checked after every action: the operating
+    /// round's LAST corporation closed on its turn's first action (on the
+    /// close cell, after its president sold its share in the previous
+    /// corporation's BuyTrain: the sale ended that turn, the round moved on
+    /// to it, and `action_processed` closed it). `next_entity!` returns at
+    /// the last index, the close skips its steps, and the round's memoized
+    /// active step (`@active_step ||=`) is left on its BuyTrain, which no
+    /// longer blocks and has no move for anyone; `finished?` reads the memo,
+    /// so Ruby's round never ends and the game stops. The printed rules: a
+    /// closed corporation does not operate, and the round ends. Every step
+    /// passes and the memo is cleared, so the round is finished and the next
+    /// round follows as usual, and the case is recorded.
+    pub(crate) fn g1846_or_closed_last_entity(&mut self) {
+        let r = self.r46();
+        if r.kind != RoundKind::Operating || r.entities.is_empty() || r.entity_index + 1 != r.entities.len() {
+            return;
+        }
+        let Some(e) = self.g1846_or_entity() else { return };
+        if !self.g1846_closed(&e) {
+            return;
+        }
+        let Some(bi) = self.g1846_active_step() else { return };
+        if !self.g1846_step_actions(bi, &Ent::Corp(e.clone())).is_empty() {
+            return;
+        }
+        let what = format!(
+            "move {}: the operating round's last corporation, {e}, closed and Ruby's round was left on it with \
+             no move; the round ended by the printed rules",
+            self.move_number + 1
+        );
+        self.g46m().ruby_dead_end.get_or_insert(what);
+        let n = self.r46().steps.len();
+        for i in 0..n {
+            self.r46m().passed[i] = true;
+        }
+        self.or46m().current_operator = None;
+        self.g1846_clear_cache();
+    }
+
     /// `next_entity!` (Round::Operating).
     pub(crate) fn g1846_or_next_entity(&mut self) {
         if self.g1846_or_advance() {

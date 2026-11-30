@@ -979,6 +979,8 @@ impl BaseGame {
         // action_processed (IC's subsidy, the forfeit, Little Miami, the
         // close cell, @last_action)
         self.g1846_action_processed_full(action)?;
+        // Ruby's dead end on a closed last operator (the printed rules)
+        self.g1846_or_closed_last_entity();
         // process_single_action: game_end_check (an immediate end), then the
         // round loop.
         let trigger = self.g1846_game_end_check();
