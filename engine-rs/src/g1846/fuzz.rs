@@ -301,3 +301,98 @@ fn g1846_fuzz_whole_games() {
         assert!(seen_all.iter().any(|s| s == t), "no walk generated {t}");
     }
 }
+
+/// The emergency-sale lookahead goes any number of sales deep (port log
+/// §12.41). The regression walk `ebuy_sale_chain_into_dead_end` two moves
+/// from its end (GT must buy a train; its president's sale of GT and then of
+/// B&O leads into Ruby's `must_spend` dead end), with one more certificate
+/// given to the president (the pool's PRR_2): now every chain of the
+/// president's emergency sales — three corporations deep — ends where Ruby
+/// has no way on, though after each first sale a second one leaves Ruby a
+/// further sale (the one-sale lookahead of fix round 1 offered them all).
+/// The generator holds every sale back and offers the trains GT's money
+/// reaches.
+#[cfg(feature = "site")]
+#[test]
+fn g1846_emergency_lookahead_goes_every_sale_deep() {
+    use crate::actions::Action;
+    let p = format!("{}/../tests/fixtures/1846_games/regression/ebuy_sale_chain_into_dead_end.json", env!("CARGO_MANIFEST_DIR"));
+    let d: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))).unwrap();
+    let rules: Vec<&str> =
+        d["settings"]["optional_rules"].as_array().map(|a| a.iter().map(|r| r.as_str().unwrap()).collect()).unwrap_or_default();
+    let mut g = new_game(d["players"].as_array().unwrap().len() as u32, d["settings"]["seed"].as_u64().unwrap(), &rules);
+    let acts = d["actions"].as_array().unwrap();
+    for a in &acts[..acts.len() - 2] {
+        let act = crate::site::json::action_from_json(a).unwrap();
+        let sp = a.get("share_price").and_then(|v| v.as_i64()).map(|x| x as i32);
+        let pct = a.get("percent").and_then(|v| v.as_i64()).map(|x| x as i32);
+        if matches!(act, Action::BuyShares { .. } | Action::SellShares { .. }) {
+            g.g1846_set_pending(sp, pct);
+        }
+        g.g1846_process_action(&act).unwrap();
+    }
+    let op = g.g1846_or_entity().unwrap();
+    assert_eq!(op, "GT");
+    assert!(g.g1846_ebuy_pending(&op));
+    let pid = g.g1846_corp_owner(&op).player_id().unwrap();
+    let me = EntityId::player(pid);
+    let k = g.g46().shares.find("PRR", 2).unwrap();
+    assert!(g.g46().shares.all[k].owner.is_market());
+    g.g46m().shares.transfer(k, &me);
+
+    // the president's emergency sales the generator would offer (Ruby's check and the printed rules')
+    let sales = |g: &BaseGame| -> Vec<Move> {
+        let mut out = Vec::new();
+        for c in g.g46().corporations.clone() {
+            for b in g.g1846_bundles_for_corporation(&me, &c) {
+                if g.g1846_ebuy_can_sell(pid, &b) && g.g1846_ebuy_sale_printed(pid, &b) {
+                    out.push(g.g1846_share_move(&pid.to_string(), &b, true));
+                }
+            }
+        }
+        out
+    };
+    // brute force: does any chain of such sales reach a way on (a train, an issue, the bankruptcy)?
+    fn any_way_on(g: &BaseGame, op: &str, sales: &dyn Fn(&BaseGame) -> Vec<Move>, depth: usize, deepest: &mut usize) -> bool {
+        *deepest = (*deepest).max(depth);
+        if g.g1846_ebuy_way_on_now(op) {
+            return true;
+        }
+        sales(g).iter().any(|m| {
+            let mut a = g.clone_for_search_without_log();
+            a.g1846_apply_move(m).is_ok() && a.g1846_ebuy_pending(op) && any_way_on(&a, op, sales, depth + 1, deepest)
+        })
+    }
+    let first = sales(&g);
+    let corps: std::collections::BTreeSet<String> = first
+        .iter()
+        .map(|m| match &m.action {
+            Action::SellShares { corporation_sym, .. } => corporation_sym.clone(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(corps.len(), 3, "{corps:?}");
+    // (GT's own cash reaches a 4-train: the president may sell only because Ruby's `needed_cash` is the dearest
+    // depot train)
+    assert!(g.g1846_ebuy_way_on_now(&op));
+    let mut deepest = 0;
+    for m in &first {
+        assert!(g.g1846_held_back(m), "{}", g.g1846_move_wire(m));
+        let mut a = g.clone_for_search_without_log();
+        a.g1846_apply_move(m).unwrap();
+        assert!(a.g1846_ebuy_pending(&op));
+        // no chain of further sales after it reaches a way on
+        assert!(!any_way_on(&a, &op, &sales, 1, &mut deepest), "{}", g.g1846_move_wire(m));
+        // one sale ahead, Ruby still has a further sale: a one-sale lookahead finds a way on
+        assert!(sales(&a).iter().any(|m2| {
+            let mut b = a.clone_for_search_without_log();
+            b.g1846_apply_move(m2).is_ok() && b.g1846_ebuy_way_on(&op)
+        }));
+    }
+    assert_eq!(deepest, 3);
+    for policy in [CrossPlayerPolicy::RESTRICTED, CrossPlayerPolicy::RULES] {
+        let moves = g.g1846_legal_moves_with(policy);
+        assert!(!moves.is_empty());
+        assert!(moves.iter().all(|m| matches!(&m.action, Action::BuyTrain { entity_id, .. } if entity_id == "GT")));
+    }
+}
