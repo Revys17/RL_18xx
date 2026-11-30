@@ -231,8 +231,11 @@ fn records(g: &mut SiteGame, b: &Before, raw: &Value, action: &Action) {
     if b.key.kind == RoundKind::Operating {
         let from = b.key.entity_index + 1;
         let to = if same_or { after.entity_index } else { b.operators.len() };
-        for i in from..to.min(b.operators.len()) {
-            let corp = b.operators[i].clone();
+        // (the operators after the one up may be reordered within the round, `recalculate_order`: those passed are the
+        // round's own after the move; the ones before the index never move)
+        let ops: Vec<String> = if same_or { g.game.r46().entities.clone() } else { b.operators.clone() };
+        for i in from..to.min(ops.len()) {
+            let corp = ops[i].clone();
             if b.div_pending.as_ref().is_some_and(|(c, _, _)| *c == corp) {
                 continue;
             }
