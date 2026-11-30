@@ -52,6 +52,10 @@
 //! at the operating round's start.
 
 pub mod auction;
+#[cfg(test)]
+mod fuzz;
+pub mod legal;
+pub mod load;
 pub mod market;
 pub mod peir;
 pub mod pool;

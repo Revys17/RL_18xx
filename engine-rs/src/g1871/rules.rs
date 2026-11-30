@@ -41,8 +41,9 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // reads it as the last item's auctioneer.
     ("first_sr_ties_from_last_auctioneer", false, true),
     // The bank pool has no limit (PDF cheat sheet: "No limit to bank pool");
-    // the code's MARKET_SHARE_LIMIT is 80. (The stock round stage.)
-    ("unlimited_pool", false, false),
+    // the code's MARKET_SHARE_LIMIT is 80 (`fit_in_bank?`: a sale that would
+    // put more than 80% of a company in the market is refused).
+    ("unlimited_pool", false, true),
     // Track on N18 only with the Vernon River Bridge owner's permission until
     // VR closes (PDF 12.2). Ruby's engine never blocks N18
     // (`blocks_hexes_consent` is not a `blocks_hexes` the tracker checks): the

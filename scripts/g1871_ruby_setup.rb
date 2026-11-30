@@ -114,6 +114,11 @@ def snap(g, seat, with_map: true)
         [s.id, s.percent, owner_s(g, s.owner, seat), s.president, s.buyable]
       end,
       'holders' => c.share_holders.map { |o, p| [owner_s(g, o, seat), p] },
+      # each holder's certificates in its own order (shares_by_corporation)
+      'owner_order' => (g.players + [g.share_pool] + g.corporations).each_with_object({}) do |h, m|
+        ids = h.shares_by_corporation[c].map(&:id)
+        m[owner_s(g, h, seat)] = ids unless ids.empty?
+      end,
     }
   end
   city_tokens = {}
@@ -213,8 +218,8 @@ module SrEndHook
     super
   end
 end
+if __FILE__ == $PROGRAM_NAME
 Engine::Game::G1871::Game.prepend(SrEndHook)
-
 out = File.open(ARGV[0], 'w')
 # the games: paths, or "@<list file>" naming one path per line
 paths = ARGV[1..].flat_map { |a| a.start_with?('@') ? File.readlines(a[1..], chomp: true).reject(&:empty?) : [a] }
@@ -277,3 +282,4 @@ paths.each do |path|
   out.puts row.to_json
 end
 out.close
+end

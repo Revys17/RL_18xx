@@ -774,6 +774,22 @@ impl BaseGame {
             .collect()
     }
 
+    /// Whether a certificate is one the company's ability names (any of the
+    /// eligible corporations' reserved shares, or market shares: the site
+    /// offers each, as interchangeable as Ruby's `first` it checks for).
+    fn g1871_exchange_eligible(&self, company: &str, i: usize) -> bool {
+        let Some((corps, reserved)) = self.g1871_exchange_ability(company) else { return false };
+        let s = &self.g71().shares.all[i];
+        if s.deleted || !corps.contains(&s.corp) {
+            return false;
+        }
+        if reserved {
+            s.owner == EntityId::corporation(&s.corp) && !s.buyable
+        } else {
+            s.owner.is_market()
+        }
+    }
+
     /// Engine::Step::Exchange#can_exchange?(company): an exchange ability
     /// usable now (`owning_player_sr_turn`: the round's current player owns
     /// the company) with a certificate to take.
@@ -809,8 +825,7 @@ impl BaseGame {
         if !self.g1871_can_exchange(company) {
             return err(format!("Cannot exchange {company} for {}", b.corp));
         }
-        let cands = self.g1871_exchange_candidates(company);
-        if !(b.shares.len() == 1 && cands.contains(&b.shares[0])) {
+        if !(b.shares.len() == 1 && self.g1871_exchange_eligible(company, b.shares[0])) {
             let ids: Vec<String> = b.shares.iter().map(|&i| self.g71().shares.all[i].id()).collect();
             self.g1871_record_leniency(format!("{company} exchanged for {ids:?}, outside its ability's shares"));
         }

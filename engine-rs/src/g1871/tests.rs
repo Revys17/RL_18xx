@@ -169,7 +169,8 @@ fn optional_rules_named_and_checked() {
     assert!(check_construction(5, &[]).is_err());
     assert!(check_construction(4, &["pdf_km_revenue".into()]).is_ok());
     assert!(check_construction(4, &["pdf_km_revenue".into(), "code_km_revenue".into()]).is_err());
-    assert!(check_construction(4, &["pdf_unlimited_pool".into()]).is_err(), "not implemented yet");
+    assert!(check_construction(4, &["pdf_unlimited_pool".into()]).is_ok());
+    assert!(check_construction(4, &["pdf_vr_owner_only".into()]).is_err(), "not implemented yet");
     assert!(check_construction(4, &["no_such_rule".into()]).is_err());
     assert!(!pdf_rule(&[], "km_revenue"));
     assert!(pdf_rule(&["pdf_km_revenue".into()], "km_revenue"));

@@ -130,13 +130,28 @@ impl BaseGame {
             let cell = |at: Option<(usize, usize)>| -> Value {
                 at.and_then(|at| st.market.cell(at)).map_or(Value::Null, |c| json!([c.price, c.row, c.column]))
             };
+            let mut owner_order: Map<String, Value> = Map::new();
+            {
+                let mut owners: Vec<EntityId> = Vec::new();
+                for &i in &st.shares.of_corp(sym) {
+                    let s = &st.shares.all[i];
+                    if !s.deleted && !owners.contains(&s.owner) {
+                        owners.push(s.owner.clone());
+                    }
+                }
+                for o in owners {
+                    let ids: Vec<String> = st.shares.shares_of(&o, sym).into_iter().map(|i| st.shares.all[i].id()).collect();
+                    owner_order.insert(o.0.clone(), json!(ids));
+                }
+            }
             corps.insert(
                 sym.clone(),
                 json!({
                     "p": self.g1871_price(sym),
                     "cell": cell(cs.price),
                     "stack": cs.price.and_then(|at| st.market.arrival_index(sym, at)),
-                    "par": cell(cs.par),
+                    // Ruby `par_price` (the market price for an always_market_price company; nil when closed)
+                    "par": if c.closed { Value::Null } else { cell(self.g1871_par_price_cell(sym)) },
                     "cash": c.cash,
                     "fl": self.g1871_floated_now(sym),
                     "ipoed": cs.ipoed,
@@ -152,6 +167,7 @@ impl BaseGame {
                     "shares": shares,
                     "holders": st.shares.holders.get(sym).map(|h| h.iter().map(|(o, p)| json!([o.0, p])).collect::<Vec<_>>())
                         .unwrap_or_default(),
+                    "owner_order": owner_order,
                 }),
             );
         }
@@ -301,6 +317,54 @@ impl BaseGame {
             }
             Ent::Company(c) => self.g1871_co_idx(&c).and_then(|i| self.companies[i].owner.player_id()),
         }
+    }
+
+    /// The stock-round check's loader (scripts/g1871_sr_check.py): the state
+    /// Ruby dumps as it starts a stock round (scripts/g1871_ruby_sr.rb's
+    /// "pre", in `g1871_snapshot`'s shape), then that stock round built and
+    /// set up (`load.rs`).
+    fn g1871_load_for_stock_round(&mut self, state_json: &str) -> PyResult<()> {
+        let v: Value = serde_json::from_str(state_json)
+            .map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(format!("bad state JSON: {e}")))?;
+        self.g1871_load_for_stock_round_value(&v)
+            .map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(e.message))
+    }
+
+    /// The legal moves (`g1871::legal`) as JSON: a list of `{"wire": <the
+    /// 18xx.games action dict>, "range": [lo, hi, step] | null}`. `policy`:
+    /// None or "title" = the title's cross-player policy (RESTRICTED),
+    /// "rules" = Ruby's set, "restricted".
+    #[pyo3(signature = (policy=None))]
+    pub(crate) fn g1871_legal_moves_json(&mut self, policy: Option<&str>) -> PyResult<String> {
+        if self.g1871.is_none() {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1871 game"));
+        }
+        let policy = match policy {
+            None | Some("title") => self.title_def().generator_cross_player(),
+            Some("rules") => crate::title::CrossPlayerPolicy::RULES,
+            Some("restricted") => crate::title::CrossPlayerPolicy::RESTRICTED,
+            Some(p) => return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown policy {p:?}"))),
+        };
+        let moves = self.g1871_legal_moves_with(policy);
+        let out: Vec<Value> = moves
+            .iter()
+            .map(|m| json!({"wire": self.g1871_move_wire(m), "range": m.price.map(|r| vec![r.lo, r.hi, r.step])}))
+            .collect();
+        Ok(Value::Array(out).to_string())
+    }
+
+    /// The generator status of (step, action type): "generated",
+    /// "replay_only: <why>" or "not_ported".
+    #[staticmethod]
+    fn g1871_generator_status(step: &str, action_type: &str) -> PyResult<String> {
+        let Some(st) = super::Step::ALL.iter().copied().find(|s| s.ruby_name() == step) else {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err(format!("unknown step {step:?}")));
+        };
+        Ok(match super::legal::g1871_generator_status(st, action_type) {
+            super::legal::GenStatus::Generated => "generated".to_string(),
+            super::legal::GenStatus::ReplayOnly(why) => format!("replay_only: {why}"),
+            super::legal::GenStatus::NotPorted => "not_ported".to_string(),
+        })
     }
 
     /// The Ruby leniencies the replay took (each with its move number).
