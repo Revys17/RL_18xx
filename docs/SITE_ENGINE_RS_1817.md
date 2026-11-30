@@ -20,7 +20,7 @@ Every build, test and sweep ran under `taskset -c 24-31,56-63 nice -n 19`, no GP
 |---|---|
 | What the site plays | `1817` (base, Ruby `G1817`), **3-6 players** (the engine keeps Ruby's 3-12; the site refuses others `unsupported:`), the optional rules `short_squeeze`, `five_shorts`, `modern_trains`, `volatility` in any of their 16 combinations (any other rule `unsupported:`). Ruby's seed (`settings.seed`, else the id's digits): volatility's draws. 1817NA / WO / 18DE / 18USA are other titles: `unsupported:`. |
 | Own companies only | Menus from the generator's **RESTRICTED** set (no train from another president's corporation, no merger with another president's corporation; **hostile acquisitions stay**: the acquisition round's offers, bids on any offered corporation and the winner's buying corporation are the generator's unrestricted moves). **No fallback** to Ruby's set: where only cross-player deals are left the menu says so (`deadEnd`, `othersLeftOut`). `act` / `check` take Ruby's set (`RULES`), so an Opal page or a bot posting a cross-player move is accepted, as Ruby accepts it. |
-| Out of turn | **Offered.** The moves Ruby takes from a player who isn't the one to act (the generator's separate list, `g1817_out_of_turn_moves_with`): Acquire's bids and passes by the auction's bidders, PostConversion's buys, sales and passes by any player, PostConversionLoans', and while DiscardTrain blocks the operating corporation's loan and another crowded corporation's discard. A player who may act out of turn gets a menu (`outOfTurn`, the moves flagged `outOfTurn: true`); `act` / `check` accept them. Left out (refused): the acting entity's own decisions that Ruby also takes from anyone (another player's pass declining an offer), and passes that do nothing while an acquisition auction runs (a corporation's, a non-bidder's). |
+| Out of turn | **Offered.** The moves Ruby takes from a player who isn't the one to act (the generator's separate list, `g1817_out_of_turn_moves_with`): Acquire's bids and passes by the auction's bidders, PostConversion's buys, sales and passes by any player, PostConversionLoans', and while DiscardTrain blocks the operating corporation's loan and another crowded corporation's discard. A player who may act out of turn gets a menu (`outOfTurn`, the moves flagged `outOfTurn: true`); `act` / `check` accept them. Refused: another player's pass declining an offer for its owner (Ruby takes it from anyone). Left out of the menus but **accepted** when posted, as Ruby takes them (the stored pass only adds a log line, "X passes on Y"; Ruby's check `equal`): passes that do nothing while an acquisition auction runs (a corporation's, a non-bidder's) (§12). |
 | Ruby's dead ends | The engine follows the printed rules (port §11.47's five): it refuses the move that would lead Ruby into one, so no position is one. A page posting such a move gets the engine's words (`refused: …`, e.g. "H cannot be parred", "1817: no open city location for X's starting station marker"); the menus never offer them. |
 | The integer size | `choose {choice}` is an integer in and out: `site/json.rs` reads a number (Ruby compares `choices.include?(size)`), every stored and checked 1817 `choose` carries the number (the generator's wire form), as Ruby's pages post it; the fixtures store integers. |
 | Runs | The router's only (the same trains over the same stops), stored in a form Ruby rebuilds as the router's run, `revenue_str` Ruby's (`visited_hexes`), `extra_revenue` / `subsidy` 0. |
@@ -95,6 +95,8 @@ program_info`, `programs::stock_turn / observe ("short", "take_loan", the win's 
 
 ### 4.2 Snapshot
 
+- `activePlayers`: Ruby's `active_players`, but at a new corporation's home station while its auction is open the
+  player who opened it (`g1817::site_active_players`, §12).
 - Shared fields as 1822's, with 1817's meanings: `players[].certs` signed (a short is negative), `players[].biddingPower`
   (cash + privates' value); `corps[]` for all twenty with `size` (2 / 5 / 10), `loans`, `zone` (`liquidation`,
   `acquisition`, `safe_par`, `par` or null), `ipoed` (started), `ipoPct` (the treasury's percent), `poolPct`, `par` (the
@@ -186,8 +188,10 @@ N [--steady] [--interject P] [--players n] [--rules-policy] [--seed s] [--moves 
   page or a bot is accepted and stored as the generator's wire.
 - **Out of turn: offered** (Caleb's "offer what Ruby/Opal lets a player do out of turn"). The site's menu offers each
   player their own moves Ruby takes out of turn (§0). Not offered and refused: another player's pass that would decline
-  an offer for its owner (Ruby takes it from anyone: 69 recorded in the scrape, all replay-only), and passes that do
-  nothing in an acquisition auction (a corporation's, a non-bidder's). Ruby's turn checks are otherwise unchanged.
+  an offer for its owner (Ruby takes it from anyone: 69 recorded in the scrape, all replay-only). Not offered but
+  accepted (`check_move` takes the engine's whole out-of-turn list, `out_of_turn(RULES)`; Ruby takes them too, so its
+  check is `equal`): passes that do nothing in an acquisition auction (a corporation's, a non-bidder's), which only add
+  a log line. Ruby's turn checks are otherwise unchanged.
 - **Dead ends**: the five of port §11.47 are refused with the engine's words; `deadEnd` in a menu is only the own-only
   rule's "The only moves left are deals with other players' companies, which this site doesn't offer" (none occurs in
   the fixtures or the generated games) or "No move is open to you here".
@@ -195,7 +199,9 @@ N [--steady] [--interject P] [--players n] [--rules-policy] [--seed s] [--moves 
   bankrupt): a new corporation's home station (its auction just opened) and a bankrupt president's corporation finishing
   its operating turn. The site's menu gives the home station to the player who opened the auction, and the
   presidentless corporation's operating moves to every player not bankrupt (as Ruby; the first post wins); the
-  authority takes them from any player, as Ruby does.
+  authority takes them from any player, as Ruby does. Since §12 the home station is also the opener's turn where the
+  site says who acts (`site_acting`): the server's `acting` (the authority's state) and the snapshot's `activePlayers`;
+  the shadow key keeps Ruby's `acting` (every player), so Ruby's check is unchanged.
 
 ## 6. Programs
 
@@ -372,3 +378,68 @@ the wheel is ce44d3e's, as §9 says). Package: `site/build-site.sh` →
 `/tmp/claude-1000/-home-revys-workspace/252285c2-5545-52b0-bcda-165a3e4e9ceb/scratchpad/site1817/c/pkg/2a60d416bd1b`
 (engine_rs_bg.wasm 3,124,248 bytes, gzip 1,120,295; `version()` titles 1830, 1867, 1822, 1822CA, 1817). B's pin should be
 2a60d41 or later.
+
+## 12. After the verification (2026-11-29)
+
+The verification (an integration of the three packages: RL_18xx `verify/site-1817-int` b8f68d6, rl18xx-next
+`verify/rust-1817-int`) found the branches apart and three things to fix here. Everything of this section is inside
+`src/site` (and this doc): **no edit outside `src/site`, no rules change in `src/g1817`**, nothing for the training
+session's list beyond §2's E1-E3.
+
+**One branch.** `site/engine-rs-1817` was fast-forwarded to the verification's integration `b8f68d6`: package B's three
+`src/site` commits, found by rl18xx-next's checks on `site/engine-rs-1817-key`, cherry-picked onto `6c81548` (package
+C's `2a60d41` and its docs). Their changed lines are the originals' line for line (`git show` +/- lines; `b787c8c` and
+`b8f68d6` patch-id equal, `54cf818` differs from `7d33eca` only in a hunk's context, `tests.rs` having 2a60d41's test
+above it).
+
+| Commit | Was (on `site/engine-rs-1817-key`) | File | Function(s) | Edit |
+|---|---|---|---|---|
+| 54cf818 | 7d33eca | `src/site/g1817/apply.rs`, `key.rs`, `tests.rs`; `src/site/game.rs` | `apply::after_free_action` (new); `key::priority`; `SiteGame::process_next` / `apply` (the call for a message or a log action) | the key and state as Ruby's after actions the engine doesn't process (Ruby's operating round's `after_process` for a message: the cash crisis's start), the key's priority at a game ended by hand |
+| b787c8c | 590427c | `src/site/g1817/apply.rs`, `tests.rs` | `apply::records` (the operating history) | a corporation whose turn starts with its dividend skipped (`Dividend#skip!`) |
+| b8f68d6 | 1d9581f | `src/site/g1817/mod.rs`, `key.rs`, `tests.rs`; `src/site/authority.rs` | `g1817::ruby_current_entity`, `finished_acting` (new); `key::priority`; `authority::finished_acting`'s 1817 arm | a finished game's acting and priority as Ruby's (its Message step blocks once the game is over and names the round's player at its index) |
+
+**The verification's findings, and what each became:**
+
+| # | Finding | What was done |
+|---|---|---|
+| V1 | No branch carried everything verified: rl18xx-next pinned `1d9581f` (without 2a60d41: Rust pages drew no laid track), this branch lacked B's three commits, the client was only on living-board | this branch = b8f68d6 + the fixes below; rl18xx-next `next/rust-1817` re-pinned to this branch's head and `client/` pulled from living-board `rust-1817` (rl18xx-next ENGINE_RS.md "1817, the verification's fixes") |
+| V2 | §0 and §5 said the passes that do nothing in an acquisition auction are refused; the authority and `WasmGame#check` take them (`check_move` matches the engine's whole out-of-turn list, `out_of_turn(RULES)`), as Ruby does, and the stored pass adds a log line only (Ruby's check `equal`) | docs only: §0 and §5 corrected (left out of the menus, accepted). Unchanged code: the menus leave them out (`act::out_of_turn_offered`), the authority takes them. rl18xx-next's R12 comment corrected likewise |
+| V3 | A new corporation's home station (placed as its auction opens, the corporation without a president while others may still bid) went only to the opener's menu, while the server's `acting` and the snapshot's `activePlayers` were Ruby's every player: every seated player's page said "Your turn", the others with an empty hand, and every one was sent a turn notice (25 times in one game) | **309bd8d**, below: the site says the opener acts there; the shadow key keeps Ruby's `acting`; the authority still takes the move from anyone |
+| V8 | Confirmed known gaps: only the router's run can be posted (R10: 115 of 115 refused fixture actions are runs); the hand can take seconds to come at the densest positions in the browser (in the worker: the page never freezes), never below the record | unchanged (§7 1, 2) |
+
+(V4-V7 were rl18xx-next's and living-board's: the lobby's seat range, the bank tray's "IPO none" sentence, the "New
+here" note's loans gap, a harness's count; rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` "The verification's findings,
+1817", living-board `docs/RUST_ENGINE.md` §12.5.)
+
+**309bd8d** (inside `src/site`):
+
+| File | Function | Edit |
+|---|---|---|
+| `src/site/g1817/mod.rs` | `site_acting` (new) | `Some(menu_players)` where it differs from Ruby's `active_players`: the active step is `HomeToken` in a stock round and its corporation has no player (its auction still open); `None` elsewhere |
+| `src/site/g1817/mod.rs` | `site_active_players` (new) | `site_acting`, else `active_players` |
+| `src/site/g1817/view.rs` | `snapshot`'s `activePlayers` | `site_active_players` (was `active_players`) |
+| `src/site/authority.rs` | `state` | 1817, game not over: `acting` = `site_acting` where it is `Some`, else the key's (was always the key's); every other title and field unchanged |
+| `src/site/g1817/tests.rs` | `a_new_corporations_home_station_is_the_openers_turn` (new) | at every fixture position: the state's `acting` = the key's except where `site_acting` is `Some`; there (49 positions) the step is `HomeToken`, the key's `acting` is Ruby's (every player), the state's and the snapshot's are the one player the menu gives the home station to, the others' menus have none, and the authority takes the station |
+
+Not changed: the shadow key (`key.rs`: Ruby's `acting`), `ruby_active_players` and `actors` (Ruby's `valid_actors`:
+a non-opener's post of the station is taken, as Ruby takes it, and is "for others" as before), the bot view's `acting`
+(Ruby's), `menu_players`. Where the auction's opening bid wins at once the corporation has its president already
+(Ruby names the winner, as the site always did): no change there.
+
+**The gate at 309bd8d** (`taskset -c 24-31,56-63 nice -n 19`, no GPU, load 40-55 with the 1846 port's checks beside it):
+
+| Gate | Result |
+|---|---|
+| `cargo test --release --no-default-features --features python` | **308 passed, 0 failed, 11 ignored**: the pins `neutrality::training_neutrality_1830_walks`, `_1867_walks`, `_1822_walks` and their determinism tests, `g1817::neutrality::training_neutrality_1817_walks`, `_1817_full_walks`, `_1817_legal_move_walks` and theirs: ok, unchanged; G1's `map::tests::the_flat_walk_equals_the_reference_on_generated_1867_games` ok |
+| `cargo test --release --no-default-features --features site` | **370 passed, 0 failed, 14 ignored** (2a60d41's 367 + B's two + the new test); the same pins ok |
+| wasm32 `--features wasm,site-titles` and `--features wasm`; default `cargo check` | clean |
+| `site/build-site.sh` | the package `/tmp/claude-1000/-home-revys-workspace/252285c2-5545-52b0-bcda-165a3e4e9ceb/scratchpad/site1817/f/pkg/309bd8daf909` (`engine_rs_bg.wasm` 3,125,270 bytes, gzip 1,120,090); `pkg_smoke.cjs --native` on the 5 fixtures: 5 / 5, key = native |
+| `uv sync` + `pytest tests/ -q -x` in the worktree's own venv | **1,921 passed, 7 skipped, 2 deselected, 0 failed** (1:03:14) |
+
+**Checks of the fix** beyond the test: the RESTRICTED-vs-menu test over the fixtures unchanged (`menu_players` is
+untouched); rl18xx-next's `authority_replay.rb` over the 5 fixtures (5,338 actions; its Ruby state now
+`Corpus.site_acting_ids`, Ruby's `active_players_id` but the stock round's `last_to_act` at an open auction's home
+station): no state difference, the key equal but the old unpriced runs' revenues, 115 refusals all R10; its specs 530 /
+0 in four modes; living-board's `parity.cjs --title 1817`: `homeTurn` 49 / 49, snapKnown 4,756 / 4,756; a live 3-player
+game on a scratch stack (game 14) to 375 moves with the server's `acting` equal to the players with a move at every
+position, and at its home station only the opener's page saying "Your turn".
