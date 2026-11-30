@@ -143,7 +143,11 @@ fn price_moves(b: &BaseGame, a: &BaseGame, out: &mut Vec<String>) {
         if let (Some(x), Some(y)) = (p0, p1) {
             if x != y {
                 let dir = if y > x { "right" } else { "left" };
-                out.push(format!("{c}'s share price moves {dir} from {} to {}", money(x), money(y)));
+                // (Game::Base#log_share_price: the steps when more than one)
+                let col = |g: &BaseGame| g.g46().corps.get(c).and_then(|s| s.price).map_or(0, |at| at.1 as i64);
+                let steps = (col(a) - col(b)).abs();
+                let jumps = if steps > 1 { format!(" ({steps} steps)") } else { String::new() };
+                out.push(format!("{c}'s share price moves {dir} from {} to {}{jumps}", money(x), money(y)));
             }
         }
     }
@@ -207,6 +211,19 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
                         out.push(format!("{} chooses {}", pname(ag, p), coname(ag, c)));
                     }
                 }
+            }
+        }
+        Action::Pass { entity_id } if entity_id == crate::g1846::stock::STEAMBOAT && kind_before == RoundKind::Operating => {
+            // G1846 Assign#process_pass: the Steamboat's assignments as they stand
+            let st = bg.g46();
+            let co = coname(bg, entity_id);
+            match st.hex_assign.iter().find(|(_, v)| v.iter().any(|x| x == entity_id)) {
+                Some((h, _)) => out.push(format!("{co} is assigned to {h}")),
+                None => out.push(format!("{co} is not assigned to any hex")),
+            }
+            match st.corp_assign.iter().find(|(_, v)| v.iter().any(|x| x == entity_id)) {
+                Some((c, _)) => out.push(format!("{co} is assigned to {c}")),
+                None => out.push(format!("{co} is not assigned to any corporation or minor")),
             }
         }
         Action::Pass { .. } => {
@@ -361,6 +378,25 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
                 out.push(format!("{entity_id} withholds {}", money(revenue)));
             } else {
                 out.push(format!("{entity_id} does not run"));
+            }
+        }
+    }
+    // Dividend#skip!: the operator whose turn passed its dividend with nothing to pay "does not run" (G1846: a
+    // receivership corporation without a train says so and moves left)
+    if kind_before == RoundKind::Operating && !matches!(action, Action::Dividend { .. } | Action::RunRoutes { .. }) {
+        if let Some(corp) = bg.g1846_or_entity() {
+            let di = bg.r46().step_index(crate::g1846::Step::Dividend);
+            let pending = di.is_some_and(|i| !bg.r46().passed[i]);
+            let still = ag.r46().kind == RoundKind::Operating
+                && ag.g1846_or_entity().as_deref() == Some(corp.as_str())
+                && (ag.turn, ag.r46().round_num) == (bg.turn, bg.r46().round_num)
+                && di.is_some_and(|i| !ag.r46().passed[i]);
+            if pending && !still && bg.g1846_total_revenue() == 0 && !ag.g1846_closed(&corp) {
+                let trainless = ag.corp_idx.get(corp.as_str()).is_some_and(|&ci| ag.corporations[ci].trains.is_empty());
+                if !bg.g1846_is_minor(&corp) && bg.g1846_receivership(&corp) && trainless {
+                    out.push(format!("{corp} is in receivership and does not own a train."));
+                }
+                out.push(format!("{corp} does not run"));
             }
         }
     }
