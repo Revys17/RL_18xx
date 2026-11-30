@@ -3495,6 +3495,12 @@ impl BaseGame {
                 self.g1846_set_pending(price, percent);
             }
         }
+        // 1871: an action's fields the shared Action has no room for (Ruby's
+        // `purchase_for` / `borrow_from`, the entity's type, a par's
+        // `share_price` id, a named `percent`): crate::g1871::Pending.
+        if self.g1871.is_some() {
+            self.g1871_set_pending(crate::g1871::Pending::from_py_dict(action_dict));
+        }
         // Snapshot the input dict (as JSON) before mutating state so failures
         // don't leave a partial entry behind.
         let logged = py_to_json(action_dict.as_any())?;
