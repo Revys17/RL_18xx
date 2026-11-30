@@ -655,11 +655,14 @@ class TitledAnalyser:
         warnings = []
         if sg.untested:
             counts = ", ".join(str(c) for c in sg.trained_counts)
-            warnings.append(f"Untested: the {self.title} model was trained on {counts} players; this game has "
-                            f"{sg.num_players}.")
+            warnings.append(
+                f"Untested: the {self.title} model was trained on {counts} players; this game has " f"{sg.num_players}."
+            )
         if self.system.policy_only:
-            warnings.append(f"Policy only: there is no {self.title} value network good enough for win estimates or "
-                            "verdicts, so the analysis shows the policy's moves and probabilities only.")
+            warnings.append(
+                f"Policy only: there is no {self.title} value network good enough for win estimates or "
+                "verdicts, so the analysis shows the policy's moves and probabilities only."
+            )
         if stopped is not None:
             warnings.append(
                 f"The engine could not follow the game past site action {sg.action_id(stopped.index)} "
@@ -802,7 +805,11 @@ class TitledAnalyser:
                     except Exception as e:  # noqa: BLE001 -- a failed search leaves the position unjudged
                         LOGGER.warning(
                             "analysis %s (%s): the search at entry %d failed: %s: %s",
-                            sg.game_id, self.title, row.visit.k, type(e).__name__, e,
+                            sg.game_id,
+                            self.title,
+                            row.visit.k,
+                            type(e).__name__,
+                            e,
                         )
                         row.search = None
                     tick("search", t1)
@@ -840,7 +847,10 @@ class TitledAnalyser:
             else:
                 candidates.append(
                     _Candidate(
-                        row.row, int(row.legal.indices[row.row]), row.played_price, float(row.probs[row.row]),
+                        row.row,
+                        int(row.legal.indices[row.row]),
+                        row.played_price,
+                        float(row.probs[row.row]),
                         played=True,
                     )
                 )
@@ -1038,8 +1048,10 @@ class TitledAnalyser:
                 played["rank"] = 1
         else:
             text = describe_titled(action, ctx)
-            why = "a move across players, which the model doesn't play" if row.match == "policy" else (
-                "not in the model's move list"
+            why = (
+                "a move across players, which the model doesn't play"
+                if row.match == "policy"
+                else ("not in the model's move list")
             )
             played["description"] = f"{text} ({why})"
         routes = _routes(row, self.system.play) if action.get("type") == "run_routes" else None
@@ -1106,7 +1118,9 @@ class TitledAnalyser:
         walker = TitledWalker(sg)
         raw = walker.position_before(stop)
         if walker.stopped is not None:
-            raise ValueError(f"The engine could not follow the game at site action {sg.action_id(walker.stopped.index)}")
+            raise ValueError(
+                f"The engine could not follow the game at site action {sg.action_id(walker.stopped.index)}"
+            )
         # (a game ended on the site with "end game", which the engine doesn't play, is over there too)
         if raw.finished or (walker.k >= len(sg.filtered) and sg.status == "finished"):
             raise ValueError("The game is over at this position: there is no move to search")
@@ -1136,8 +1150,16 @@ class TitledAnalyser:
         player = self._search(raw, readouts, job=job)
         if player is None:  # one move, no price to choose
             action = self._action_at(raw, legal, 0, self.system.play.fixed_price(raw, legal, 0)) or dict(legal.wires[0])
-            moves.append({"description": describe_titled(action, ctx), "visits": 0, "share": 1.0, "q": None,
-                          "action": sg.site_action(action), "index": rows[0]})
+            moves.append(
+                {
+                    "description": describe_titled(action, ctx),
+                    "visits": 0,
+                    "share": 1.0,
+                    "q": None,
+                    "action": sg.site_action(action),
+                    "index": rows[0],
+                }
+            )
             shares, _ = self._infer(lambda: self._critic_values([raw], sg.num_players, sg.base), False)
             out["win"] = [round(float(x), 5) for x in shares[0]]
             out["seconds"] = round(time.time() - started, 2)

@@ -233,8 +233,14 @@ def describe_titled(action: dict, ctx: TitledContext, price: Optional[int] = Non
         corp = shares[0].rsplit("_", 1)[0] if shares else str(action.get("corporation") or "?")
         percent = _int(action.get("percent"), 10 * max(1, len(shares)))
         president = any(s.endswith("_0") for s in shares)
-        what = f"the president's share ({percent}%) of {ctx.corporation(corp)}" if president else (
-            f"a {percent}% share of {ctx.corporation(corp)}" if len(shares) <= 1 else f"{percent}% of {ctx.corporation(corp)}"
+        what = (
+            f"the president's share ({percent}%) of {ctx.corporation(corp)}"
+            if president
+            else (
+                f"a {percent}% share of {ctx.corporation(corp)}"
+                if len(shares) <= 1
+                else f"{percent}% of {ctx.corporation(corp)}"
+            )
         )
         own = action.get("entity_type") == "corporation" and entity == corp
         if kind == "buy_shares":

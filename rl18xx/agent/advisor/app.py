@@ -605,7 +605,10 @@ def run(args) -> None:
     )
     for title, (path, _, search) in specs.items():
         LOGGER.info(
-            "Analysis of %s games: %s%s", title, path, f" + {search.value}" if search and search.value else " (policy only)"
+            "Analysis of %s games: %s%s",
+            title,
+            path,
+            f" + {search.value}" if search and search.value else " (policy only)",
         )
     app = create_app(
         advisor,

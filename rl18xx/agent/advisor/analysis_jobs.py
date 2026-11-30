@@ -484,7 +484,11 @@ class AnalysisService:
             if len(self._think_queue) >= MAX_THINK_QUEUED:
                 raise QueueFull(f"{len(self._think_queue)} searches are waiting; try again later")
             job = Job(
-                job_id, "think", site_game=site_game, action_id=int(action_id), readouts=int(readouts),
+                job_id,
+                "think",
+                site_game=site_game,
+                action_id=int(action_id),
+                readouts=int(readouts),
                 analyser=analyser,
             )
             job.search = SearchJob(job_id[:12], site_game.game_id, None, int(readouts), kind="think-longer")
@@ -553,7 +557,9 @@ class AnalysisService:
         if analyser is None:
             return self.analyser.evaluate(SiteGame(game))
         if analyser.system.policy_only:
-            raise PolicyOnly(f"{analyser.title}'s analysis is policy only: there is no value network for an eval graph.")
+            raise PolicyOnly(
+                f"{analyser.title}'s analysis is policy only: there is no value network for an eval graph."
+            )
         return analyser.evaluate(analyser.site_game(game))
 
     # ------------------------------------------------------------ health

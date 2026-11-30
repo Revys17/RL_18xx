@@ -273,7 +273,8 @@ def test_routes_1867(client, service):
     ev = client.post("/api/analysis/eval", json={"game": game}, headers=AUTH)
     assert ev.status_code == 200 and ev.get_json()["positions"]
     think = client.post(
-        "/api/analysis/think", json={"game": game, "action_id": game["actions"][30]["id"], "readouts": 200},
+        "/api/analysis/think",
+        json={"game": game, "action_id": game["actions"][30]["id"], "readouts": 200},
         headers=AUTH,
     )
     assert think.status_code == 202
@@ -312,9 +313,10 @@ def test_1830_job_ids_are_unchanged(advisor, tmp_path):
 
     service = AnalysisService(advisor, None, start=False, titled={"1867": lambda: None})
     game = json.loads((FIXTURES / "1830" / "consent_log_undo.json").read_text())
-    assert service.analysis_id(game, "standard") == game_digest(
-        game, "analysis", "standard", ANALYSIS_VERSION, sorted(service.labels.items())
-    )[:32]
+    assert (
+        service.analysis_id(game, "standard")
+        == game_digest(game, "analysis", "standard", ANALYSIS_VERSION, sorted(service.labels.items()))[:32]
+    )
 
 
 # ------------------------------------------------------------------ descriptions

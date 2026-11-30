@@ -137,7 +137,12 @@ def main(argv=None) -> int:
         model, meta = mg.load_checkpoint(path, args.device)
         models[path] = (model.eval(), args.device)
         print(f"{path}: titles {meta.get('titles')}", file=sys.stderr)
-    report = {"data": args.data, "games": len(ids), "every": args.every, "results": evaluate(models, dataset, ids, args.every)}
+    report = {
+        "data": args.data,
+        "games": len(ids),
+        "every": args.every,
+        "results": evaluate(models, dataset, ids, args.every),
+    }
     for name, table in report["results"].items():
         if name == "skipped":
             print(f"skipped games: {table}")
