@@ -80,6 +80,30 @@ def test_close_cell_walks_match_ruby(entry):
         assert g.g1846_ruby_dead_end() is None
 
 
+def test_generator_holds_back_the_sale_into_the_close_cell_dead_end():
+    """In `close_leaves_ruby_stuck` the walk's last move sells C&O into the close cell while its seller and the next
+    player have nothing left to do, so Ruby's round has no active step (a dead end, which the engine goes on from by
+    the printed rules). The generator now holds that sale back while another move is left, under both policies;
+    replay still takes it and records the dead end."""
+    game = json.loads((REG_DIR / "close_leaves_ruby_stuck.json").read_text())
+    g = engine_rs.BaseGame.new_titled(
+        "1846", {p["id"]: p["name"] for p in game["players"]}, game["settings"]["optional_rules"] or None,
+        game["settings"]["seed"],
+    )
+    for a in game["actions"][:-1]:
+        g.process_action(dict(a))
+    sale = {k: v for k, v in game["actions"][-1].items() if k != "id"}
+    assert sale["type"] == "sell_shares"
+    for policy in (None, "rules"):
+        moves = json.loads(g.g1846_legal_moves_json(policy))
+        assert moves and all({k: v for k, v in m["wire"].items() if k != "id"} != sale for m in moves)
+        # (the same corporation's other sales close it too: none is offered)
+        assert not any(m["wire"]["type"] == "sell_shares" and m["wire"]["shares"][0].startswith("C&O_") for m in moves)
+    assert g.g1846_ruby_dead_end() is None
+    g.process_action(dict(game["actions"][-1]))
+    assert "printed rules" in g.g1846_ruby_dead_end()
+
+
 def test_every_fixture_has_rubys_rows():
     assert sorted(r["file"] for r in ROWS) == sorted(p.name for p in FIXTURES.glob("*.json"))
 
