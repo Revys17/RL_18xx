@@ -99,7 +99,12 @@ EBUY_STUCK = {
     "ebuy_sale_toward_unreachable_train.json": ("IC", 1),
     "ebuy_sale_chain_into_dead_end.json": ("GT", 2),
 }
-NOT_RUBYS = {STUCK, *STALE_MEMO}
+# The stock round's last corporation, left on the close cell by its president's bankruptcy in the operating round
+# before, closes at the round's next action, whatever it is (Ruby's close_corporations_in_close_cell!): after a $0 buy
+# of its share Ruby's round has no active step and its game does not end (a dead end); after a pass it ends, all closed
+# (docs/RUST_PORT_1817_1871_1846.md §12.41)
+LONE_CLOSE = "close_cell_lone_corporation_buy.json"
+NOT_RUBYS = {STUCK, *STALE_MEMO, LONE_CLOSE}
 
 
 def _engine(game: dict):
@@ -249,3 +254,41 @@ def test_receivership_with_no_valid_route_runs_nothing():
     assert snap["corps"]["IC"]["p"] < price and snap["ent"] != "IC"
     assert json.loads(g.g1846_legal_moves_json("rules"))
 
+
+def test_generator_holds_back_the_buy_into_the_lone_close_cell_dead_end():
+    """A generator walk (fix round 2's wire fuzz, before the stock-round moves were held back) whose last move buys a $0
+    share of GT, the last corporation, which its president's bankruptcy left on the close cell. The engine matches every
+    Ruby row before that move; Ruby then closes GT, its round is left with no active step and its game never ends. The
+    engine records the dead end and ends the game by the printed rules (every corporation closed). The generator now
+    holds that buy (and the other $0 buy) back under both policies and offers the pass, after which Ruby's game ends
+    too; replay still takes the buy."""
+    from scripts.ruby_diff import diffs, rust_dump, split
+
+    entry = next(g for g in REG_GAMES if g["file"] == LONE_CLOSE)
+    game = json.loads((REGRESSION / LONE_CLOSE).read_text())
+    states, _final, exc = split(rust_dump(game))
+    rb_states, rb_final, rb_exc = split(entry["rows"])
+    assert exc is None and rb_exc is None
+    last = game["actions"][-1]["id"]
+    for fid, rb in rb_states.items():
+        if fid != last:
+            assert diffs(states[fid], rb, "1846") == [], f"file action {fid}"
+    assert rb_states[last]["corps"] == {} and not rb_final["finished"]
+    g = _engine(game)
+    for a in game["actions"][:-1]:
+        g.process_action(dict(a))
+    snap = json.loads(g.g1846_snapshot())
+    assert snap["round"] == "Stock" and list(snap["corps"]) == ["GT"] and snap["corps"]["GT"]["p"] == 0
+    buy = game["actions"][-1]
+    assert buy["type"] == "buy_shares" and buy["shares"][0].startswith("GT_")
+    for policy in ("rules", "restricted"):
+        moves = json.loads(g.g1846_legal_moves_json(policy))
+        assert [m["wire"]["type"] for m in moves] == ["pass"]
+    assert g.g1846_ruby_dead_end() is None
+    g.process_action(dict(buy))
+    assert "printed rules" in g.g1846_ruby_dead_end() and g.finished
+    h = _engine(game)
+    for a in game["actions"][:-1]:
+        h.process_action(dict(a))
+    h.process_action(dict(json.loads(h.g1846_legal_moves_json("rules"))[0]["wire"], id=last))
+    assert h.g1846_ruby_dead_end() is None and h.finished
