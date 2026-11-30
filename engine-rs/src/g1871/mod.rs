@@ -64,6 +64,8 @@ pub mod rules;
 pub mod shares;
 pub mod stock;
 #[cfg(test)]
+mod stock_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
