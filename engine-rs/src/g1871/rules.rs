@@ -1,0 +1,108 @@
+//! 1871's printed rules against Ruby's code: the engine's switchable rules.
+//!
+//! The reference for replay is Ruby (tobymao/18xx master): the recorded games
+//! were played under it, so by default the engine does what the code does.
+//! Where the designer's prototype rules (the PDF, `GAME_RULES_URL`) say
+//! something else, the PDF's reading is an optional rule of the engine, named
+//! `pdf_<what>`, and Ruby's reading can be forced with `code_<what>`
+//! (docs/RUST_PORT_1817_1871_1846.md §13: the evidence for each, for Caleb).
+//!
+//! **Defaults are one line each**: [`PDF_RULES`]' second field says whether
+//! the PDF's reading is on when a game names neither `pdf_<what>` nor
+//! `code_<what>`. Upstream Ruby has no optional rules for 1871 (meta.rb has
+//! no OPTIONAL_RULES), so a recorded game names none of these. If a default
+//! is flipped to the PDF's reading, replaying a recorded game needs
+//! `code_<what>` named (the replay tools pass a record's
+//! `settings.optional_rules` through).
+//!
+//! The third field says whether the engine implements the rule yet; a rule
+//! not implemented is refused at construction (`check_construction`), never
+//! silently ignored.
+
+/// (suffix, PDF reading on by default, implemented). The optional-rule names
+/// are `pdf_<suffix>` and `code_<suffix>`.
+pub const PDF_RULES: &[(&str, bool, bool)] = &[
+    // The King's Mail pays $60 an OR (PDF 7.7 and the KM card: "pays $60
+    // every OR"); the code pays its `revenue: 80`.
+    ("km_revenue", false, true),
+    // A bid is a multiple of $5 (PDF 5.2.2: "at least $5 over face value and
+    // be a multiple of 5"); the code takes any amount from the minimum up
+    // (MUST_BID_INCREMENT_MULTIPLE false).
+    ("bid_multiple_of_5", false, true),
+    // A forced buy no player can make goes to the player with the most cash,
+    // ties broken in player order starting from the auctioneer (PDF 5.2.4);
+    // the code's `entities.max_by(&:cash)` breaks ties by seat from seat 1.
+    ("forced_buy_ties_from_auctioneer", false, true),
+    // The first stock round's order: least cash first, ties in the previous
+    // turn order starting with the auctioneer (PDF 5.2.6). The code breaks
+    // ties by seat from seat 1, which is the PDF's reading when "the
+    // auctioneer" is the start player or the next auctioneer (every pile has
+    // the same size, so the auction ends with seat 1 to offer). This variant
+    // reads it as the last item's auctioneer.
+    ("first_sr_ties_from_last_auctioneer", false, true),
+    // The bank pool has no limit (PDF cheat sheet: "No limit to bank pool");
+    // the code's MARKET_SHARE_LIMIT is 80. (The stock round stage.)
+    ("unlimited_pool", false, false),
+    // Track on N18 with the Vernon River Bridge owner's permission until VR
+    // closes (PDF 12.2); the code blocks N18 outright while VR is open. (The
+    // operating round stage.)
+    ("vr_consent", false, false),
+    // The Union Bank's forced train buy: the UB pays as much as it can and
+    // sells shares if needed before its owner contributes (the UB card); the
+    // code pools the two. (The operating round stage.)
+    ("ub_emr_order", false, false),
+];
+
+/// Every optional-rule name the engine accepts for 1871: `pdf_<x>` and
+/// `code_<x>` for each implemented rule.
+pub fn accepted_rule_names() -> Vec<String> {
+    let mut v = Vec::new();
+    for (suffix, _, implemented) in PDF_RULES {
+        if *implemented {
+            v.push(format!("pdf_{suffix}"));
+            v.push(format!("code_{suffix}"));
+        }
+    }
+    v
+}
+
+/// The same names as `&'static str` (for `GameTitle::optional_rules`).
+pub fn accepted_rule_names_static() -> &'static [&'static str] {
+    static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| accepted_rule_names().into_iter().map(|s| &*Box::leak(s.into_boxed_str())).collect())
+}
+
+/// Whether the PDF's reading of `suffix` is in force for a game with these
+/// optional rules.
+pub fn pdf_rule(optional_rules: &[String], suffix: &str) -> bool {
+    if optional_rules.iter().any(|r| r.strip_prefix("pdf_") == Some(suffix)) {
+        return true;
+    }
+    if optional_rules.iter().any(|r| r.strip_prefix("code_") == Some(suffix)) {
+        return false;
+    }
+    PDF_RULES.iter().find(|(s, _, _)| *s == suffix).map_or(false, |(_, on, _)| *on)
+}
+
+/// The construction checks of a 1871 game: Ruby's PLAYER_RANGE (3-4), each
+/// optional rule a known one that the engine implements, and no rule named
+/// both ways.
+pub fn check_construction(num_players: usize, optional_rules: &[String]) -> Result<(), String> {
+    let (lo, hi) = (crate::title::g1871_data::MIN_PLAYERS, crate::title::g1871_data::MAX_PLAYERS);
+    if !(lo as usize..=hi as usize).contains(&num_players) {
+        return Err(format!("{}: unsupported player count {num_players}", crate::title::g1871_data::TITLE));
+    }
+    for r in optional_rules {
+        let suffix = r.strip_prefix("pdf_").or_else(|| r.strip_prefix("code_"));
+        match suffix.and_then(|s| PDF_RULES.iter().find(|(x, _, _)| *x == s)) {
+            None => return Err(format!("1871: unknown optional rule {r:?}")),
+            Some((s, _, false)) => return Err(format!("1871: optional rule {s:?} is not implemented yet")),
+            Some(_) => {}
+        }
+        let s = suffix.unwrap_or_default();
+        if optional_rules.iter().any(|o| o == &format!("pdf_{s}")) && optional_rules.iter().any(|o| o == &format!("code_{s}")) {
+            return Err(format!("1871: pdf_{s} and code_{s} both named"));
+        }
+    }
+    Ok(())
+}

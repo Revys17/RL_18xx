@@ -1,0 +1,1310 @@
+//! 1871 "The Old Prince 1871" — a Ruby-faithful step machine over the shared
+//! `BaseGame` state, with its own share pool and market.
+//! docs/RUST_PORT_1817_1871_1846.md §2 is the plan; its "13. Port log (1871)"
+//! section is this module's record.
+//!
+//! **The reference is tobymao/18xx master** (Caleb, 2026-11-30: the newest
+//! upstream, not the site's fork), `lib/engine/game/g_1871` and the shared
+//! code it runs. Where the designer's printed rules (the prototype PDF) differ
+//! from that code, the PDF's reading is an optional rule of the engine
+//! (`rules.rs`); by default the engine does what the code does, which the
+//! recorded games need.
+//!
+//! Why a separate machine (as `crate::g1822`, `crate::g1817` and
+//! `crate::g1846` are): 1871's pile-and-offer auction, the Union Bank
+//! pseudo-player, the PEIR, tranches, a market that pays the company, the
+//! split and the exchanges would each be an edit to the shared 1830 / 1867
+//! rounds the training reads; here none is. Replay fidelity depends on
+//! exactly WHICH step consumes each recorded action, so this module mirrors
+//! Ruby's `Round::Base#process_action` / `skip_steps` / `after_process` with
+//! per-step `passed` flags and per-step state, and each Ruby step ports as one
+//! unit.
+//!
+//! **The Union Bank** is Ruby's `Player.new(-1, 'Union Bank')`, appended to
+//! `@players`: out of every round's entities, the seats, the order and the
+//! results, but a share holder (`shares::UB`, "player:-1"), with its own cash
+//! ([`G1871State::ub_cash`]); the shared `BaseGame::players` hold the real
+//! players only, and Ruby's `@players` is theirs with the UB last (Ruby
+//! deletes and re-appends it on every reorder).
+//!
+//! Shared state lives where the other titles keep it (players, corporations'
+//! cash / trains / tokens, companies, hexes, depot, phase on `BaseGame`); the
+//! 1871-only state lives in [`G1871State`] on `BaseGame::g1871`. Shared code
+//! reaches this module through a handful of gates keyed on
+//! `BaseGame::g1871.is_some()` (the constructor, `process_action_internal`,
+//! `calculate_results`) — the other titles never take them.
+//!
+//! **Hidden auto steps are the engine's**: the auction's auto-pass of a bidder
+//! who can't afford the minimum and its auto-offer of a pile's last item are
+//! made inside the step, as Ruby's `@round.process_action` makes them; a
+//! record never carries them.
+//!
+//! Status (the foundation stage): data, setup and seeding as Ruby's (the
+//! company shuffle that picks the Mainline, the Shortline and the Union
+//! Bank's random share; the PEIR tokens and P companies; the neutral token;
+//! the piles), the round sequence, and the initial auction (`auction.rs`).
+//! The stock round's steps are declared with their Ruby step list; the stock
+//! round's start (who acts first, who is passed for want of an action) is
+//! Ruby's, and every stock-round action is refused ("not ported yet") until
+//! its stage lands.
+
+pub mod auction;
+pub mod market;
+pub mod py;
+pub mod rules;
+pub mod shares;
+pub mod stock;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::actions::{Action, GameError};
+use crate::entities::EntityId;
+use crate::g1822::RubyRand;
+use crate::game::BaseGame;
+use crate::title::g1871_data as data;
+
+pub use auction::AuctionSt;
+use market::Market;
+use shares::{ub_id, SharePool};
+
+pub fn err<T>(msg: impl Into<String>) -> Result<T, GameError> {
+    Err(GameError::new(msg.into()))
+}
+
+/// The PEIR's sym.
+pub const PEIR: &str = "PEIR";
+/// The King's Mail (the PEIR's company).
+pub const KM: &str = "KM";
+/// The Union Bank company (the private that owns the pseudo-player).
+pub const UB_COMPANY: &str = "UB";
+/// The neutral token's corporation (G11, Malpeque Shipyard).
+pub const NEUTRAL: &str = "N";
+pub const NEUTRAL_HEX: &str = "G11";
+
+// ---------------------------------------------------------------------------
+// Rounds and steps
+// ---------------------------------------------------------------------------
+
+/// The live round's kind (Ruby `@round.class`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoundKind {
+    /// G1871::Round::Auction (`init_round`).
+    Auction,
+    /// G1871::Round::Stock.
+    Stock,
+}
+
+impl RoundKind {
+    /// Ruby's class name (`@round.class.name.split('::').last`).
+    pub fn ruby_name(self) -> &'static str {
+        match self {
+            RoundKind::Auction => "Auction",
+            RoundKind::Stock => "Stock",
+        }
+    }
+}
+
+/// The Ruby step classes of 1871's rounds (game.rb `init_round`,
+/// `stock_round`), in their lists' order. Round::Base's DEFAULT_STEPS
+/// (EndGame, Message, Program) never block and take only the actions the
+/// replay drops (`end_game`, `message`, `program_*`), so they are not listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Step {
+    /// G1871::Step::Auction.
+    Auction,
+    /// G1871::Step::Exchange.
+    Exchange,
+    /// G1871::Step::SplitCorporation.
+    SplitCorporation,
+    /// G1871::Step::BuySellParSplitShares.
+    BuySellParSplitShares,
+}
+
+impl Step {
+    pub const ALL: [Step; 4] = [Step::Auction, Step::Exchange, Step::SplitCorporation, Step::BuySellParSplitShares];
+
+    /// The Ruby class name (`step.class.name.split('::').last`).
+    pub fn ruby_name(self) -> &'static str {
+        match self {
+            Step::Auction => "Auction",
+            Step::Exchange => "Exchange",
+            Step::SplitCorporation => "SplitCorporation",
+            Step::BuySellParSplitShares => "BuySellParSplitShares",
+        }
+    }
+}
+
+/// The step lists (game.rb `init_round`, `stock_round`).
+pub fn round_steps(kind: RoundKind) -> Vec<Step> {
+    use Step::*;
+    match kind {
+        RoundKind::Auction => vec![Auction],
+        RoundKind::Stock => vec![Exchange, SplitCorporation, BuySellParSplitShares],
+    }
+}
+
+/// An acting entity (Ruby's `action.entity`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ent {
+    Player(u32),
+    /// The Union Bank (id -1).
+    UnionBank,
+    Corp(String),
+    Company(String),
+}
+
+/// The live round (Ruby `@round`): entities, entity index, steps with their
+/// `passed` / `acted` flags, and the steps' state.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RoundSt {
+    pub kind: RoundKind,
+    pub round_num: u8,
+    /// Ruby `@entities`: the players (the Union Bank never; Round::Auction
+    /// and Round::Stock reject it), by id.
+    pub entities: Vec<u32>,
+    pub entity_index: usize,
+    pub steps: Vec<Step>,
+    pub passed: Vec<bool>,
+    pub acted: Vec<bool>,
+    /// Ruby `@round.last_to_act` (player id).
+    pub last_to_act: Option<u32>,
+    /// Ruby `@round.pass_order`.
+    pub pass_order: Vec<u32>,
+    /// Ruby `@round.at_start`.
+    pub at_start: bool,
+    /// The auction step's state.
+    pub auction: AuctionSt,
+    /// G1871::Round::Stock `@bank_bought` (the Union Bank's once-per-round
+    /// purchase made).
+    pub bank_bought: bool,
+}
+
+impl RoundSt {
+    pub fn new(kind: RoundKind, round_num: u8, entities: Vec<u32>) -> Self {
+        let steps = round_steps(kind);
+        let n = steps.len();
+        RoundSt {
+            kind,
+            round_num,
+            entities,
+            entity_index: 0,
+            steps,
+            passed: vec![false; n],
+            acted: vec![false; n],
+            last_to_act: None,
+            pass_order: Vec::new(),
+            at_start: false,
+            auction: AuctionSt::default(),
+            bank_bought: false,
+        }
+    }
+
+    pub fn step_index(&self, step: Step) -> Option<usize> {
+        self.steps.iter().position(|s| *s == step)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+/// Per-corporation state the shared `Corporation` has no field for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CorpSt {
+    /// Ruby `ipoed`.
+    pub ipoed: bool,
+    /// Ruby `operated?`.
+    pub operated: bool,
+    /// The market cell (row, column) of `share_price`; None before its par.
+    pub price: Option<(usize, usize)>,
+    /// `par_price` (row, column).
+    pub par: Option<(usize, usize)>,
+    /// Ruby `Corporation#owner` (the president; `player:-1` for the Union
+    /// Bank; none before anyone is president).
+    pub owner: EntityId,
+    /// `float_percent` (the Mainline's is set to 50 at setup).
+    pub float_percent: i32,
+    /// `capitalization` ("full"; the branches' "none"; a split parent's
+    /// "incremental").
+    pub capitalization: String,
+    /// `float_excludes_market` / `float_includes_reserved`.
+    pub float_excludes_market: bool,
+    pub float_includes_reserved: bool,
+    /// `max_ownership_percent`.
+    pub max_ownership_percent: i32,
+    /// `forced_share_percent` (the PEIR's, set as its shares shrink).
+    pub forced_share_percent: Option<i32>,
+    /// `full_name` (the Mainline's and the Shortline's get " ML" / " SL").
+    pub full_name: String,
+}
+
+/// The 1871 game's own state (see the module docs).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct G1871State {
+    /// Ruby `@seed`.
+    pub seed: u64,
+    /// Ruby `@rand` (the LCG state after the draws so far).
+    pub rng: RubyRand,
+    /// Ruby `@companies` (ids, Ruby order: `init_companies` — COMPANIES, the
+    /// Ice Boats only at 4 players — then the five P companies
+    /// `setup_preround` appends).
+    pub companies: Vec<String>,
+    /// Ruby `@corporations` (syms) after `setup_preround`: the Mainline, the
+    /// Shortline, the five other town companies by their private number, the
+    /// PEIR, the six branches.
+    pub corporations: Vec<String>,
+    /// `@random_corporation` (the Union Bank's second share's company).
+    pub random_corporation: String,
+    /// `@peir_corporation_shares`: (town company, "PEIR_i"), Ruby order.
+    pub peir_corporation_shares: Vec<(String, String)>,
+    /// `@peir_company_shares`: ("P<n>", "PEIR_i"), Ruby order.
+    pub peir_company_shares: Vec<(String, String)>,
+    /// `@peir_companies` (the P companies' ids).
+    pub peir_companies: Vec<String>,
+    /// `@peir_shares` (the PEIR's share ids still in the game, Ruby order).
+    pub peir_shares: Vec<String>,
+    /// The Union Bank's cash (Ruby `@union_bank.cash`).
+    pub ub_cash: i32,
+    /// Ruby `Player#companies` (each player's companies, the order they
+    /// reached the player).
+    pub player_companies: BTreeMap<u32, Vec<String>>,
+    /// Ruby `Player#unsold_companies` (each player's auction pile).
+    pub unsold: BTreeMap<u32, Vec<String>>,
+    /// Ruby `Player#passed?` (Passer), by player id.
+    pub passed_players: Vec<u32>,
+    /// Every certificate and each corporation's `share_holders`.
+    pub shares: SharePool,
+    /// The 2-D market and its cell occupants.
+    pub market: Market,
+    pub corps: BTreeMap<String, CorpSt>,
+    /// `Corporation#companies` (the PEIR's King's Mail; later the Hunslet).
+    pub corp_companies: BTreeMap<String, Vec<String>>,
+    /// Tranches (`Engine::Game::Tranches`): `@tranches` rows of slots
+    /// (None = open), and `@current_tranch_index`.
+    pub tranches: Vec<Vec<Option<String>>>,
+    pub current_tranch_index: usize,
+    /// Ruby City#reservations, positional by slot, keyed "HEX#city".
+    pub city_reservations: BTreeMap<String, Vec<Option<String>>>,
+    /// `tile.blockers` per hex (the Vernon River Bridge's N18: a
+    /// `blocks_hexes_consent` ability).
+    pub blockers: BTreeMap<String, Vec<String>>,
+    /// Ruby `@operating_rounds`.
+    pub operating_rounds: u8,
+    /// Ruby `@round_counter`.
+    pub round_counter: u32,
+    pub game_end_reason: Option<String>,
+    /// Ruby leniencies the replay accepted (an action Ruby processes that the
+    /// printed rules or the site's menus would not offer), each with the move
+    /// number; the port log lists the kinds.
+    #[serde(default)]
+    pub leniencies: Vec<String>,
+    /// The live round.
+    pub round: RoundSt,
+}
+
+impl BaseGame {
+    pub(crate) fn g71(&self) -> &G1871State {
+        self.g1871.as_deref().expect("1871 game")
+    }
+    pub(crate) fn g71m(&mut self) -> &mut G1871State {
+        self.g1871.as_deref_mut().expect("1871 game")
+    }
+    pub(crate) fn r71(&self) -> &RoundSt {
+        &self.g71().round
+    }
+    pub(crate) fn r71m(&mut self) -> &mut RoundSt {
+        &mut self.g71m().round
+    }
+
+    /// Whether the PDF's reading of rule `suffix` is in force (`rules.rs`).
+    pub(crate) fn g1871_pdf(&self, suffix: &str) -> bool {
+        rules::pdf_rule(&self.optional_rules, suffix)
+    }
+
+    /// Resolve an action's entity string: a player id ("-1" is the Union
+    /// Bank), else a corporation, else a company. (The company SB,
+    /// Shipbuilding, shares its sym with the corporation SB, the Stratford
+    /// Branch: an action naming "SB" with a company-only action type is the
+    /// company's, see `g1871_entity_for`.)
+    pub(crate) fn g1871_entity(&self, id: &str) -> Ent {
+        if id == "-1" {
+            return Ent::UnionBank;
+        }
+        if let Ok(p) = id.parse::<u32>() {
+            if self.players.iter().any(|pl| pl.id == p) {
+                return Ent::Player(p);
+            }
+        }
+        if self.corp_idx.contains_key(id) {
+            return Ent::Corp(id.to_string());
+        }
+        Ent::Company(id.to_string())
+    }
+
+    pub(crate) fn g1871_player_passed(&self, pid: u32) -> bool {
+        self.g71().passed_players.contains(&pid)
+    }
+    pub(crate) fn g1871_pass_player(&mut self, pid: u32) {
+        if !self.g1871_player_passed(pid) {
+            self.g71m().passed_players.push(pid);
+        }
+    }
+    pub(crate) fn g1871_unpass_player(&mut self, pid: u32) {
+        self.g71m().passed_players.retain(|&p| p != pid);
+    }
+
+    pub(crate) fn g1871_player_cash(&self, pid: u32) -> i32 {
+        self.players.iter().find(|p| p.id == pid).map_or(0, |p| p.cash)
+    }
+    pub(crate) fn g1871_player_mut(&mut self, pid: u32) -> &mut crate::entities::Player {
+        self.players.iter_mut().find(|p| p.id == pid).expect("1871: unknown player")
+    }
+
+    pub(crate) fn g1871_co_idx(&self, sym: &str) -> Option<usize> {
+        self.company_idx.get(sym).copied()
+    }
+    pub(crate) fn g1871_ci(&self, sym: &str) -> usize {
+        *self.corp_idx.get(sym).unwrap_or_else(|| panic!("1871: unknown corporation {sym}"))
+    }
+
+    /// Ruby `Company#name`.
+    pub(crate) fn g1871_company_name(&self, sym: &str) -> String {
+        self.g1871_co_idx(sym).map_or_else(|| sym.to_string(), |i| self.companies[i].name.clone())
+    }
+    /// Ruby `Company#value`.
+    pub(crate) fn g1871_company_value(&self, sym: &str) -> i32 {
+        self.g1871_co_idx(sym).map_or(0, |i| self.companies[i].value)
+    }
+
+    /// `game.mainline` (`@corporations[0]`).
+    pub(crate) fn g1871_mainline(&self) -> String {
+        self.g71().corporations[0].clone()
+    }
+    /// `game.shortline` (`@corporations[1]`).
+    pub(crate) fn g1871_shortline(&self) -> String {
+        self.g71().corporations[1].clone()
+    }
+
+    /// G1871#share_by_id: "mainline_<i>" and "shortline_<i>" name the
+    /// Mainline's and the Shortline's shares; the position in the pool.
+    pub(crate) fn g1871_share_by_id(&self, id: &str) -> Option<usize> {
+        let id = if let Some(rest) = id.strip_prefix("mainline") {
+            format!("{}{}", self.g1871_mainline(), rest)
+        } else if let Some(rest) = id.strip_prefix("shortline") {
+            format!("{}{}", self.g1871_shortline(), rest)
+        } else {
+            id.to_string()
+        };
+        let (corp, idx) = id.rsplit_once('_')?;
+        self.g71().shares.find(corp, idx.parse().ok()?)
+    }
+
+    /// The market price of a corporation (its cell's), None before its par.
+    pub(crate) fn g1871_price(&self, corp: &str) -> Option<i32> {
+        let at = self.g71().corps.get(corp)?.price?;
+        self.g71().market.cell(at).map(|c| c.price)
+    }
+
+    /// Ruby `@players` as ids, the Union Bank (-1) last.
+    pub(crate) fn g1871_ruby_players(&self) -> Vec<i64> {
+        let mut v: Vec<i64> = self.players.iter().map(|p| p.id as i64).collect();
+        v.push(-1);
+        v
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+impl BaseGame {
+    /// Ruby `Game::Base#initialize` as G1871 customizes it: `init_companies`
+    /// (the Ice Boats only at 4 players), `init_corporations` (every
+    /// certificate in its corporation), the unlimited bank paying the
+    /// starting cash, `init_train_handler`, `init_hexes` (the town companies'
+    /// home reservations; the Vernon River Bridge's block on N18), then
+    /// `setup_preround` (the shuffle: Mainline, Shortline, the Union Bank's
+    /// random share; the pars at 92 and 86; their home tokens; the Union
+    /// Bank; the tranches; the neutral token; the PEIR tokens and the P
+    /// companies), `init_round` (the auction: the piles, Ruby's RNG), and
+    /// `G1871#setup` (the Shortline's reserved shares, the King's Mail and
+    /// the PEIR's $200, every buyable share to the market, the Union Bank's
+    /// two shares). Called once by the constructor for 1871.
+    pub(crate) fn g1871_setup(&mut self, seed: u64) {
+        let n = self.players.len();
+
+        // init_companies: COMPANIES minus `min_players` above the count.
+        let ruby_companies: Vec<String> = data::COMPANY_EXTRA
+            .iter()
+            .filter(|(_, min_players, _, _)| min_players.map_or(true, |m| n >= m as usize))
+            .map(|(sym, _, _, _)| sym.to_string())
+            .collect();
+        self.companies.retain(|c| ruby_companies.contains(&c.sym));
+        if self.g1871_pdf("km_revenue") {
+            // the PDF: "It pays $60 an operating round to the PEIR"
+            if let Some(c) = self.companies.iter_mut().find(|c| c.sym == KM) {
+                c.revenue = 60;
+            }
+        }
+
+        // init_corporations (CORPORATIONS order; the shares of each in its
+        // own treasury, `share_holders[corp] = 100`).
+        let mut corps = BTreeMap::new();
+        let mut corporations = Vec::new();
+        for cd in data::corporations() {
+            let extra = data::CORPORATION_EXTRA.iter().find(|(s, _, _, _)| *s == cd.sym).expect("corporation extra");
+            corps.insert(
+                cd.sym.to_string(),
+                CorpSt {
+                    ipoed: false,
+                    operated: false,
+                    price: None,
+                    par: None,
+                    owner: EntityId::none(),
+                    float_percent: cd.float_percent as i32,
+                    capitalization: extra.1.to_string(),
+                    float_excludes_market: extra.2,
+                    float_includes_reserved: extra.3,
+                    max_ownership_percent: cd.max_ownership_percent as i32,
+                    forced_share_percent: None,
+                    full_name: cd.name.to_string(),
+                },
+            );
+            corporations.push(cd.sym.to_string());
+        }
+        for c in &mut self.corporations {
+            c.shares.clear();
+        }
+
+        // init_bank (BANK_CASH :unlimited: 0, never broken) and
+        // init_starting_cash (the bank pays each player).
+        let paid: i32 = self.players.iter().map(|p| p.cash).sum();
+        self.bank.cash = -paid;
+
+        // init_train_handler: `num` cards of each train ("unlimited": one),
+        // ids "<name>-<index>".
+        let mut depot = Vec::new();
+        for td in data::trains() {
+            for i in 0..td.count {
+                let mut t = crate::entities::Train::new(td.name.to_string(), td.distance, td.price);
+                t.id = format!("{}-{}", td.name, i);
+                depot.push(t);
+            }
+        }
+        self.depot.trains = depot;
+
+        let entities: Vec<u32> = self.players.iter().map(|p| p.id).collect();
+        let state = G1871State {
+            seed,
+            rng: RubyRand::new(seed),
+            companies: ruby_companies,
+            corporations,
+            random_corporation: String::new(),
+            peir_corporation_shares: Vec::new(),
+            peir_company_shares: Vec::new(),
+            peir_companies: Vec::new(),
+            peir_shares: Vec::new(),
+            ub_cash: 0,
+            player_companies: BTreeMap::new(),
+            unsold: BTreeMap::new(),
+            passed_players: Vec::new(),
+            shares: SharePool::default(),
+            market: Market::new(data::MARKET),
+            corps,
+            corp_companies: BTreeMap::new(),
+            tranches: Vec::new(),
+            current_tranch_index: 0,
+            city_reservations: BTreeMap::new(),
+            blockers: BTreeMap::new(),
+            operating_rounds: self.phase.operating_rounds,
+            round_counter: 0,
+            game_end_reason: None,
+            leniencies: Vec::new(),
+            round: RoundSt::new(RoundKind::Auction, 1, entities),
+        };
+        self.g1871 = Some(Box::new(state));
+        self.turn = 1;
+
+        // init_hexes: every corporation with coordinates reserves its home
+        // city (the seven town companies); the Vernon River Bridge's
+        // `blocks_hexes_consent` blocks N18.
+        for cd in data::corporations() {
+            if !cd.home_hex.is_empty() {
+                self.g1871_add_reservation(cd.home_hex, cd.sym);
+            }
+        }
+        for (sym, abil) in data::COMPANY_ABILITIES {
+            if !self.g71().companies.iter().any(|c| c == sym) {
+                continue;
+            }
+            for a in abil.iter() {
+                let kind = a.iter().find(|(k, _)| *k == "type").map(|(_, v)| *v).unwrap_or("");
+                if kind == "blocks_hexes" || kind == "blocks_hexes_consent" {
+                    let hexes = a.iter().find(|(k, _)| *k == "hexes").map(|(_, v)| *v).unwrap_or("[]");
+                    let hexes: Vec<String> = serde_json::from_str(hexes).unwrap_or_default();
+                    for h in hexes {
+                        self.g71m().blockers.entry(h).or_default().push(sym.to_string());
+                    }
+                }
+            }
+        }
+
+        self.g1871_setup_preround();
+
+        // init_round: the auction round (its entities: the players, the Union
+        // Bank rejected); Auction#setup deals the piles (Ruby's RNG).
+        self.g1871_auction_setup();
+
+        self.g1871_game_setup();
+    }
+
+    /// Tile#add_reservation!(corp, nil) on a single-city hex: City#get_slot
+    /// (the first slot with neither a token nor a reservation), inserted.
+    fn g1871_add_reservation(&mut self, hex: &str, corp: &str) {
+        let Some(&hi) = self.hex_idx.get(hex) else { return };
+        if self.hexes[hi].tile.cities.is_empty() {
+            return;
+        }
+        let slot = self.g1871_get_slot(hi, 0, corp).unwrap_or(0);
+        let v = self.g71m().city_reservations.entry(format!("{hex}#0")).or_default();
+        while v.len() < slot {
+            v.push(None);
+        }
+        v.insert(slot, Some(corp.to_string()));
+    }
+
+    /// City#get_slot(corporation): its reservation, else the first slot with
+    /// neither a token nor a reservation.
+    pub(crate) fn g1871_get_slot(&self, hi: usize, ci: usize, corp: &str) -> Option<usize> {
+        let hex = &self.hexes[hi];
+        let city = &hex.tile.cities[ci];
+        let res = self.g71().city_reservations.get(&format!("{}#{ci}", hex.id)).cloned().unwrap_or_default();
+        let reservation = res.iter().position(|r| r.as_deref() == Some(corp));
+        let open = (0..city.tokens.len()).find(|&i| city.tokens[i].is_none() && res.get(i).map_or(true, |r| r.is_none()));
+        reservation.or(open)
+    }
+
+    /// City#exchange_token(token): the token into `get_slot` (the
+    /// reservation stays).
+    fn g1871_exchange_token(&mut self, hex: &str, corp: &str, token: crate::entities::Token) {
+        let Some(&hi) = self.hex_idx.get(hex) else { return };
+        let Some(slot) = self.g1871_get_slot(hi, 0, corp) else { return };
+        let city = &mut self.hexes[hi].tile.cities[0];
+        while city.tokens.len() <= slot {
+            city.tokens.push(None);
+        }
+        city.tokens[slot] = Some(token);
+    }
+
+    /// A corporation's token `idx` placed on its home city (Token#place +
+    /// City#exchange_token).
+    fn g1871_place_corp_token(&mut self, corp: &str, idx: usize, hex: &str) {
+        let ci = self.g1871_ci(corp);
+        let mut tok = self.corporations[ci].tokens[idx].clone();
+        tok.used = true;
+        tok.city_hex_id = hex.to_string();
+        self.corporations[ci].tokens[idx].used = true;
+        self.corporations[ci].tokens[idx].city_hex_id = hex.to_string();
+        self.g1871_exchange_token(hex, corp, tok);
+    }
+
+    /// The home hex of a corporation (CORPORATIONS' `coordinates`).
+    pub(crate) fn g1871_home(&self, corp: &str) -> &'static str {
+        data::corporations().iter().find(|c| c.sym == corp).map_or("", |c| c.home_hex)
+    }
+
+    /// G1871#setup_preround.
+    fn g1871_setup_preround(&mut self) {
+        // @corporations[0..6].sort_by { rand } (7 draws): the 1st is the
+        // Mainline, the 2nd the Shortline, the 3rd the random corporation
+        let first7: Vec<String> = self.g71().corporations[..7].to_vec();
+        let rest: Vec<String> = self.g71().corporations[7..].to_vec();
+        let st = self.g71m();
+        let mut keyed: Vec<(u64, usize, String)> =
+            first7.into_iter().enumerate().map(|(i, c)| (st.rng.next(), i, c)).collect();
+        keyed.sort_by_key(|(r, i, _)| (*r, *i));
+        let shuffled: Vec<String> = keyed.into_iter().map(|(_, _, c)| c).collect();
+        st.random_corporation = shuffled[2].clone();
+        // unsort 2..6 by NUMBERS
+        let number = |c: &str| data::NUMBERS.iter().find(|(s, _)| *s == c).map_or(99, |(_, n)| *n);
+        let mut others: Vec<String> = shuffled[2..].to_vec();
+        others.sort_by_key(|c| number(c));
+        let mut corporations = shuffled[..2].to_vec();
+        corporations.extend(others);
+        corporations.extend(rest);
+        st.corporations = corporations.clone();
+
+        let ml = corporations[0].clone();
+        let sl = corporations[1].clone();
+        // the names: "<full name minus its last char>ML" / "SL"
+        for (c, tag) in [(&ml, "ML"), (&sl, "SL")] {
+            let cs = st.corps.get_mut(c).expect("corp");
+            let mut name: String = cs.full_name.clone();
+            name.pop();
+            cs.full_name = format!("{name}{tag}");
+        }
+        st.corps.get_mut(&ml).unwrap().float_percent = 50;
+        // par_corporation (STOCK_MARKET_TOKEN_TIMING :par): the Mainline at
+        // [1, 1] (92), the Shortline at [2, 1] (86)
+        for (c, at) in [(&ml, (1usize, 1usize)), (&sl, (2usize, 1usize))] {
+            st.market.arrive(c, at);
+            let cs = st.corps.get_mut(c).unwrap();
+            cs.par = Some(at);
+            cs.price = Some(at);
+        }
+        // the Mainline's and the Shortline's first tokens on their homes
+        let (mlh, slh) = (self.g1871_home(&ml), self.g1871_home(&sl));
+        self.g1871_place_corp_token(&ml, 0, mlh);
+        self.g1871_place_corp_token(&sl, 0, slh);
+
+        // the Union Bank: Player.new(-1, 'Union Bank') appended (its cash 0)
+
+        // tranches [[ML, SL], [nil], [nil, nil], [nil, nil, nil]]
+        let st = self.g71m();
+        st.tranches = vec![vec![Some(ml.clone()), Some(sl.clone())], vec![None], vec![None, None], vec![None, None, None]];
+        st.current_tranch_index = st.tranches.iter().position(|t| t.iter().any(Option::is_none)).unwrap_or(0);
+
+        // @peir_corporation_shares / @peir_company_shares: the five other
+        // town companies by their number, "PEIR_<i>"
+        let others: Vec<String> = corporations[2..7].to_vec();
+        for (i, c) in others.iter().enumerate() {
+            st.peir_corporation_shares.push((c.clone(), format!("PEIR_{i}")));
+            st.peir_company_shares.push((format!("P{}", number(c)), format!("PEIR_{i}")));
+        }
+
+        // the neutral token in G11 (blocks tokens, routes pass)
+        let mut neutral = crate::entities::Token::new(NEUTRAL.to_string(), 0);
+        neutral.used = true;
+        neutral.token_type = "neutral".to_string();
+        neutral.city_hex_id = NEUTRAL_HEX.to_string();
+        self.g1871_exchange_token(NEUTRAL_HEX, NEUTRAL, neutral);
+
+        // the five other homes: the reservation removed, a PEIR token
+        // placed; the P companies created and appended to @companies
+        for (i, c) in others.iter().enumerate() {
+            let home = self.g1871_home(c);
+            if let Some(v) = self.g71m().city_reservations.get_mut(&format!("{home}#0")) {
+                if let Some(pos) = v.iter().position(|r| r.as_deref() == Some(c.as_str())) {
+                    v[pos] = None;
+                }
+            }
+            self.g1871_place_corp_token(PEIR, i, home);
+            let full = self.g71().corps[c].full_name.clone();
+            let sym = format!("P{}", number(c));
+            let mut co = crate::entities::Company::new(sym.clone(), format!("PEIR - {full}"), 80, 0);
+            co.no_buy = true;
+            self.companies.push(co);
+            let st = self.g71m();
+            st.peir_companies.push(sym.clone());
+            st.companies.push(sym);
+        }
+        self.company_idx =
+            std::sync::Arc::new(self.companies.iter().enumerate().map(|(i, c)| (c.sym.clone(), i)).collect());
+
+        // the shares (`cache_objects`' @_shares follows the reordered
+        // @corporations)
+        let percents: BTreeMap<&str, &[u8]> = data::corporations().iter().map(|c| (c.sym, c.shares)).collect();
+        let order = self.g71().corporations.clone();
+        let st = self.g71m();
+        for c in &order {
+            st.shares.add_corporation(c, percents[c.as_str()]);
+        }
+    }
+
+    /// G1871#setup (after `init_round`).
+    fn g1871_game_setup(&mut self) {
+        let sl = self.g1871_shortline();
+        // shortline.shares.last(3): not buyable (the exchange shares)
+        let sl_own = self.g71().shares.shares_of(&EntityId::corporation(&sl), &sl);
+        for &i in sl_own.iter().rev().take(3) {
+            self.g71m().shares.all[i].buyable = false;
+        }
+        // the King's Mail to the PEIR; the PEIR's $200
+        if let Some(i) = self.g1871_co_idx(KM) {
+            self.companies[i].owner = EntityId::corporation(PEIR);
+        }
+        self.g71m().corp_companies.entry(PEIR.to_string()).or_default().push(KM.to_string());
+        let pi = self.g1871_ci(PEIR);
+        self.corporations[pi].cash += 200;
+        self.bank.cash -= 200;
+        // @peir_shares = peir.shares (before they move to the market)
+        let peir_own = self.g71().shares.shares_of(&EntityId::corporation(PEIR), PEIR);
+        let ids: Vec<String> = peir_own.iter().map(|&i| self.g71().shares.all[i].id()).collect();
+        self.g71m().peir_shares = ids;
+        // the PEIR: `floated?` (float_percent 0) is true from the start
+        self.corporations[pi].floated = true;
+
+        // every buyable share of each corporation to the market
+        // (transfer_shares: price 0; no presidency yet)
+        let order = self.g71().corporations.clone();
+        for c in &order {
+            let own = self.g71().shares.shares_of(&EntityId::corporation(c), c);
+            let buyable: Vec<usize> = own.into_iter().filter(|&i| self.g71().shares.all[i].buyable).collect();
+            self.g1871_transfer_shares(&buyable, &EntityId::market(), true);
+        }
+
+        // the Union Bank receives mainline_8 and the random corporation's _8
+        let random = self.g71().random_corporation.clone();
+        for id in ["mainline_8".to_string(), format!("{random}_8")] {
+            if let Some(i) = self.g1871_share_by_id(&id) {
+                self.g1871_buy_shares_free(&ub_id(), &[i], true);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The share pool's operations (the parts the auction runs)
+// ---------------------------------------------------------------------------
+
+impl BaseGame {
+    /// SharePool#transfer_shares(bundle, to, price: 0): `share_holders` moved
+    /// by the bundle's percent, the shares moved; then, with
+    /// `allow_president_change`, the presidency check (the majority of the
+    /// players' and the Union Bank's holdings; nobody becomes president
+    /// below the president's certificate's percent).
+    pub(crate) fn g1871_transfer_shares(&mut self, shares: &[usize], to: &EntityId, allow_president_change: bool) {
+        if shares.is_empty() {
+            return;
+        }
+        let corp = self.g71().shares.all[shares[0]].corp.clone();
+        let from = self.g71().shares.all[shares[0]].owner.clone();
+        let pct: i32 = shares.iter().map(|&i| self.g71().shares.all[i].percent).sum();
+        let st = self.g71m();
+        st.shares.holders_add(&corp, &from, -pct);
+        st.shares.holders_add(&corp, to, pct);
+        for &i in shares {
+            st.shares.move_share(i, to);
+        }
+        if !allow_president_change {
+            return;
+        }
+        self.g1871_president_check(&corp, &from, shares, to);
+    }
+
+    /// The presidency part of SharePool#transfer_shares (Ruby's
+    /// `allow_president_sale` is false for 1871). Called after the shares
+    /// moved; `owner` is the bundle's previous owner.
+    fn g1871_president_check(&mut self, corp: &str, owner: &EntityId, bundle: &[usize], to: &EntityId) {
+        let st = self.g71();
+        let previous_president = st.corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
+        let holders = st.shares.player_share_holders(corp);
+        let max_shares = holders.iter().map(|(_, p)| *p).max().unwrap_or(0);
+        let majority: Vec<EntityId> = holders.iter().filter(|(_, p)| *p == max_shares).map(|(o, _)| o.clone()).collect();
+        if !previous_president.is_none() && majority.iter().any(|p| *p == previous_president) {
+            return;
+        }
+        let pres_share_owner = st.shares.presidents_share(corp).map(|s| s.owner.clone());
+        let mut president = if previous_president.is_none() {
+            majority.iter().find(|p| Some(*p) == pres_share_owner.as_ref()).cloned()
+        } else {
+            None
+        };
+        if president.is_none() {
+            let ppct = st.shares.presidents_percent(corp);
+            let eligible: Vec<EntityId> =
+                majority.iter().filter(|p| st.shares.percent_of(p, corp) >= ppct).cloned().collect();
+            president = eligible.into_iter().min_by_key(|p| {
+                if previous_president.is_none() {
+                    0
+                } else {
+                    self.g1871_player_distance_for_president(&previous_president, p)
+                }
+            });
+        }
+        let Some(president) = president else { return };
+        self.g71m().corps.get_mut(corp).unwrap().owner = president.clone();
+        let bundle_has_pres = bundle.iter().any(|&i| self.g71().shares.all[i].president);
+        if *to == president && previous_president == *owner && bundle_has_pres {
+            return;
+        }
+        // (the presidency swap: a later stage; never reached by the setup
+        // and the auction, whose transfers make no president this way)
+        if *owner == president || previous_president.is_none() {
+            return;
+        }
+        self.g1871_record_leniency(format!("presidency swap of {corp} not ported yet"));
+    }
+
+    /// G1871#player_distance_for_president: the Union Bank always loses
+    /// (players + 1); otherwise the seat distance among non-bankrupt players.
+    fn g1871_player_distance_for_president(&self, a: &EntityId, b: &EntityId) -> i64 {
+        if a.is_none() || b.is_none() {
+            return 0;
+        }
+        if *a == ub_id() || *b == ub_id() {
+            return self.g1871_ruby_players().len() as i64 + 1;
+        }
+        let live: Vec<u32> = self.players.iter().filter(|p| !p.bankrupt).map(|p| p.id).collect();
+        let ia = a.player_id().and_then(|x| live.iter().position(|&p| p == x)).unwrap_or(0) as i64;
+        let ib = b.player_id().and_then(|x| live.iter().position(|&p| p == x)).unwrap_or(0) as i64;
+        if ia < ib {
+            ib - ia
+        } else {
+            ib - (ia - live.len() as i64)
+        }
+    }
+
+    /// SharePool#buy_shares(entity, bundle, exchange: :free): `ipoed` when
+    /// the bundle holds the president's certificate or the corporation has a
+    /// player president; the shares move at no price; the float check.
+    pub(crate) fn g1871_buy_shares_free(&mut self, to: &EntityId, shares: &[usize], allow_president_change: bool) {
+        if shares.is_empty() {
+            return;
+        }
+        let corp = self.g71().shares.all[shares[0]].corp.clone();
+        let has_pres = shares.iter().any(|&i| self.g71().shares.all[i].president);
+        let floated_before = self.g1871_floated(&corp);
+        {
+            let cs = self.g71m().corps.get_mut(&corp).unwrap();
+            if has_pres || cs.owner.is_player() {
+                cs.ipoed = true;
+            }
+        }
+        self.g1871_transfer_shares(shares, to, allow_president_change);
+        if floated_before != self.g1871_floated(&corp) {
+            self.g1871_float_corporation(&corp);
+        }
+    }
+
+    /// Corporation#floated? (`@floated ||= ...`): sticky once true.
+    pub(crate) fn g1871_floated(&mut self, corp: &str) -> bool {
+        let floated = self.g1871_floated_now(corp);
+        if floated {
+            let ci = self.g1871_ci(corp);
+            self.corporations[ci].floated = true;
+        }
+        floated
+    }
+
+    /// What Ruby's `floated?` answers now (the sticky flag, else the float
+    /// condition), without setting the flag.
+    pub(crate) fn g1871_floated_now(&self, corp: &str) -> bool {
+        let ci = self.g1871_ci(corp);
+        if self.corporations[ci].floated {
+            return true;
+        }
+        let st = self.g71();
+        let cs = &st.corps[corp];
+        let me = EntityId::corporation(corp);
+        let sp = st.shares.share_percent_forced(corp, cs.forced_share_percent);
+        let ipo_pct = st.shares.percent_of(&me, corp);
+        let in_market = if cs.float_excludes_market { st.shares.num_market_shares(corp) * sp } else { 0 };
+        // percent_in_reserved: num_ipo_reserved_shares * share_percent
+        let reserved: i32 = st
+            .shares
+            .shares_of(&me, corp)
+            .iter()
+            .filter(|&&i| !st.shares.all[i].buyable)
+            .map(|&i| st.shares.all[i].percent)
+            .sum();
+        let in_reserved = if cs.float_includes_reserved && sp > 0 { shares::ruby_div(reserved, sp) * sp } else { 0 };
+        ipo_pct <= 100 - cs.float_percent - in_market + in_reserved
+    }
+
+    /// G1871#float_corporation: Game::Base's (STOCK_MARKET_TOKEN_TIMING
+    /// :par, so no market move; `:full` capitalization: the bank pays par x
+    /// total shares), then the PEIR hand-off for a PEIR company (a later
+    /// stage: no PEIR company floats in the auction).
+    pub(crate) fn g1871_float_corporation(&mut self, corp: &str) {
+        let cap = self.g71().corps[corp].capitalization.clone();
+        if cap != "incremental" && cap != "none" {
+            let par = self.g71().corps[corp].par.and_then(|at| self.g71().market.cell(at)).map_or(0, |c| c.price);
+            let total = self.g71().shares.total_shares(corp);
+            let amount = par * total;
+            let ci = self.g1871_ci(corp);
+            self.corporations[ci].cash += amount;
+            self.bank.cash -= amount;
+        }
+        let num = data::NUMBERS.iter().find(|(s, _)| *s == corp).map(|(_, n)| *n);
+        if let Some(n) = num {
+            let p = format!("P{n}");
+            if self.g71().peir_companies.contains(&p) {
+                self.g1871_record_leniency(format!("{corp} floated: the PEIR hand-off is not ported yet"));
+            }
+        }
+    }
+
+    /// Note an action Ruby processes that the engine takes as Ruby does but
+    /// that the printed rules or the site's menus would not offer (or a part
+    /// of a later stage reached early): kept with the move number.
+    pub(crate) fn g1871_record_leniency(&mut self, what: String) {
+        let n = self.move_number;
+        self.g71m().leniencies.push(format!("@{n}: {what}"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The round machine
+// ---------------------------------------------------------------------------
+
+impl BaseGame {
+    /// Ruby `Game::Base#process_single_action` for a 1871 game, atomically:
+    /// a rejected action leaves the game exactly as it was.
+    pub(crate) fn g1871_process_action(&mut self, action: &Action) -> Result<(), GameError> {
+        if self.finished {
+            return err("Game is already finished");
+        }
+        let backup = self.clone_for_search_without_log();
+        let r = self.g1871_process_inner(action);
+        match r {
+            Ok(()) => {
+                self.move_number += 1;
+                self.g1871_sync_round_view();
+                Ok(())
+            }
+            Err(e) => {
+                let log = std::mem::take(&mut self.action_log);
+                *self = backup;
+                self.action_log = log;
+                Err(e)
+            }
+        }
+    }
+
+    fn g1871_process_inner(&mut self, action: &Action) -> Result<(), GameError> {
+        self.g1871_round_process(action)?;
+        // (game_end_check: bankrupt :immediate / final_phase — the
+        // operating round's stages)
+        self.g1871_transition_loop()
+    }
+
+    /// Ruby `Round::Base#process_action`: the first active step that can
+    /// process the action or blocks (a blocking step that can't refuses it),
+    /// `acted`, the step's `process_*`, `@at_start = false`, `skip_steps`,
+    /// the round's `after_process`. The auction's hidden auto actions come
+    /// back here (Ruby's `@round.process_action` inside the step).
+    pub(crate) fn g1871_round_process(&mut self, action: &Action) -> Result<(), GameError> {
+        if self.finished {
+            return err(format!("Cannot process action {}: the game is over", action.action_type()));
+        }
+        let ent = self.g1871_entity(action.entity_id());
+        let atype = action.action_type();
+        let n = self.r71().steps.len();
+        let mut chosen = None;
+        for i in 0..n {
+            if !self.g1871_step_active(i) {
+                continue;
+            }
+            let process = self.g1871_step_actions(i, &ent).contains(&atype);
+            let blocking = self.g1871_step_blocking(i);
+            if blocking && !process {
+                return err(format!(
+                    "Blocking step {} cannot process action {} (entity {})",
+                    self.r71().steps[i].ruby_name(),
+                    atype,
+                    action.entity_id()
+                ));
+            }
+            if blocking || process {
+                chosen = Some(i);
+                break;
+            }
+        }
+        let Some(i) = chosen else {
+            return err(format!("No step found for action {} (entity {})", atype, action.entity_id()));
+        };
+        self.r71m().acted[i] = true;
+        self.g1871_step_process(i, &ent, action)?;
+        self.r71m().at_start = false;
+        self.g1871_skip_steps();
+        self.g1871_after_process()
+    }
+
+    // -- the steps ------------------------------------------------------------
+
+    /// Ruby `step.active?`.
+    pub(crate) fn g1871_step_active(&self, i: usize) -> bool {
+        let r = self.r71();
+        match r.steps[i] {
+            // Auction#active?: `!@companies.empty?`
+            Step::Auction => !r.auction.companies.is_empty(),
+            // SplitCorporation#active?: `@round.split_active?`
+            Step::SplitCorporation => false,
+            _ => !r.passed[i],
+        }
+    }
+
+    /// Ruby `step.blocks?`.
+    pub(crate) fn g1871_step_blocks(&self, i: usize) -> bool {
+        !matches!(self.r71().steps[i], Step::Exchange)
+    }
+
+    /// Ruby `step.current_entity` (`active_entities[0]`): the round's entity.
+    pub(crate) fn g1871_step_current_entity(&self, _i: usize) -> Option<Ent> {
+        self.g1871_round_entity()
+    }
+
+    /// `entities[entity_index]` as an entity.
+    pub(crate) fn g1871_round_entity(&self) -> Option<Ent> {
+        let r = self.r71();
+        r.entities.get(r.entity_index).map(|&p| Ent::Player(p))
+    }
+
+    /// Ruby `step.blocking?` = `blocks? && !current_actions.empty?`.
+    pub(crate) fn g1871_step_blocking(&self, i: usize) -> bool {
+        if !self.g1871_step_blocks(i) {
+            return false;
+        }
+        match self.g1871_step_current_entity(i) {
+            Some(e) => !self.g1871_step_actions(i, &e).is_empty(),
+            None => false,
+        }
+    }
+
+    /// Ruby `step.actions(entity)`.
+    pub(crate) fn g1871_step_actions(&self, i: usize, ent: &Ent) -> Vec<&'static str> {
+        match self.r71().steps[i] {
+            Step::Auction => self.g1871_auction_actions(ent),
+            Step::BuySellParSplitShares => self.g1871_bsps_actions(ent),
+            Step::Exchange | Step::SplitCorporation => Vec::new(),
+        }
+    }
+
+    fn g1871_step_process(&mut self, i: usize, ent: &Ent, action: &Action) -> Result<(), GameError> {
+        match self.r71().steps[i] {
+            Step::Auction => self.g1871_auction_process(ent, action),
+            s => err(format!("1871: {} is not ported yet ({})", s.ruby_name(), action.action_type())),
+        }
+    }
+
+    /// Ruby `step.pass!` (Passer#pass!, with BuySellParShares' override:
+    /// a player who did nothing this turn joins `pass_order` and is passed).
+    pub(crate) fn g1871_step_pass(&mut self, i: usize) {
+        self.r71m().passed[i] = true;
+        if self.r71().steps[i] == Step::BuySellParSplitShares {
+            if let Some(Ent::Player(p)) = self.g1871_round_entity() {
+                // (`@round.current_actions` is empty at a turn's start)
+                if !self.r71().pass_order.contains(&p) {
+                    self.r71m().pass_order.push(p);
+                }
+                self.g1871_pass_player(p);
+            }
+        }
+    }
+
+    /// Ruby `Round::Base#skip_steps`: each active, blocking-capable step
+    /// before the first blocking one is skipped (`skip!` = `pass!`).
+    pub(crate) fn g1871_skip_steps(&mut self) {
+        for i in 0..self.r71().steps.len() {
+            if !self.g1871_step_active(i) || !self.g1871_step_blocks(i) {
+                continue;
+            }
+            if self.g1871_step_blocking(i) {
+                break;
+            }
+            self.g1871_step_pass(i);
+        }
+    }
+
+    /// Ruby `round.active_step`: the first active blocking step.
+    pub(crate) fn g1871_active_step(&self) -> Option<usize> {
+        (0..self.r71().steps.len()).find(|&i| self.g1871_step_active(i) && self.g1871_step_blocking(i))
+    }
+
+    /// Ruby `@round.after_process(action)` (Round::Auction has none;
+    /// Round::Stock moves to the next player once no step is active).
+    fn g1871_after_process(&mut self) -> Result<(), GameError> {
+        match self.r71().kind {
+            RoundKind::Auction => Ok(()),
+            RoundKind::Stock => {
+                if self.g1871_active_step().is_none() {
+                    self.g1871_stock_next_entity()?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether the live round is finished (Ruby `@round.finished?`).
+    pub(crate) fn g1871_round_finished(&self) -> bool {
+        if self.finished {
+            return true;
+        }
+        match self.r71().kind {
+            RoundKind::Auction => self.g1871_active_step().is_none(),
+            // Round::Stock#finished?: every player passed
+            RoundKind::Stock => self.r71().entities.iter().all(|&p| self.g1871_player_passed(p)),
+        }
+    }
+
+    /// The `while @round.finished? && !@finished` loop of
+    /// `process_single_action`.
+    pub(crate) fn g1871_transition_loop(&mut self) -> Result<(), GameError> {
+        for _ in 0..1000 {
+            if self.finished || !self.g1871_round_finished() {
+                return Ok(());
+            }
+            // @round.entities.each(&:unpass!)
+            for p in self.r71().entities.clone() {
+                self.g1871_unpass_player(p);
+            }
+            if self.turn >= 100 {
+                self.g1871_end_game("dnf");
+                return Ok(());
+            }
+            // transition_to_next_round!: store_player_info, next_round!
+            self.g1871_store_player_info();
+            self.g1871_next_round()?;
+        }
+        err("1871: round transitions did not settle")
+    }
+
+    /// Game::Base `next_round!` (`when init_round.class`: G1871's
+    /// `init_round` is memoized, so no new round and no RNG draw), then
+    /// `finalize_round_setup` (`at_start`, the round's `setup`).
+    pub(crate) fn g1871_next_round(&mut self) -> Result<(), GameError> {
+        match self.r71().kind {
+            RoundKind::Auction => {
+                self.g1871_reorder_players_after_auction();
+                self.g1871_new_stock_round();
+                self.g1871_stock_setup()
+            }
+            RoundKind::Stock => err("1871: the operating round is not ported yet"),
+        }
+    }
+
+    /// G1871#reorder_players after the auction: `@players` without the Union
+    /// Bank sorted by `[cash, index in the current order]` (least cash
+    /// first; ties by the order, seat 1 first). Under
+    /// `pdf_first_sr_ties_from_last_auctioneer` ties go in turn order from
+    /// the last item's auctioneer.
+    fn g1871_reorder_players_after_auction(&mut self) {
+        let current: Vec<u32> = self.players.iter().map(|p| p.id).collect();
+        let n = current.len();
+        let start = if self.g1871_pdf("first_sr_ties_from_last_auctioneer") {
+            self.r71().auction.last_auctioneer.and_then(|a| current.iter().position(|&p| p == a)).unwrap_or(0)
+        } else {
+            0
+        };
+        let rank = |p: u32| -> usize {
+            let i = current.iter().position(|&x| x == p).unwrap_or(0);
+            (i + n - start) % n
+        };
+        let mut keyed: Vec<(i32, usize, crate::entities::Player)> =
+            self.players.drain(..).map(|p| (p.cash, rank(p.id), p)).collect();
+        keyed.sort_by_key(|(c, r, _)| (*c, *r));
+        self.players = keyed.into_iter().map(|(_, _, p)| p).collect();
+        self.player_order = self.players.iter().map(|p| p.id).collect();
+        self.priority_deal_player = self.players[0].id;
+    }
+
+    fn g1871_new_stock_round(&mut self) {
+        self.g71m().round_counter += 1;
+        let players: Vec<u32> = self.players.iter().filter(|p| !p.bankrupt).map(|p| p.id).collect();
+        self.g71m().round = RoundSt::new(RoundKind::Stock, 1, players);
+    }
+
+    /// Mirror the live round into the shared `Round` / `round_state` so
+    /// generic readers (PyO3 `round()`, `debug_state`, the active entity)
+    /// see it.
+    pub(crate) fn g1871_sync_round_view(&mut self) {
+        let r = self.r71().clone();
+        let current = self.g1871_active_step().and_then(|i| self.g1871_step_current_entity(i));
+        self.round_state.round_type = r.kind.ruby_name().to_string();
+        self.round_state.round_num = r.round_num;
+        self.round_state.active_entity_id = match &current {
+            Some(Ent::Player(p)) => EntityId::player(*p),
+            Some(Ent::UnionBank) => ub_id(),
+            Some(Ent::Corp(c)) => EntityId::corporation(c),
+            Some(Ent::Company(c)) => EntityId(format!("company:{c}")),
+            None => EntityId::none(),
+        };
+        let ids: Vec<u32> = self.players.iter().map(|p| p.id).collect();
+        let cur_pid = match current {
+            Some(Ent::Player(p)) => p,
+            _ => r.entities.get(r.entity_index).copied().unwrap_or(ids[0]),
+        };
+        let mut s = crate::rounds::StockState::new(&ids, ids[0]);
+        s.current_player_index = s.player_order.iter().position(|&p| p == cur_pid).unwrap_or(0);
+        s.turn = self.turn;
+        self.round = crate::rounds::Round::Stock(s);
+    }
+
+    /// The legal action types for the acting entity (Ruby `actions_for` over
+    /// the round's current entity).
+    pub(crate) fn g1871_action_types(&self) -> Vec<String> {
+        if self.finished {
+            return Vec::new();
+        }
+        let Some(bi) = self.g1871_active_step() else { return Vec::new() };
+        let Some(ent) = self.g1871_step_current_entity(bi) else { return Vec::new() };
+        let mut out: Vec<String> = Vec::new();
+        for i in 0..=bi {
+            if self.g1871_step_active(i) {
+                for t in self.g1871_step_actions(i, &ent) {
+                    if !out.iter().any(|x| x == t) {
+                        out.push(t.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Ruby `@game.end_game!` bookkeeping.
+    pub(crate) fn g1871_end_game(&mut self, reason: &str) {
+        self.g71m().game_end_reason = Some(reason.to_string());
+        self.finished = true;
+    }
+
+    /// The Union Bank's value (Ruby `@union_bank.value`, Player#value: its
+    /// cash and its shares of ipoed companies; it holds no company).
+    pub(crate) fn g1871_ub_value(&self) -> i32 {
+        self.g71().ub_cash + self.g1871_shares_value(&ub_id())
+    }
+
+    /// Player#value's shares: `shares.select { |s| s.corporation.ipoed }
+    /// .sum(&:price)` (Share#price: price per share x shares, rounded up; a
+    /// share in its corporation's own treasury at par, else at the market).
+    fn g1871_shares_value(&self, holder: &EntityId) -> i32 {
+        let st = self.g71();
+        let mut v = 0;
+        for s in st.shares.all.iter().filter(|s| &s.owner == holder) {
+            let Some(cs) = st.corps.get(&s.corp) else { continue };
+            if !cs.ipoed {
+                continue;
+            }
+            let at = if s.owner == EntityId::corporation(&s.corp) { cs.par } else { cs.price };
+            let price = at.and_then(|at| st.market.cell(at)).map_or(0, |c| c.price);
+            let sp = st.shares.share_percent_forced(&s.corp, cs.forced_share_percent);
+            if sp == 0 {
+                continue;
+            }
+            let num = s.percent as f64 / sp as f64;
+            v += (price as f64 * num).ceil() as i32;
+        }
+        v
+    }
+
+    /// G1871#player_value(player): Ruby `Player#value` (cash + shares of
+    /// ipoed companies + companies at their value), after setting the Union
+    /// Bank company's value to the Union Bank's own when the player owns it.
+    /// (The end-of-game scoring is the operating round stage's.)
+    pub(crate) fn g1871_player_value(&self, pid: u32) -> i32 {
+        let mut v = self.g1871_player_cash(pid) + self.g1871_shares_value(&EntityId::player(pid));
+        for c in self.g71().player_companies.get(&pid).into_iter().flatten() {
+            v += if c == UB_COMPANY && self.g1871_owns_ub(pid) { self.g1871_ub_value() } else { self.g1871_company_value(c) };
+        }
+        v
+    }
+
+    /// Game::Base#store_player_info at a round's end: `player_value(p)` for
+    /// every player, which (G1871#player_value) sets the Union Bank company's
+    /// value to the Union Bank's worth for its owner — a value the companies'
+    /// listing shows from then on.
+    pub(crate) fn g1871_store_player_info(&mut self) {
+        let Some(i) = self.g1871_co_idx(UB_COMPANY) else { return };
+        if self.companies[i].owner.player_id().is_some() {
+            self.companies[i].value = self.g1871_ub_value();
+        }
+    }
+
+    pub(crate) fn g1871_results(&self) -> std::collections::HashMap<u32, i32> {
+        self.players.iter().map(|p| (p.id, self.g1871_player_value(p.id))).collect()
+    }
+}
