@@ -302,3 +302,34 @@ fn a_receivership_without_a_route_runs_nothing() {
     assert_eq!(d.action["auto_actions"][0]["type"], "run_routes");
     assert!(super::receivership_run(&g.game).is_none() || super::receivership_run(&g.game) != Some(corp));
 }
+
+#[test]
+fn a_presidents_certificate_sale_is_stored_with_its_percent() {
+    // a bundle with the president's certificate is offered whole and partial (Ruby's partial_bundles_for_presidents_share:
+    // the same certificates at 40 sell them all, at 30 swap a share back): the posted percent picks the move, as
+    // Ruby's ShareBundle.new(shares, percent) does. 1846_game_end_reason_bankrupt @251: Player 3 sells GT_3, GT_7 and
+    // GT_0 whole (40); 1846_game_end_reason_all_closed @410: Player 2 sells GT_0 as 10 (the partial bundle).
+    for (name, at, want) in [("1846_game_end_reason_bankrupt.json", 251, 40), ("1846_game_end_reason_all_closed.json", 410, 10)] {
+        let (_, data) = fixtures().into_iter().find(|(n, _)| n == name).unwrap();
+        let rec = data["actions"].as_array().unwrap().iter().find(|a| a["id"] == at).unwrap().clone();
+        assert_eq!(rec["type"], "sell_shares");
+        assert_eq!(rec["percent"], want, "{name} @{at}");
+        let mut g = cut(name, at);
+        let stored = super::act::check_move(&mut g, &rec).unwrap_or_else(|e| panic!("{name} @{at}: {e}"));
+        assert_eq!(stored["percent"], want, "{name} @{at}: {stored}");
+        assert_eq!(stored["shares"], rec["shares"], "{name} @{at}: {stored}");
+        // the other bundle of the same certificates is a different move: stored with its own percent
+        let mut other = rec.clone();
+        other["percent"] = json!(if want == 40 { 30 } else { 20 });
+        if let Ok(s) = super::act::check_move(&mut g, &other) {
+            assert_eq!(s["percent"], other["percent"], "{name} @{at}: {s}");
+        }
+    }
+    // a page that leaves the percent out posts the whole bundle (Ruby: the certificates' sum)
+    let mut g = cut("1846_game_end_reason_bankrupt.json", 251);
+    let (_, data) = fixtures().into_iter().find(|(n, _)| n == "1846_game_end_reason_bankrupt.json").unwrap();
+    let mut rec = data["actions"].as_array().unwrap().iter().find(|a| a["id"] == 251).unwrap().clone();
+    rec.as_object_mut().unwrap().remove("percent");
+    let stored = super::act::check_move(&mut g, &rec).unwrap();
+    assert_eq!(stored["percent"], 40, "{stored}");
+}

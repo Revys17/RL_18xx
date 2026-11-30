@@ -53,22 +53,28 @@ pub fn train_info(g: &SiteGame, id: &str) -> (String, String) {
 }
 
 /// The certificates of a posted bundle ("PRR_3"): (corporation, their holders sorted, how many, the president's
-/// certificate among them).
-fn shares_key(g: &SiteGame, a: &Value) -> (String, Vec<String>, usize, bool) {
+/// certificate among them, the bundle's percent). The percent is the action's (`percent`), else the certificates'
+/// sum, as Ruby's `ShareBundle.new(shares, percent)`: a bundle with the president's certificate is offered whole
+/// and partial (Ruby's `partial_bundles_for_presidents_share`: [PRR_0] at 20 sells the certificate into the pool, at
+/// 10 swaps a share back), two different moves on the same certificates.
+fn shares_key(g: &SiteGame, a: &Value) -> (String, Vec<String>, usize, bool, i64) {
     let ids: Vec<String> = a.get("shares").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
     let mut owners = Vec::new();
     let mut pres = false;
+    let mut sum = 0i64;
     for id in &ids {
         let Some((sym, idx)) = id.rsplit_once('_') else { continue };
         let Ok(idx) = idx.parse::<u32>() else { continue };
         if let Some(s) = g.game.g1846_share(sym, idx) {
             owners.push(s.owner.0.clone());
             pres |= s.president;
+            sum += i64::from(s.percent);
         }
     }
     owners.sort();
     let corp = ids.first().and_then(|i| i.rsplit_once('_').map(|x| x.0.to_string())).unwrap_or_else(|| sval(a.get("corporation")));
-    (corp, owners, ids.len(), pres)
+    let percent = ival(a.get("percent").filter(|v| !v.is_null())).unwrap_or(sum);
+    (corp, owners, ids.len(), pres, percent)
 }
 
 /// The parameters that decide an action's outcome, on the position before it.
@@ -78,8 +84,8 @@ fn key(g: &SiteGame, a: &Value) -> Value {
         "bid" => json!([sval(a.get("company"))]),
         "par" => json!([sval(a.get("corporation")), ival(a.get("share_price"))]),
         "buy_shares" | "sell_shares" => {
-            let (c, o, n, p) = shares_key(g, a);
-            json!([c, o, n, p])
+            let (c, o, n, p, pct) = shares_key(g, a);
+            json!([c, o, n, p, pct])
         }
         "lay_tile" => {
             let tile = sval(a.get("tile"));
