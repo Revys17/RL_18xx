@@ -28,14 +28,15 @@
 //! fail: forcing needs the next player's picks above $320 of their $400 for
 //! the minors' floors, which leaves the chooser able to pay.)
 //!
-//! **Held-back sales** (docs/RUST_PORT_1817_1871_1846.md §12.41): a sale
-//! after which the engine records a Ruby dead end (it goes on by the
-//! printed rules where Ruby's game stops: the stock round's close cell, the
-//! operating round's stale memoized step or closed last operator, the
-//! emergency sale's `must_spend`), an emergency sale after which Ruby
-//! leaves the corporation no way on, and a player's sale of a receivership
-//! corporation's shares (G1846#sellable_bundles lists none) are offered only
-//! where no other move is left. Replay takes every such sale Ruby takes.
+//! **Held-back moves** (docs/RUST_PORT_1817_1871_1846.md §12.41): a sale —
+//! or any stock-round move — after which the engine records a Ruby dead end
+//! (it goes on by the printed rules where Ruby's game stops: the stock
+//! round's close cell, the operating round's stale memoized step or closed
+//! last operator, the emergency sale's `must_spend`), an emergency sale
+//! after which Ruby leaves the corporation no way on, and a player's sale of
+//! a receivership corporation's shares (G1846#sellable_bundles lists none)
+//! are offered only where no other move is left. Replay takes every such
+//! move Ruby takes.
 //!
 //! **The cross-player policy** (`GameTitle::generator_cross_player`,
 //! RESTRICTED by default, `policy="rules"` for Ruby's set) is taken and kept
@@ -213,17 +214,23 @@ impl BaseGame {
             return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
         if out.is_empty() {
-            // (only the held-back sales are left: off Ruby's menu, or into a
-            // Ruby dead end, where the engine goes on by the printed rules)
+            // (only the held-back moves are left: sales off Ruby's menu, or
+            // moves into a Ruby dead end, where the engine goes on by the
+            // printed rules)
             out = held_back;
         }
         out
     }
 
     /// Whether the move applies (a ranged move at both ends: `None` if
-    /// not), and whether it is a sale the generator holds back: one off
-    /// Ruby's menu ([`Self::g1846_sale_off_rubys_menu`]) or into a Ruby dead
-    /// end ([`Self::g1846_sale_dead_ends`]).
+    /// not), and whether the generator holds it back: a sale off Ruby's menu
+    /// ([`Self::g1846_sale_off_rubys_menu`]) or into a Ruby dead end
+    /// ([`Self::g1846_sale_dead_ends`]), or another stock-round move after
+    /// which the engine records a Ruby dead end (a buy of a share of a
+    /// corporation a bankruptcy left on the close cell: Ruby closes it at the
+    /// stock round's next action, whatever it is, and a buy leaves Ruby's
+    /// round with no active step where a pass would not; the printed rules
+    /// closed it when its price reached the cell).
     fn g1846_move_check(&self, m: &Move, memo: &mut HashMap<String, bool>) -> Option<bool> {
         let ends: Vec<Move> = match m.price {
             Some(r) if r.hi != r.lo => vec![m.with_price(r.lo), m.with_price(r.hi)],
@@ -235,9 +242,11 @@ impl BaseGame {
             if g.g1846_apply_move(e).is_err() {
                 return None;
             }
-            if matches!(e.action, Action::SellShares { .. })
-                && (self.g1846_sale_off_rubys_menu(e) || self.g1846_sale_dead_ends(&g, memo))
-            {
+            if matches!(e.action, Action::SellShares { .. }) {
+                if self.g1846_sale_off_rubys_menu(e) || self.g1846_sale_dead_ends(&g, memo) {
+                    held = true;
+                }
+            } else if self.r46().kind == RoundKind::Stock && g.g46().ruby_dead_ends > self.g46().ruby_dead_ends {
                 held = true;
             }
         }
@@ -257,8 +266,8 @@ impl BaseGame {
     }
 
     /// Whether the generator holds the move back (it applies and is a sale
-    /// off Ruby's menu or into a Ruby dead end): offered only where no other
-    /// move is left.
+    /// off Ruby's menu or into a Ruby dead end, or another stock-round move
+    /// into a Ruby dead end): offered only where no other move is left.
     #[cfg(test)]
     pub(crate) fn g1846_held_back(&self, m: &Move) -> bool {
         self.g1846_move_check(m, &mut HashMap::new()) == Some(true)
