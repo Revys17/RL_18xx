@@ -240,3 +240,65 @@ fn cross_player_moves_are_left_out_of_menus_and_taken_when_posted() {
     let stored = super::super::authority::check(&mut g, &posted).unwrap();
     assert_eq!(stored["company"], "BIG4");
 }
+
+/// The port's regression walks (tests/fixtures/1846_*/regression, site games), cut before action `at`.
+fn regression_cut(file: &str, at: i64) -> (SiteGame, Value) {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("tests/fixtures").join(file);
+    let mut data: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let acts = data["actions"].as_array().unwrap().clone();
+    let k = acts.iter().position(|a| a["id"].as_i64() == Some(at)).unwrap();
+    let mut posted = acts[k].clone();
+    for f in ["id", "created_at", "user", "auto_actions"] {
+        posted.as_object_mut().unwrap().remove(f);
+    }
+    data["actions"] = json!(acts[..k].to_vec());
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert!(g.stopped.is_none());
+    (g, posted)
+}
+
+/// A move the generator holds back because Ruby's game stops after it (the printed rules allow it) is taken when
+/// posted; a menu offers it only where nothing else is (flagged `heldBack`).
+#[test]
+fn held_back_moves_are_taken_when_posted() {
+    for (file, at, offered) in [
+        // a sale onto the stock round's close cell (port §12.12)
+        ("1846_stock/regression/close_leaves_ruby_stuck.json", 77, false),
+        // a $0 buy of the last corporation a bankruptcy left on the close cell (§12.42)
+        ("1846_games/regression/close_cell_lone_corporation_buy.json", 235, false),
+        // an emergency sale into Ruby's must_spend dead end, the only way on (§12.41)
+        ("1846_games/regression/ebuy_sale_chain_into_dead_end.json", 397, true),
+    ] {
+        let (mut g, posted) = regression_cut(file, at);
+        let pid = posted["entity"].as_u64().map(|p| p as u32).or_else(|| super::menu_player(&g)).unwrap();
+        let m = super::super::menu::menu(&mut g, pid);
+        let listed = m["moves"].as_array().into_iter().flatten().find(|x| x["action"]["type"] == posted["type"] && x["action"]["shares"] == posted["shares"]);
+        assert_eq!(listed.is_some(), offered, "{file} @{at}: {m}");
+        if let Some(x) = listed {
+            assert_eq!(x["heldBack"], json!(true), "{file} @{at}");
+        }
+        let stored = super::super::authority::check(&mut g, &posted).unwrap_or_else(|e| panic!("{file} @{at}: {e}"));
+        assert_eq!(stored["type"], posted["type"]);
+    }
+}
+
+/// A corporation in receivership without a valid route (Ruby's dead end 9: it refuses the empty run and the pass): the
+/// site's automatic run is the empty run, and the engine withholds nothing.
+#[test]
+fn a_receivership_without_a_route_runs_nothing() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/1846_games/regression/receivership_no_valid_route.json");
+    let data: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    let corp = super::receivership_run(&g.game).expect("a receivership at its Route step");
+    let autos = super::autos::auto_actions(&mut g, 1);
+    assert_eq!(autos.len(), 1);
+    assert_eq!(autos[0]["entity"], json!(corp));
+    assert_eq!(autos[0]["routes"], json!([]));
+    let d = super::super::authority::decide(&mut g, &json!({"type": "message", "entity": 1, "entity_type": "player", "message": "on"}), Some(1), 2).unwrap();
+    assert_eq!(d.action["auto_actions"][0]["type"], "run_routes");
+    assert!(super::receivership_run(&g.game).is_none() || super::receivership_run(&g.game) != Some(corp));
+}
