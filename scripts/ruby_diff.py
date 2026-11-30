@@ -426,7 +426,8 @@ def main() -> int:
         rb_files = list(ex.map(rb, paths))
 
     results = {}
-    summary = {"no_divergence": 0, "diverges": 0, "ruby_rejects": 0, "rust_rejects": 0, "result_differs": 0}
+    summary = {"no_divergence": 0, "diverges": 0, "ruby_rejects": 0, "rust_rejects": 0, "result_differs": 0,
+               "ruby_rejects_rust_accepts": 0}
     for p, rbf in zip(paths, rb_files):
         game = json.load(open(p))
         title = game.get("title", args.title)
@@ -475,6 +476,11 @@ def main() -> int:
             act = next((a for a in game["actions"] if a["id"] == fid), {})
             act = {k: v for k, v in act.items() if k not in ("created_at", "user", "entity_type", "auto_actions")}
             print(f"{p.stem} DIVERGES @{fid} {json.dumps(act)[:140]} | {'; '.join(d[:4])} | {' | '.join(tags)}")
+        elif rb_exc and not (rs_exc and rs_exc["id"] <= rb_exc["id"]):
+            # Ruby refuses an action Rust accepts: not a no-divergence result
+            # (the states agreed up to Ruby's refusal)
+            summary["ruby_rejects_rust_accepts"] += 1
+            print(f"{p.stem} RUBY REJECTS, RUST ACCEPTS @{rb_exc['id']} | {' | '.join(tags)}")
         else:
             summary["no_divergence"] += 1
             # (a Rust refusal ends the compared rows: the states agreed up to it)
