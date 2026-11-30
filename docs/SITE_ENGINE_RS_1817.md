@@ -1,6 +1,6 @@
 # The site on engine-rs: 1817 (package A, the engine site layer)
 
-Status: **package A built, 2026-11-29** (branch `site/engine-rs-1817`, RL_18xx worktree
+Status: **package A built, 2026-11-29; on the dev site :9301 since 2026-11-30 (§13)** (branch `site/engine-rs-1817`, RL_18xx worktree
 `.claude/worktrees/site-engine-1817`, from `port/g1817` 5649d7f; nothing pushed, nothing merged). Base 1817 joins
 1830, 1867, 1822 and 1822CA on the site's Rust engine: human play only (no bot seat; `BOT_TITLES` unchanged), 3-6
 players, the four optional rules in any combination. This is the record of what was built: the commits, every edit
@@ -443,3 +443,40 @@ station): no state difference, the key equal but the old unpriced runs' revenues
 0 in four modes; living-board's `parity.cjs --title 1817`: `homeTurn` 49 / 49, snapKnown 4,756 / 4,756; a live 3-player
 game on a scratch stack (game 14) to 375 moves with the server's `acting` equal to the players with a move at every
 position, and at its home station only the opener's page saying "Your turn".
+
+## 13. On the dev site, and one fix (2026-11-30)
+
+**The dev site :9301 runs 1817 on engine-rs since 2026-11-30 05:40 UTC**, on this branch's `a5566ce` (rl18xx-next
+`526a50f`: `next/rust-1817` merged, `client/` = living-board master `4019b8b`; rl18xx-next `docs/rl18xx-next/CLIENT.md`
+§27 has the switch and every check): `ENGINE_AUTHORITY_TITLES` and `RUST_ENGINE_TITLES` `1830,1867,1822,1822CA,1817`,
+people only. Its Ruby check found one difference the documented classes don't cover, fixed here (`1e2953e`, inside
+`src/site` only: **no edit outside `src/site`, no rules change in `src/g1817`**, nothing for the training session's list
+beyond §2's E1-E3).
+
+**The finding** (:9301 game 1319 of the test users, five_shorts + modern_trains, @811; Ruby's check `autos_differ`):
+Player 1 (56) opened A&A's auction at $115 (808, its home station 809); Player 4 (59), the bidder to act, turned on
+`program_share_pass` (810) and then had their corporation R redeem a share instead of bidding (811). That corporate
+action passes them out of the auction (Ruby's log at 811: "lbfb_p3 passes on A&A", then "lbfb_p2 wins bid on A&A",
+"pars A&A"), both engines alike: the move itself was equal. The auction is won and A&A parred **within** 811, and Ruby's
+`win_bid` Par takes the move's id (`action.id = current_action_id`), after the program: Ruby's Programmer disables the
+share pass (`program_disable`, "Corporation A&A parred") where the site passed for 59 (and so 59's turn ended). The
+site's Programmer history tracked the par of an auction settled within one move only for a bid or a pass.
+
+| Commit | File | Function | Edit |
+|---|---|---|---|
+| 1e2953e | `src/site/g1817/apply.rs` | `apply` (the `won` passed to `programs::observe`) | an auction settled and its corporation parred and sized within one move is looked for after **any** move of a stock round (a corporation started by it that wasn't before), not only a `CorporationBid` or a `Pass`: the winner's par is tracked with the move's id, as Ruby's `win_bid` |
+| 1e2953e | `src/site/tests_authority.rs` | `fixture` (a new arm), `an_auction_settled_by_a_corporate_action_stops_a_share_pass_program` (new) | the dev game cut before 811 (`site/fixtures/g1817_gen/dev-1319-811.json`: the dev site's test users' game, the players renamed Player 1-4, no user data): the authority's auto action is Ruby's `program_disable` with its reason (`pass` before the fix: the test fails on `a5566ce`'s `apply.rs`) |
+
+**The gate at `1e2953e`** (`taskset -c 24-31,56-63 nice -n 19`, no GPU, load ~50 with the 1846 port's checks and the
+dev site's checks beside it):
+
+| Gate | Result |
+|---|---|
+| `cargo test --release --no-default-features --features site` | **371 passed, 0 failed, 14 ignored** (309bd8d's 370 + the new test) |
+| `cargo test --release --no-default-features --features python` | **308 passed, 0 failed, 11 ignored**: the pins `neutrality::training_neutrality_1830_walks`, `_1867_walks`, `_1822_walks` and their determinism tests, `g1817::neutrality::training_neutrality_1817_walks`, `_1817_full_walks`, `_1817_legal_move_walks` and theirs: ok, unchanged; G1's `map::tests::the_flat_walk_equals_the_reference_on_generated_1867_games` ok |
+| wasm32 `--features wasm,site-titles` and `--features wasm`; default `cargo check` | clean |
+| pytest | not run again: the default and `python` builds don't compile `src/site` and the test data isn't in the wheel (§9's reasoning, as for 2a60d41); 309bd8d's run stands (1,921 passed, 0 failed) |
+
+`src/neutrality.rs`, `src/map.rs` and `src/g1817/*` are unchanged (`git diff a5566ce 1e2953e` names the two `src/site`
+files and the test data only). The dev site re-pinned to this branch's head and the checks after it: rl18xx-next
+CLIENT.md §27.
