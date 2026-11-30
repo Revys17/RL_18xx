@@ -245,6 +245,20 @@ fn records(g: &mut SiteGame, b: &Before, raw: &Value, action: &Action) {
             }
         }
     }
+    // a new operating round started in this move: the operators before the one up now passed their whole turn in it
+    // (a corporation in receivership without trains: its dividend skipped, a withhold of nothing)
+    if after.kind == RoundKind::Operating && (after.turn, after.round_num) != (b.key.turn, b.key.round_num) {
+        let ents: Vec<String> = g.game.r46().entities.iter().take(after.entity_index).cloned().collect();
+        for corp in ents {
+            if g.game.g1846_closed(&corp) {
+                continue;
+            }
+            let has = g.game.site.as_ref().and_then(|r| r.op_history.get(&corp)).is_some_and(|l| l.iter().any(|e| (e.turn, e.round) == (after.turn, after.round_num)));
+            if !has {
+                g.game.site_note_operated_at(&corp, after.turn, after.round_num, 0, "withhold", true);
+            }
+        }
+    }
     if turn_key(g) != b.key && g.game.r46().kind == RoundKind::Operating {
         if let Some(corp) = g.game.g1846_or_entity() {
             let r = g.game.r46();
