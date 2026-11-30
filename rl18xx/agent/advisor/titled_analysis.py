@@ -486,6 +486,9 @@ class TitledAnalyser:
         self._values_lock = threading.Lock()
         self._value_cache_size = value_cache_size
         self._cancelled = None
+        from rl18xx.agent.advisor.titled import seat_base
+
+        self._base = seat_base(self.title)  # engine player id of seat 0 (a constant of the title)
 
     @property
     def labels(self) -> dict:
@@ -583,7 +586,6 @@ class TitledAnalyser:
     # ------------------------------------------------------------ eval
     def evaluate(self, sg: TitledSiteGame) -> dict:
         walker = TitledWalker(sg)
-        self._base = sg.base
         items = []
         for visit in walker.visits():
             if visit.state.finished:
@@ -620,7 +622,6 @@ class TitledAnalyser:
         if depth not in DEPTHS:
             raise ValueError(f"depth must be one of {', '.join(DEPTHS)}")
         self._cancelled = cancelled
-        self._base = sg.base
         started = time.time()
         stats = {"positions": 0, "decisions": 0, "screened": 0, "searched": 0, "child_searches": 0, "seconds": {}}
         clock = stats["seconds"]
@@ -1140,7 +1141,6 @@ class TitledAnalyser:
         from rl18xx.agent.alphazero import generic_data as gd
 
         started = time.time()
-        self._base = sg.base
         stop = sg.entries_through(int(action_id))
         walker = TitledWalker(sg)
         raw = walker.position_before(stop)
