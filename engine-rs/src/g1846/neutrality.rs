@@ -225,7 +225,7 @@ const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
         (3, 2850, 2, false, Busy, 0x9731fe184f696056), // 328 moves, ends in Operating
         (3, 2851, 2, true, Uniform, 0x04c14a8c2fd252cb), // 299 moves, ends in Operating
         (4, 2852, 0, false, Busy, 0xb11bffa98392042a), // 351 moves, ends in Operating
-        (4, 2853, 0, true, Uniform, 0x2fd66ed7f489c0f1), // 378 moves, ends in Operating
+        (4, 2853, 0, true, Uniform, 0x8e45bca0970ac0aa), // 376 moves, ends in Operating
         (4, 2854, 1, false, Busy, 0x3aa98a090c349972), // 169 moves, ends in Stock
         (4, 2855, 1, true, Uniform, 0x8b195f584101a56e), // 587 moves, ends in Operating
         (4, 2856, 2, false, Busy, 0x5451318e2d781e9a), // 282 moves, ends in Stock

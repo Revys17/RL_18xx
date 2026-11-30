@@ -41,6 +41,23 @@ use super::{Ent, Step};
 impl BaseGame {
     /// The operating round's candidate moves for the acting entity.
     pub(crate) fn g1846_gen_or(&self, bi: usize, ent: &Ent, policy: CrossPlayerPolicy, out: &mut Vec<Move>) {
+        if let Ent::Corp(c) = ent {
+            if self.g1846_receivership(c) {
+                // a receivership corporation (no president): only what blocks
+                // its turn — its run, the router's (§12.1: one move, which the
+                // site posts), or a discard — never its companies' optional
+                // abilities nor the non-blocking steps
+                let mut all = Vec::new();
+                self.g1846_gen_or_entity(bi, ent, policy, &mut all);
+                let blocking = self.r46().steps[bi];
+                out.extend(all.into_iter().filter(|m| match blocking {
+                    Step::Route => m.action.action_type() == "run_routes",
+                    Step::DiscardTrain => m.action.action_type() == "discard_train",
+                    _ => false,
+                }));
+                return;
+            }
+        }
         self.g1846_gen_or_entity(bi, ent, policy, out);
         if let Ent::Corp(c) = ent {
             // the corporation's companies' abilities
