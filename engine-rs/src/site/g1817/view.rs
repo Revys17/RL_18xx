@@ -578,7 +578,7 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
     out.insert("phase".into(), json!(game.phase.name));
     out.insert("trainLimit".into(), json!(game.g1817_train_limit()));
     out.insert("bank".into(), json!(game.bank.cash));
-    out.insert("activePlayers".into(), json!(if finished { Vec::new() } else { super::active_players(g) }));
+    out.insert("activePlayers".into(), json!(if finished { Vec::new() } else { super::site_active_players(g) }));
     out.insert("current".into(), if finished { Value::Null } else { json!(current_holder(g)) });
     out.insert("priority".into(), json!(super::key::priority(g)));
     out.insert("players".into(), Value::Array(players.into_iter().map(Value::Object).collect()));

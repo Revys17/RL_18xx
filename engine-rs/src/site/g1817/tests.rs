@@ -300,3 +300,56 @@ fn a_finished_games_acting_and_priority_are_rubys() {
         assert_eq!(super::super::authority::bot_view(&mut g)["acting"], json!([acting]), "{name}: the bot view");
     }
 }
+
+/// A corporation's home station, placed as its auction opens while other players may still bid (no president yet):
+/// Ruby's `active_players` is every player not bankrupt, and so is the shadow key's `acting` (Ruby's check unchanged);
+/// the site's menu gives the move to the player who opened the auction, and the server's `acting` (the authority's
+/// state) and the snapshot's `activePlayers` say so, so nobody else is told it is their turn with an empty hand (the
+/// verification: game 23 @28). The authority still takes the move from any player, as Ruby does. (An auction that its
+/// opening bid wins at once has its president already: Ruby names the winner, as the site does.)
+#[test]
+fn a_new_corporations_home_station_is_the_openers_turn() {
+    let mut homes = 0;
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let mut positions = 0;
+        while !g.done() {
+            let Some(step) = g.process_next() else { continue };
+            if g.finished() {
+                continue;
+            }
+            positions += 1;
+            let key = super::super::shadow::key_now(&mut g);
+            let state = super::super::authority::state(&mut g, &key);
+            let Some(site) = super::site_acting(&g) else {
+                assert_eq!(state["acting"], key["acting"], "{name} @{}", step.action_id);
+                continue;
+            };
+            homes += 1;
+            let at = format!("{name} @{}", step.action_id);
+            assert_eq!(super::active(&g.game).map(|(_, s, _)| s), Some(crate::g1817::Step::HomeToken), "{at}");
+            let all = super::active_players(&g);
+            assert!(all.len() > 1, "{at}");
+            assert_eq!(key["acting"], json!(all), "{at}: the key keeps Ruby's");
+            assert_eq!(site, super::menu_players(&g), "{at}");
+            assert_eq!(site.len(), 1, "{at}");
+            assert_eq!(state["acting"], json!(site), "{at}");
+            assert_eq!(super::super::view::snapshot(&g, step.action_id)["activePlayers"], json!(site), "{at}");
+            let opener = site[0];
+            assert!(super::super::menu::menu(&mut g, opener)["homeToken"].is_object(), "{at}");
+            for pid in all.iter().copied().filter(|p| *p != opener) {
+                let m = super::super::menu::menu(&mut g, pid);
+                assert!(m.is_null() || m["homeToken"].is_null(), "{at}: {pid} {m}");
+            }
+            // any player's post of it is Ruby's and the authority's: the home station of the menu's first city
+            let m = super::super::menu::menu(&mut g, opener);
+            let place = m["tokens"][0]["action"].clone();
+            assert!(super::super::authority::check(&mut g, &place).is_ok(), "{at}: {place}");
+        }
+        assert!(g.stopped.is_none(), "{name}");
+        eprintln!("{name}: {positions} positions");
+    }
+    assert!(homes > 0, "no new corporation's home station with its auction still open");
+    eprintln!("{homes} home stations of an open auction");
+}

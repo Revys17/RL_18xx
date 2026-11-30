@@ -167,6 +167,28 @@ pub fn menu_player(g: &SiteGame) -> Option<u32> {
     menu_players(g).first().copied()
 }
 
+/// Who the site says is to act where it differs from Ruby's `active_players` (`Some`), else `None`: a corporation's
+/// home station placed as its auction opens (no president yet), where Ruby names every player not bankrupt and the
+/// site's menu gives the move to the player who opened the auction (`menu_players`). The server's `acting` (the
+/// authority's state: turn notices, the lobby's "Your turn") and the snapshot's `activePlayers` (the page's "Your
+/// turn") are then that player, so nobody else is told it is their turn with nothing in their hand; the shadow key
+/// keeps Ruby's (`key.rs`), so Ruby's check is unchanged, and the authority still takes the move from any player, as
+/// Ruby does (Ruby's set).
+pub fn site_acting(g: &SiteGame) -> Option<Vec<u32>> {
+    let game = &g.game;
+    let (_, step, ent) = active(game)?;
+    if !matches!(step, Step::HomeToken) || game.r17().kind != RoundKind::Stock || acting_for(game, &ent).is_some() {
+        return None;
+    }
+    let m = menu_players(g);
+    (!m.is_empty() && m != active_players(g)).then_some(m)
+}
+
+/// The snapshot's `activePlayers` before the end: `site_acting`, else Ruby's `active_players`.
+pub fn site_active_players(g: &SiteGame) -> Vec<u32> {
+    site_acting(g).unwrap_or_else(|| active_players(g))
+}
+
 /// Ruby `step.actions(entity)` of the active step for its current entity (bot_view's `actions`).
 pub fn ruby_actions(game: &BaseGame) -> Vec<String> {
     let Some((bi, _, ent)) = active(game) else { return Vec::new() };

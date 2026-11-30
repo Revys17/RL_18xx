@@ -158,8 +158,11 @@ pub fn actors(g: &mut SiteGame, a: &Value) -> Vec<u32> {
 
 /// The game's state as `set_game_state` stores it (§3.2): who acts, the round, the result, the end.
 pub fn state(g: &mut SiteGame, key: &Value) -> Value {
+    // (1817: the player the site gives a new corporation's home station to, where Ruby names every player; the key
+    // keeps Ruby's: `g1817::site_acting`)
+    let site_acting = if g.game.g1817.is_some() && !g.game.finished { super::g1817::site_acting(g) } else { None };
     json!({
-        "acting": key["acting"],
+        "acting": site_acting.map_or_else(|| key["acting"].clone(), |a| json!(a)),
         "round": key["round"],
         "turn": key["turn"],
         "round_num": key["round_num"],
