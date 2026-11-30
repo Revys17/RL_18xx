@@ -126,6 +126,14 @@ def snap(g, id, seat, title)
     row['cells'] = g.corporations.select(&:share_price).to_h do |c|
       [c.name, [c.share_price.price, c.share_price.corporations.index(c)]]
     end
+    # the operating round's stage: the laid tiles (name and rotation), the hexes' and the corporations' / minors'
+    # assignments
+    row['tiles'] = g.hexes.reject { |h| h.tile.preprinted }.to_h { |h| [h.id, "#{h.tile.name}@#{h.tile.rotation}"] }
+    assigned = g.hexes.reject { |h| h.assignments.empty? }.to_h { |h| [h.id, h.assignments.keys.map(&:to_s).sort] }
+    (g.corporations + g.minors).each do |c|
+      assigned["corp:#{c.id}"] = c.assignments.keys.map(&:to_s).sort unless c.assignments.empty?
+    end
+    row['assigned'] = assigned
   end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }

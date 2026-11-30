@@ -212,7 +212,10 @@ def rust_dump(game: dict) -> list[dict]:
                 "passed": [p["id"] - base for p in snap["players"] if p["passed"]],
                 "cert_limit": snap["cert_limit"],
                 "train_ids": {s: v["tr"] for s, v in snap["corps"].items()},
-                "depot": snap["depot"][:3],
+                "depot": snap["depot_head"],
+                # (the operating round's stage: the laid tiles, the assignments)
+                "tiles": snap["tiles"],
+                "assigned": snap["assigned"],
                 "finished": snap["finished"],
                 "bank": snap["bank"],
                 # (the stock round's stage)
@@ -324,7 +327,7 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
         # place changes the whole game, docs §8.8 R13)
         for k in ("deck", "choices", "removals", "rand", "companies", "prices", "minors", "order", "passed",
                   "cert_limit", "train_ids", "depot", "phase", "shares", "holders", "corp_owner", "corp_tokens", "ipoed",
-                  "cells"):
+                  "cells", "tiles", "assigned"):
             if k in b and a.get(k) != b.get(k):
                 if isinstance(b[k], dict):
                     d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}
