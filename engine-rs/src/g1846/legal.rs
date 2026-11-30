@@ -174,6 +174,7 @@ impl BaseGame {
         // the same move twice (an entity's step and its company's) once
         let mut seen: Vec<String> = Vec::new();
         let mut out = Vec::new();
+        let mut dead_end_sales = Vec::new();
         for m in cands {
             let key = format!("{}|{:?}", self.g1846_move_wire(&m), m.price.map(|r| (r.lo, r.hi)));
             if seen.contains(&key) {
@@ -181,7 +182,11 @@ impl BaseGame {
             }
             seen.push(key);
             if self.g1846_move_applies(&m) && self.g1846_pair_completes(&m, policy) {
-                out.push(m);
+                if self.g1846_sale_dead_ends(&m) {
+                    dead_end_sales.push(m);
+                } else {
+                    out.push(m);
+                }
             }
         }
         if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
@@ -193,7 +198,34 @@ impl BaseGame {
             // `must_spend` while the other corporations' trains stay buyable
             return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
+        if out.is_empty() {
+            // (only such sales are left: they lead to the dead end, where the
+            // engine goes on by the printed rules)
+            out = dead_end_sales;
+        }
         out
+    }
+
+    /// A president's emergency sale after which Ruby's rules leave the
+    /// corporation no way on ([`BaseGame::g1846_ebuy_way_on`]; the dead end
+    /// is [`BaseGame::g1846_ebuy_stuck`]: e.g. a sale toward the dearest depot
+    /// train that cannot reach it, after which the cheaper train the money
+    /// did reach is below `must_spend`). The printed rules allow a sale to
+    /// buy a train; the generator offers such a sale only where nothing else
+    /// is left.
+    fn g1846_sale_dead_ends(&self, m: &Move) -> bool {
+        let Action::SellShares { entity_id, .. } = &m.action else { return false };
+        if self.r46().kind != RoundKind::Operating || !matches!(self.g1846_entity(entity_id), Ent::Player(_)) {
+            return false;
+        }
+        let Some(op) = self.g1846_or_entity() else { return false };
+        let mut g = self.clone_for_search_without_log();
+        if g.g1846_apply_move(m).is_err() {
+            return false;
+        }
+        // (one further sale looked at: a sale whose every continuation is a
+        // sale into the dead end is one too)
+        g.g1846_or_entity().as_deref() == Some(op.as_str()) && g.g1846_must_buy_train(&op) && !g.g1846_ebuy_way_on(&op, 1)
     }
 
     /// A company's first lay of a pair (`must_lay_together`: MC, O&I,

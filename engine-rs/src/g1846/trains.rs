@@ -352,46 +352,104 @@ impl BaseGame {
     /// the `must_spend` rule is lifted.
     pub(crate) fn g1846_buyable_train_variants(&self, t: &Train, owner: &Option<String>, corp: &str) -> Vec<&'static str> {
         let v = self.g1846_ruby_train_variants(t, owner, corp, true);
-        if !v.is_empty() || owner.is_some() || !self.g1846_ebuy_stuck(corp) {
+        if owner.is_some() || !self.g1846_ebuy_stuck(corp) {
             return v;
         }
         self.g1846_ruby_train_variants(t, owner, corp, false)
     }
 
     /// Ruby's dead end after a president's emergency sale (or an emergency
-    /// issue): the corporation must buy a train, Ruby's `must_spend`
-    /// (`buyable_train_variants`: the cash before the last share raised,
-    /// plus one) leaves no variant of any buyable train, and the money
-    /// reaches one (so `bankrupt` is refused: "Cannot go bankrupt"), and no
-    /// pass is allowed. Two ways in, both Ruby-accepted sales: a partial
-    /// president's certificate when the cash already sufficed
-    /// (`selling_minimum_shares?` reads `bundle.price - min(share price)`,
-    /// negative for it), and a whole 20% president's certificate
-    /// (`@last_share_sold_price` credits one share's price for a sale that
-    /// raised two). The printed rules: the corporation buys a train.
+    /// issue): the corporation must buy a train, and Ruby's rules leave it
+    /// no move — no variant of a buyable train its money reaches (Ruby's
+    /// `must_spend`, `buyable_train_variants`: the cash before the last
+    /// share raised, plus one, rules out the trains the money reaches), no
+    /// emergency issue, no further sale by the president, no bankruptcy
+    /// (`can_go_bankrupt?` counts the money, so "Cannot go bankrupt"), no
+    /// pass. Three ways in, all Ruby-accepted sales: a partial president's
+    /// certificate when the cash already sufficed (`selling_minimum_shares?`
+    /// reads `bundle.price - min(share price)`, negative for it); a whole 20%
+    /// president's certificate (`@last_share_sold_price` credits one share's
+    /// price for a sale that raised two); a sale toward the dearest depot
+    /// train (Ruby's `needed_cash`) that cannot reach it, after which the
+    /// cheaper train the money did reach is below `must_spend`. The printed
+    /// rules: the corporation buys a train its money reaches (the way on is
+    /// such a depot variant with `must_spend` lifted).
     pub(crate) fn g1846_ebuy_stuck(&self, corp: &str) -> bool {
         let o = self.or46();
         if o.last_share_sold_price.is_none() && o.last_share_issued_price.is_none() {
             return false;
         }
-        if !self.g1846_must_buy_train(corp) {
+        if !self.g1846_must_buy_train(corp) || self.g1846_ebuy_way_on(corp, 0) {
             return false;
         }
-        let trains = self.g1846_buyable_trains(corp);
-        if trains.iter().any(|(ow, t)| !self.g1846_ruby_train_variants(t, ow, corp, true).is_empty()) {
-            return false;
-        }
-        let pres_cash = if self.g1846_president_may_contribute(corp) {
-            self.g1846_corp_owner(corp).player_id().map_or(0, |p| self.g1846_player_cash(p))
-        } else {
-            0
-        };
-        let money = self.corporations[self.g1846_ci(corp)].cash + pres_cash;
-        trains.iter().any(|(ow, t)| {
-            ow.is_none() && self.g1846_ruby_train_variants(t, ow, corp, false).iter().any(|v| {
-                self.g1846_train_variants(t).iter().find(|x| x.0 == *v).map_or(false, |x| x.1 <= money)
-            })
+        let bp = self.g1846_train_buying_power(corp) + self.g1846_ebuy_pres_cash(corp);
+        self.g1846_buyable_trains(corp).iter().any(|(ow, t)| {
+            ow.is_none() && self.g1846_ruby_train_variants(t, ow, corp, false).iter().any(|v| self.g1846_variant_price(t, v) <= bp)
         })
+    }
+
+    /// Whether Ruby's rules give the corporation (it must buy a train, in
+    /// BuyTrain) a way on: a buyable train its money reaches (a depot
+    /// variant within its buying power and the president's contribution;
+    /// another corporation's train at $1 .. buying power), an emergency
+    /// issue, the bankruptcy, or a further sale by the president — `depth`
+    /// sales deep, a further sale (Ruby's and the printed rules') counts only
+    /// if it leads to a way on itself; at depth 0 any sale Ruby takes counts.
+    pub(crate) fn g1846_ebuy_way_on(&self, corp: &str, depth: u32) -> bool {
+        let bp = self.g1846_train_buying_power(corp);
+        let money = bp + self.g1846_ebuy_pres_cash(corp);
+        for (ow, t) in self.g1846_buyable_trains(corp) {
+            let vs = self.g1846_ruby_train_variants(&t, &ow, corp, true);
+            let ok = match ow {
+                None => vs.iter().any(|v| self.g1846_variant_price(&t, v) <= money),
+                Some(_) => !vs.is_empty() && bp >= 1,
+            };
+            if ok {
+                return true;
+            }
+        }
+        if self.g1846_can_issue(corp) {
+            return true;
+        }
+        let Some(p) = self.g1846_corp_owner(corp).player_id() else { return false };
+        if self.g1846_can_go_bankrupt(p, corp) {
+            return true;
+        }
+        let me = EntityId::player(p);
+        for c in self.g46().corporations.clone() {
+            for b in self.g1846_bundles_for_corporation(&me, &c) {
+                if !self.g1846_ebuy_can_sell(p, &b) {
+                    continue;
+                }
+                if depth == 0 {
+                    return true;
+                }
+                if !self.g1846_ebuy_sale_printed(p, &b) {
+                    continue;
+                }
+                let mut g = self.clone_for_search_without_log();
+                let m = self.g1846_share_move(&p.to_string(), &b, true);
+                if g.g1846_apply_move(&m).is_ok()
+                    && g.g1846_or_entity().as_deref() == Some(corp)
+                    && g.g1846_ebuy_way_on(corp, depth - 1)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The president's contribution to a depot train (`president_may_contribute?`).
+    fn g1846_ebuy_pres_cash(&self, corp: &str) -> i32 {
+        match self.g1846_corp_owner(corp).player_id() {
+            Some(p) if self.g1846_president_may_contribute(corp) => self.g1846_player_cash(p),
+            _ => 0,
+        }
+    }
+
+    fn g1846_variant_price(&self, t: &Train, v: &str) -> i32 {
+        self.g1846_train_variants(t).iter().find(|x| x.0 == v).map_or(t.price, |x| x.1)
     }
 
     /// G1846 BuyTrain#buyable_train_variants (Train#train_variant_helper,

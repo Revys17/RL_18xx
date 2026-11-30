@@ -350,8 +350,9 @@ impl BaseGame {
             return;
         }
         let what = format!(
-            "move {}: after the emergency sale Ruby's variant rule (must_spend) leaves {e} no train to buy, no \
-             bankruptcy and no pass; the printed rules let it buy a depot train its money reaches",
+            "move {}: after the emergency sale Ruby's variant rule (must_spend) leaves {e} no train its money \
+             reaches, and no issue, further sale, bankruptcy or pass; the printed rules let it buy a depot train its \
+             money reaches",
             self.move_number + 1
         );
         self.g46m().ruby_dead_end.get_or_insert(what);
