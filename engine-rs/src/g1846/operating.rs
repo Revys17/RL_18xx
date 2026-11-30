@@ -403,9 +403,32 @@ impl BaseGame {
                             self.g1846_receivership_train_buy(false)?;
                         }
                     }
-                    Action::RunRoutes { .. } => {
+                    Action::RunRoutes { routes, .. } => {
                         let a = Action::Dividend { entity_id: entity.clone(), kind: DividendKind::Withhold };
-                        self.g1846_round_process(&a)?;
+                        let dividend = self.r46().step_index(Step::Dividend);
+                        let can = dividend.map_or(false, |i| {
+                            self.g1846_step_active(i) && self.g1846_step_actions(i, &Ent::Corp(entity.clone())).contains(&"dividend")
+                        });
+                        if routes.is_empty() && !can {
+                            // Ruby's dead end: a receivership corporation whose
+                            // graph has a route available (so Route blocks) but
+                            // no valid route — Ruby's own path walk finds none —
+                            // runs nothing; skip_steps has already skipped its
+                            // Dividend (the no-run withhold) and Ruby's round
+                            // then raises "No step found" on its own withhold, so
+                            // the empty run is refused and the corporation has no
+                            // move. The printed rules: a corporation that cannot
+                            // run earns nothing and withholds (done by the skip).
+                            let what = format!(
+                                "move {}: the receivership corporation {entity} has no valid route though Route blocks; \
+                                 Ruby refuses its empty run (its round's withhold finds no step); the run ended by the \
+                                 printed rules (nothing earned, the withhold done by the Dividend's skip)",
+                                self.move_number + 1
+                            );
+                            self.g46m().ruby_dead_end.get_or_insert(what);
+                        } else {
+                            self.g1846_round_process(&a)?;
+                        }
                     }
                     _ => {}
                 }
