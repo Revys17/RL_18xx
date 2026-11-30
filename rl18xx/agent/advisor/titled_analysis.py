@@ -75,6 +75,10 @@ LOGGER = logging.getLogger(__name__)
 
 # Bump when the titled analysis changes what it computes: cached results are keyed by it.
 TITLED_ANALYSIS_VERSION = 1
+#: Verifying searches run together (lockstep: one request per network per round for all of them, up to 8 leaves
+#: each): CPU forwards of many positions cost far less per position than of 8, and a round holds the search lock
+#: for at most one such request.
+LOCKSTEP_TREES = 8
 #: Fields the site adds to an action (never compared, never sent back).
 SITE_FIELDS = ("id", "created_at", "user")
 _SOURCE = "__site"
@@ -801,7 +805,7 @@ class TitledAnalyser:
             for row in decisions:
                 self._candidates(row, children=False)
 
-        out = []
+        verify = []
         for row in rows:
             judged = (
                 not self.system.policy_only
@@ -810,40 +814,43 @@ class TitledAnalyser:
                 and row.seat is not None
                 and row.seat == row.active_seat
             )
-            if judged:
-                played = next((c for c in row.candidates if c.played), None)
-                valued = [c.value for c in row.candidates if c.value is not None]
-                if played is not None and played.value is not None and valued:
-                    row.screen_loss = max(0.0, max(valued) - played.value)
-                    stats["screened"] += 1
-                easy = bool(
-                    row.probs is not None
-                    and row.row == int(np.argmax(row.probs))
-                    and float(np.max(row.probs)) >= EASY_PROBABILITY
-                    and not self.system.play.open_price(row.legal, row.row)
+            if not judged:
+                continue
+            played = next((c for c in row.candidates if c.played), None)
+            valued = [c.value for c in row.candidates if c.value is not None]
+            if played is not None and played.value is not None and valued:
+                row.screen_loss = max(0.0, max(valued) - played.value)
+                stats["screened"] += 1
+            easy = bool(
+                row.probs is not None
+                and row.row == int(np.argmax(row.probs))
+                and float(np.max(row.probs)) >= EASY_PROBABILITY
+                and not self.system.play.open_price(row.legal, row.row)
+            )
+            if (row.screen_loss is not None and row.screen_loss >= SCREEN_LOSS) or (depth == "deep" and not easy):
+                verify.append(row)
+        for start in range(0, len(verify), LOCKSTEP_TREES):
+            group = verify[start : start + LOCKSTEP_TREES]
+            self._check()
+            t1 = time.time()
+            try:
+                self._verify_many(sg, group, stats)
+            except Cancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 -- failed searches leave their positions unjudged
+                LOGGER.warning(
+                    "analysis %s (%s): the searches at entries %s failed: %s: %s",
+                    sg.game_id,
+                    self.title,
+                    [r.visit.k for r in group],
+                    type(e).__name__,
+                    e,
                 )
-                verify = (row.screen_loss is not None and row.screen_loss >= SCREEN_LOSS) or (
-                    depth == "deep" and not easy
-                )
-                if verify:
-                    self._check()
-                    t1 = time.time()
-                    try:
-                        row.search = self._verify(sg, row, stats)
-                    except Exception as e:  # noqa: BLE001 -- a failed search leaves the position unjudged
-                        LOGGER.warning(
-                            "analysis %s (%s): the search at entry %d failed: %s: %s",
-                            sg.game_id,
-                            self.title,
-                            row.visit.k,
-                            type(e).__name__,
-                            e,
-                        )
-                        row.search = None
-                    tick("search", t1)
-                    stats["searched"] += 1
-            out.append(self._position(sg, row))
-        return out
+                for row in group:
+                    row.search = None
+            tick("search", t1)
+            stats["searched"] += len(group)
+        return [self._position(sg, row) for row in rows]
 
     # ------------------------------------------------------------ candidates
     def _top_price(self, row: _Row, k: int) -> Optional[int]:
@@ -944,54 +951,119 @@ class TitledAnalyser:
             return int(max(by_price, key=lambda p: (by_price[p], p)))
         return int(row_legal.price_range[k, 0])
 
-    def _verify(self, sg, row: _Row, stats: dict) -> Optional[dict]:
+    def _run_lockstep(self, searches: list) -> None:
+        """Run ``searches`` (``TreeSearch`` es of one game) to completion in lockstep: each round sends every tree's
+        leaves in one request per network. A round at a time under the search lock (``Advisor.background_turn``), so
+        an interactive search waits at most one round."""
+        from rl18xx.agent.alphazero.lockstep import LockstepSearcher
+
+        searcher = LockstepSearcher({"main": self.system.evaluator(self.advisor._lock)})
+        pending = [s for s in searches if s is not None and not s.done]
+        while pending:
+            self._check()
+            with self.advisor.background_turn():
+                searcher.round(pending)
+            pending = [s for s in pending if not s.done]
+
+    def _start(self, raw, readouts: int) -> tuple:
+        """``(GenericSearchPlayer, TreeSearch or None)`` of a ``readouts`` search from ``raw``."""
+        from rl18xx.agent.alphazero.generic_search import GenericSearchPlayer
+
+        player = GenericSearchPlayer(self.system.search_config(len(raw.players), readouts))
+        player.reset(raw.pickle_clone())
+        return player, player.start_search(readouts=int(readouts), key="main")
+
+    def _verify_many(self, sg, rows: list, stats: dict) -> None:
+        """The verifying searches of ``rows`` (``row.search``: the played move against the search's most visited
+        move, as the 1830 analysis's ``_verify``), run in lockstep; then, in lockstep too, the searches of the played
+        moves' children where the root search hardly visited the played move or chose another price."""
         import math
 
-        with self.advisor.background_turn():
-            player = self._search(row.state, self.system.verify_readouts)
-        if player is None:
-            return None
-        tree = player.tree
-        st = tree.root_target_stats()
-        legal = [int(i) for i in st["legal"]]
-        n = np.asarray(st["child_n"], dtype=np.float64)
-        q = np.asarray(st["child_q"], dtype=np.float64)
-        var = np.asarray(st["child_q_var"], dtype=np.float64)
-        if not legal or n.sum() <= 0:
-            return None
-        b = int(np.argmax(n))
-        best_index = legal[b]
-        best_price = self._search_price(player, row.legal, row.state, best_index)
-        best_q = float(q[b])
-        played_index = int(row.legal.indices[row.row])
-        open_price = self.system.play.open_price(row.legal, row.row)
-        played_q, played_n, se, child_readouts = None, 0.0, None, 0
-        if played_index in legal:
-            j = legal.index(played_index)
-            played_n = float(n[j])
-            if played_index == best_index and (not open_price or row.played_price == best_price):
-                played_q, se = best_q, 0.0
-            elif not open_price and played_n >= max(8.0, 0.1 * self.system.verify_readouts) and not math.isnan(q[j]):
-                played_q = float(q[j])
-                se = float(math.sqrt(var[j] / max(1.0, n[j]) + var[b] / max(1.0, n[b])))
-        if played_q is None:
-            child_readouts = max(1, self.system.verify_readouts // 2)
-            played_q = self._child_value(row, child_readouts)
+        readouts = self.system.verify_readouts
+        started = [self._start(row.state, readouts) for row in rows]
+        self._run_lockstep([search for _, search in started])
+        pending = []  # (row, root stats) waiting for a child search
+        for row, (player, search) in zip(rows, started):
+            row.search = None
+            if search is None:
+                continue
+            tree = player.tree
+            st = tree.root_target_stats()
+            legal = [int(i) for i in st["legal"]]
+            n = np.asarray(st["child_n"], dtype=np.float64)
+            q = np.asarray(st["child_q"], dtype=np.float64)
+            var = np.asarray(st["child_q_var"], dtype=np.float64)
+            if not legal or n.sum() <= 0:
+                continue
+            b = int(np.argmax(n))
+            root = {
+                "readouts": int(tree.n_at_root()),
+                "best_index": legal[b],
+                "best_price": self._search_price(player, row.legal, row.state, legal[b]),
+                "best_q": float(q[b]),
+                "played_q": None,
+                "played_n": 0.0,
+                "se": None,
+                "child_readouts": 0,
+            }
+            played_index = int(row.legal.indices[row.row])
+            open_price = self.system.play.open_price(row.legal, row.row)
+            if played_index in legal:
+                j = legal.index(played_index)
+                root["played_n"] = float(n[j])
+                if played_index == root["best_index"] and (not open_price or row.played_price == root["best_price"]):
+                    root["played_q"], root["se"] = root["best_q"], 0.0
+                elif not open_price and n[j] >= max(8.0, 0.1 * readouts) and not math.isnan(q[j]):
+                    root["played_q"] = float(q[j])
+                    root["se"] = float(math.sqrt(var[j] / max(1.0, n[j]) + var[b] / max(1.0, n[b])))
+            if root["played_q"] is None:
+                root["child_readouts"] = max(1, readouts // 2)
+                pending.append((row, root))
+            else:
+                row.search = self._search_dict(sg, row, root)
+        # The played moves' children.
+        children = []
+        for row, root in pending:
+            child = row.state.pickle_clone()
+            self.system.play.apply(child, row.legal, row.row, row.played_price)
+            self._play_forced(child)
             stats["child_searches"] += 1
-            if played_q is None:
-                return None
-        loss = max(0.0, best_q - played_q)
+            if child.finished:
+                r = child.result()
+                shares = _shares([float(r.get(self._base + s, 0.0)) for s in range(1, len(r) + 1)])
+                root["played_q"] = float(shares[row.seat - 1])
+                children.append((row, root, None, None, child))
+            else:
+                player, search = self._start(child, root["child_readouts"])
+                children.append((row, root, player, search, child))
+        self._run_lockstep([search for _, _, _, search, _ in children])
+        for row, root, player, search, child in children:
+            if root["played_q"] is None:
+                if search is None:  # a forced position after all: the critic's value
+                    shares, _ = self._infer(lambda: self._critic_values([child], len(child.players), self._base), True)
+                    root["played_q"] = float(shares[0][row.seat - 1])
+                else:
+                    visits = float(player.tree.n_at_root())
+                    if visits <= 0:
+                        continue
+                    q = [float(x) for x in player.tree.root_q_vector()]
+                    root["played_q"] = q[row.seat - 1] * (1.0 + visits) / visits
+            row.search = self._search_dict(sg, row, root)
+
+    def _search_dict(self, sg, row: _Row, root: dict) -> dict:
+        best_index, best_price = root["best_index"], root["best_price"]
         ctx = TitledContext.from_game(row.state, self.title, sg.base, sg.names, row.legal.wires)
-        best_k = [int(i) for i in row.legal.indices].index(best_index) if best_index in row.legal.indices else None
+        rows = [int(i) for i in row.legal.indices]
+        best_k = rows.index(best_index) if best_index in rows else None
         best_action = self._action_at(row.state, row.legal, best_k, best_price) if best_k is not None else None
         return {
-            "readouts": int(tree.n_at_root()),
-            "played_q": _r(played_q),
-            "best_q": _r(best_q),
-            "loss": loss,
-            "loss_se": _r(se),
-            "played_visits": int(played_n),
-            "child_readouts": child_readouts,
+            "readouts": root["readouts"],
+            "played_q": _r(root["played_q"]),
+            "best_q": _r(root["best_q"]),
+            "loss": max(0.0, root["best_q"] - root["played_q"]),
+            "loss_se": _r(root["se"]),
+            "played_visits": int(root["played_n"]),
+            "child_readouts": root["child_readouts"],
             "best": {
                 "description": describe_titled(best_action, ctx, best_price) if best_action else f"move {best_index}",
                 "action": sg.site_action(best_action) if best_action else None,
@@ -999,26 +1071,6 @@ class TitledAnalyser:
                 "price": best_price,
             },
         }
-
-    def _child_value(self, row: _Row, readouts: int) -> Optional[float]:
-        """The mover's share after the played move at its played price, by a search of its child."""
-        child = row.state.pickle_clone()
-        self.system.play.apply(child, row.legal, row.row, row.played_price)
-        self._play_forced(child)
-        seat = row.seat
-        if child.finished:
-            r = child.result()
-            return float(_shares([float(r.get(self._base + s, 0.0)) for s in range(1, len(r) + 1)])[seat - 1])
-        with self.advisor.background_turn():
-            player = self._search(child, readouts)
-        if player is None:  # a forced position after all: value it with the critic
-            shares, _ = self._infer(lambda: self._critic_values([child], len(child.players), self._base), True)
-            return float(shares[0][seat - 1])
-        visits = float(player.tree.n_at_root())
-        if visits <= 0:
-            return None
-        q = [float(x) for x in player.tree.root_q_vector()]
-        return q[seat - 1] * (1.0 + visits) / visits
 
     def _action_at(self, raw, legal, k: int, price) -> Optional[dict]:
         probe = raw.pickle_clone()
