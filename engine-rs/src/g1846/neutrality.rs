@@ -213,29 +213,30 @@ const MAX_MOVES_1846_FULL: usize = 3000;
 
 /// The full-game walks: the same 18 cases (seeds + 1000) through every round to the game's end (or 3,000 moves):
 /// every position's sorted move dicts and price ranges, the move chosen (a ranged move at its low end) and the end
-/// state. Pinned at the operating round's stage of the 1846 port (branch port/g1846).
+/// state. Pinned at the operating round's stage of the 1846 port (branch port/g1846); re-pinned (intended) when the
+/// presidents' BuyTrain sales were cut to the printed rules' emergency sales (fix round 1, port log §12.38).
 #[rustfmt::skip]
 const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
     use Pick::*;
     &[
-        (3, 2846, 0, false, Busy, 0x78d0bbfd0f299b56), // 124 moves, ends in Operating
+        (3, 2846, 0, false, Busy, 0x01a8bbba118bfe4a), // 166 moves, ends in Stock
         (3, 2847, 0, true, Uniform, 0xf6cb54adb0196daa), // 154 moves, ends in Stock
         (3, 2848, 1, false, Busy, 0x9b3176185d779e9d), // 333 moves, ends in Stock
-        (3, 2849, 1, true, Uniform, 0x19b1adcf8eaf7ef5), // 590 moves, ends in Operating
-        (3, 2850, 2, false, Busy, 0x9731fe184f696056), // 328 moves, ends in Operating
-        (3, 2851, 2, true, Uniform, 0x04c14a8c2fd252cb), // 299 moves, ends in Operating
-        (4, 2852, 0, false, Busy, 0xb11bffa98392042a), // 351 moves, ends in Operating
-        (4, 2853, 0, true, Uniform, 0x8e45bca0970ac0aa), // 376 moves, ends in Operating
-        (4, 2854, 1, false, Busy, 0x3aa98a090c349972), // 169 moves, ends in Stock
-        (4, 2855, 1, true, Uniform, 0x8b195f584101a56e), // 587 moves, ends in Operating
-        (4, 2856, 2, false, Busy, 0x5451318e2d781e9a), // 282 moves, ends in Stock
-        (4, 2857, 2, true, Uniform, 0x39a334aff2ff5468), // 220 moves, ends in Stock
-        (5, 2858, 0, false, Busy, 0x8fe6b14ce090aa8f), // 490 moves, ends in Operating
-        (5, 2859, 0, true, Uniform, 0xb32a4ca1a684cacc), // 454 moves, ends in Operating
-        (5, 2860, 1, false, Busy, 0xb1147afb1d7c57ac), // 511 moves, ends in Operating
-        (5, 2861, 1, true, Uniform, 0x07a90745333436db), // 609 moves, ends in Operating
-        (5, 2862, 2, false, Busy, 0xc1d1f56cc199c763), // 593 moves, ends in Operating
-        (5, 2863, 2, true, Uniform, 0x489966f47ae86065), // 745 moves, ends in Operating
+        (3, 2849, 1, true, Uniform, 0xbdd9e6a80d47b53d), // 339 moves, ends in Operating
+        (3, 2850, 2, false, Busy, 0xe8ac74128430fb9a), // 328 moves, ends in Operating
+        (3, 2851, 2, true, Uniform, 0x91c8d723ccfb74d5), // 316 moves, ends in Stock
+        (4, 2852, 0, false, Busy, 0x5f1c3114a500c0ae), // 398 moves, ends in Stock
+        (4, 2853, 0, true, Uniform, 0xd48ddf3196573fd7), // 414 moves, ends in Operating
+        (4, 2854, 1, false, Busy, 0xc97b2bdfcf62dafb), // 545 moves, ends in Operating
+        (4, 2855, 1, true, Uniform, 0xe15dd35c555fcdfd), // 851 moves, ends in Operating
+        (4, 2856, 2, false, Busy, 0x24a808cdc704a3be), // 355 moves, ends in Operating
+        (4, 2857, 2, true, Uniform, 0x1bdc434af90153c9), // 387 moves, ends in Operating
+        (5, 2858, 0, false, Busy, 0x83c56fd5b9f9232c), // 439 moves, ends in Operating
+        (5, 2859, 0, true, Uniform, 0x2629630ce893f435), // 368 moves, ends in Stock
+        (5, 2860, 1, false, Busy, 0x1f4e41bbd164e7d0), // 639 moves, ends in Operating
+        (5, 2861, 1, true, Uniform, 0x3dcde3afe9e7c34e), // 658 moves, ends in Operating
+        (5, 2862, 2, false, Busy, 0x6c372da34a5cfead), // 562 moves, ends in Operating
+        (5, 2863, 2, true, Uniform, 0xd3c1549cd13aeadf), // 445 moves, ends in Stock
     ]
 };
 

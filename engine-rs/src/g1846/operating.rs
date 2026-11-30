@@ -334,6 +334,29 @@ impl BaseGame {
         true
     }
 
+    /// Ruby's dead end after an emergency sale or issue
+    /// ([`Self::g1846_ebuy_stuck`]), recorded after the action that leads to
+    /// it (the engine then lifts the variant rule).
+    pub(crate) fn g1846_or_flag_ebuy_stuck(&mut self) {
+        if self.finished || self.r46().kind != RoundKind::Operating || self.g46().ruby_dead_end.is_some() {
+            return;
+        }
+        let Some(bi) = self.g1846_active_step_fresh() else { return };
+        if self.r46().steps[bi] != Step::BuyTrain {
+            return;
+        }
+        let Some(e) = self.g1846_or_entity() else { return };
+        if !self.g1846_ebuy_stuck(&e) {
+            return;
+        }
+        let what = format!(
+            "move {}: after the emergency sale Ruby's variant rule (must_spend) leaves {e} no train to buy, no \
+             bankruptcy and no pass; the printed rules let it buy a depot train its money reaches",
+            self.move_number + 1
+        );
+        self.g46m().ruby_dead_end.get_or_insert(what);
+    }
+
     /// `next_entity!` (Round::Operating).
     pub(crate) fn g1846_or_next_entity(&mut self) {
         if self.g1846_or_advance() {

@@ -139,7 +139,9 @@ impl BaseGame {
                             let corps = self.g46().corporations.clone();
                             for c in corps {
                                 for b in self.g1846_bundles_for_corporation(&me, &c) {
-                                    if self.g1846_ebuy_can_sell(*pid, &b) {
+                                    // Ruby's check, and the printed rules' (an
+                                    // emergency, only the shares needed)
+                                    if self.g1846_ebuy_can_sell(*pid, &b) && self.g1846_ebuy_sale_printed(*pid, &b) {
                                         out.push(self.g1846_share_move(&eid, &b, true));
                                     }
                                 }

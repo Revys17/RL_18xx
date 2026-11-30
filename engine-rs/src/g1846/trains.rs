@@ -345,9 +345,59 @@ impl BaseGame {
         out
     }
 
-    /// G1846 BuyTrain#buyable_train_variants (Train#train_variant_helper,
-    /// then the variant rules): the variant names allowed.
+    /// The variant names allowed: G1846 BuyTrain#buyable_train_variants
+    /// ([`Self::g1846_ruby_train_variants`]), except in Ruby's dead end after
+    /// an emergency sale or issue ([`Self::g1846_ebuy_stuck`]), where the
+    /// printed rules let the corporation buy a depot train its money reaches:
+    /// the `must_spend` rule is lifted.
     pub(crate) fn g1846_buyable_train_variants(&self, t: &Train, owner: &Option<String>, corp: &str) -> Vec<&'static str> {
+        let v = self.g1846_ruby_train_variants(t, owner, corp, true);
+        if !v.is_empty() || owner.is_some() || !self.g1846_ebuy_stuck(corp) {
+            return v;
+        }
+        self.g1846_ruby_train_variants(t, owner, corp, false)
+    }
+
+    /// Ruby's dead end after a president's emergency sale (or an emergency
+    /// issue): the corporation must buy a train, Ruby's `must_spend`
+    /// (`buyable_train_variants`: the cash before the last share raised,
+    /// plus one) leaves no variant of any buyable train, and the money
+    /// reaches one (so `bankrupt` is refused: "Cannot go bankrupt"), and no
+    /// pass is allowed. Two ways in, both Ruby-accepted sales: a partial
+    /// president's certificate when the cash already sufficed
+    /// (`selling_minimum_shares?` reads `bundle.price - min(share price)`,
+    /// negative for it), and a whole 20% president's certificate
+    /// (`@last_share_sold_price` credits one share's price for a sale that
+    /// raised two). The printed rules: the corporation buys a train.
+    pub(crate) fn g1846_ebuy_stuck(&self, corp: &str) -> bool {
+        let o = self.or46();
+        if o.last_share_sold_price.is_none() && o.last_share_issued_price.is_none() {
+            return false;
+        }
+        if !self.g1846_must_buy_train(corp) {
+            return false;
+        }
+        let trains = self.g1846_buyable_trains(corp);
+        if trains.iter().any(|(ow, t)| !self.g1846_ruby_train_variants(t, ow, corp, true).is_empty()) {
+            return false;
+        }
+        let pres_cash = if self.g1846_president_may_contribute(corp) {
+            self.g1846_corp_owner(corp).player_id().map_or(0, |p| self.g1846_player_cash(p))
+        } else {
+            0
+        };
+        let money = self.corporations[self.g1846_ci(corp)].cash + pres_cash;
+        trains.iter().any(|(ow, t)| {
+            ow.is_none() && self.g1846_ruby_train_variants(t, ow, corp, false).iter().any(|v| {
+                self.g1846_train_variants(t).iter().find(|x| x.0 == *v).map_or(false, |x| x.1 <= money)
+            })
+        })
+    }
+
+    /// G1846 BuyTrain#buyable_train_variants (Train#train_variant_helper,
+    /// then the variant rules): the variant names Ruby allows (with
+    /// `must_spend` = false, all but the `must_spend` rule).
+    fn g1846_ruby_train_variants(&self, t: &Train, owner: &Option<String>, corp: &str, must_spend: bool) -> Vec<&'static str> {
         if self.g1846_buyable_trains(corp).is_empty() {
             return Vec::new();
         }
@@ -372,7 +422,7 @@ impl BaseGame {
             return vec![min.0];
         }
         let o = self.or46();
-        if let Some(raised) = o.last_share_sold_price.or(o.last_share_issued_price) {
+        if let Some(raised) = o.last_share_sold_price.or(o.last_share_issued_price).filter(|_| must_spend) {
             let mut must_spend = cash - raised + 1;
             if o.last_share_sold_price.is_some() {
                 must_spend += self.g1846_corp_owner(corp).player_id().map_or(0, |p| self.g1846_player_cash(p));
@@ -564,6 +614,29 @@ impl BaseGame {
             self.or46m().corporations_sold.push(corp.to_string());
         }
         Ok(())
+    }
+
+    /// Whether the printed rules allow a president's sale in BuyTrain (the
+    /// generator offers only these; replay takes every sale Ruby takes): an
+    /// emergency — the operating corporation must buy a train, and its and
+    /// the president's cash fall short of the dearest depot train (Ruby's
+    /// `needed_cash`) — and only the shares needed: the bundle less one
+    /// share would not do. Ruby's check (`can_sell?`, which the sale must
+    /// pass too) also takes a sale while the corporation holds trains
+    /// (G1846's `actions` gives the president `sell_shares` whenever the
+    /// corporation cannot issue), a partial president's certificate when
+    /// nothing is needed (`selling_minimum_shares?` reads `bundle.price -
+    /// min(share price)`, negative for it), and a whole 20% president's
+    /// certificate when its 10% part would do — the last two leave Ruby with
+    /// no train to buy ([`Self::g1846_ebuy_stuck`]).
+    pub(crate) fn g1846_ebuy_sale_printed(&self, pid: u32, b: &Bundle) -> bool {
+        let Some(op) = self.g1846_or_entity() else { return false };
+        if !self.g1846_must_buy_train(&op) {
+            return false;
+        }
+        let money = self.g1846_player_cash(pid) + self.corporations[self.g1846_ci(&op)].cash;
+        let need = self.g1846_max_depot_price() - money;
+        need > 0 && self.g1846_bundle_price_b(b) - self.g1846_bundle_price_per_share(b) < need
     }
 
     /// `ShareBundle#price_per_share`.

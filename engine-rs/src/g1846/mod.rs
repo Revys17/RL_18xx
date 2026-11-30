@@ -997,6 +997,9 @@ impl BaseGame {
         while self.g1846_or_settle_stale_memo() {
             self.g1846_transition_loop(trigger.clone())?;
         }
+        // Ruby's dead end after an emergency sale (recorded; the variant rule
+        // lifted in g1846_buyable_train_variants)
+        self.g1846_or_flag_ebuy_stuck();
         Ok(())
     }
 
