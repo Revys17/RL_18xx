@@ -406,6 +406,11 @@ pub struct G1846State {
     /// what happened, at which move.
     #[serde(default)]
     pub ruby_dead_end: Option<String>,
+    /// How many times the engine has gone on by the printed rules where Ruby
+    /// stops (each case counted, the first kept in `ruby_dead_end`): the
+    /// generator holds back a sale after which this count grows.
+    #[serde(default)]
+    pub ruby_dead_ends: u32,
     /// The abilities' run-time state (`abil.rs`), by "owner#index".
     #[serde(default)]
     pub abil: BTreeMap<String, abil::AbilRt>,
@@ -465,6 +470,13 @@ impl BaseGame {
     }
     pub(crate) fn g46m(&mut self) -> &mut G1846State {
         self.g1846.as_deref_mut().expect("1846-family game")
+    }
+    /// Record a Ruby dead end where the engine goes on by the printed rules:
+    /// the first one's words are kept (`ruby_dead_end`), each one counted.
+    pub(crate) fn g1846_record_ruby_dead_end(&mut self, what: String) {
+        let g = self.g46m();
+        g.ruby_dead_ends += 1;
+        g.ruby_dead_end.get_or_insert(what);
     }
     pub(crate) fn r46(&self) -> &RoundSt {
         &self.g46().round
@@ -762,6 +774,7 @@ impl BaseGame {
             game_end_reason: None,
             final_turn: None,
             ruby_dead_end: None,
+            ruby_dead_ends: 0,
             abil: BTreeMap::new(),
             corp_companies: BTreeMap::new(),
             hex_assign: BTreeMap::new(),

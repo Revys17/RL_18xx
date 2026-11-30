@@ -63,6 +63,10 @@ pub struct OperSt {
     pub last_share_sold_price: Option<i32>,
     pub last_share_issued_price: Option<i32>,
     pub corporations_sold: Vec<String>,
+    /// The emergency-sale dead end was recorded this turn
+    /// (`g1846_or_flag_ebuy_stuck`: once a turn; not Ruby's).
+    #[serde(default)]
+    pub ebuy_stuck_recorded: bool,
     // -- SpecialTrack --
     /// `@company` (a company in the middle of its paired lays).
     pub st_company: Option<String>,
@@ -169,6 +173,7 @@ impl BaseGame {
         o.last_share_sold_price = None;
         o.last_share_issued_price = None;
         o.corporations_sold.clear();
+        o.ebuy_stuck_recorded = false;
     }
 
     /// Round::Operating#setup with G1846's `after_setup`: the privates pay,
@@ -282,7 +287,7 @@ impl BaseGame {
              no move; the round ended by the printed rules",
             self.move_number + 1
         );
-        self.g46m().ruby_dead_end.get_or_insert(what);
+        self.g1846_record_ruby_dead_end(what);
         let n = self.r46().steps.len();
         for i in 0..n {
             self.r46m().passed[i] = true;
@@ -327,7 +332,7 @@ impl BaseGame {
             r.entity_index + 1,
             r.entities.len()
         );
-        self.g46m().ruby_dead_end.get_or_insert(what);
+        self.g1846_record_ruby_dead_end(what);
         self.g1846_clear_cache();
         self.g1846_or_next_entity();
         let _ = self.g1846_or_finished_mut();
@@ -338,7 +343,7 @@ impl BaseGame {
     /// ([`Self::g1846_ebuy_stuck`]), recorded after the action that leads to
     /// it (the engine then lifts the variant rule).
     pub(crate) fn g1846_or_flag_ebuy_stuck(&mut self) {
-        if self.finished || self.r46().kind != RoundKind::Operating || self.g46().ruby_dead_end.is_some() {
+        if self.finished || self.r46().kind != RoundKind::Operating || self.or46().ebuy_stuck_recorded {
             return;
         }
         let Some(bi) = self.g1846_active_step_fresh() else { return };
@@ -355,7 +360,8 @@ impl BaseGame {
              money reaches",
             self.move_number + 1
         );
-        self.g46m().ruby_dead_end.get_or_insert(what);
+        self.or46m().ebuy_stuck_recorded = true;
+        self.g1846_record_ruby_dead_end(what);
     }
 
     /// `next_entity!` (Round::Operating).
@@ -425,7 +431,7 @@ impl BaseGame {
                                  printed rules (nothing earned, the withhold done by the Dividend's skip)",
                                 self.move_number + 1
                             );
-                            self.g46m().ruby_dead_end.get_or_insert(what);
+                            self.g1846_record_ruby_dead_end(what);
                         } else {
                             self.g1846_round_process(&a)?;
                         }

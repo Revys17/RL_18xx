@@ -474,7 +474,7 @@ impl BaseGame {
                  the turn passed on by the printed rules",
                 self.move_number + 1
             );
-            self.g46m().ruby_dead_end.get_or_insert(what);
+            self.g1846_record_ruby_dead_end(what);
             self.g1846_clear_cache();
             self.g1846_stock_next_entity();
         }

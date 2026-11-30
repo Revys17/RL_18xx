@@ -124,8 +124,9 @@ fn g1846_policies_agree_before_the_operating_round() {
 }
 
 /// The generator's moves are exactly the engine's: every buy and sell it
-/// leaves out is one the engine refuses (the sales of every bundle, and a buy
-/// of every certificate of every holder, are tried on clones).
+/// leaves out is one the engine refuses or a sale it holds back (into a Ruby
+/// dead end; the sales of every bundle, and a buy of every certificate of
+/// every holder, are tried on clones).
 #[test]
 fn g1846_generator_is_complete_on_shares() {
     for seed in 0..6u64 {
@@ -144,7 +145,12 @@ fn g1846_generator_is_complete_on_shares() {
                         let m = g.g1846_share_move(&pid.to_string(), &b, true);
                         let mut cl = g.clone_for_search_without_log();
                         let ok = cl.g1846_apply_move(&m).is_ok();
-                        assert_eq!(ok, wires.contains(&g.g1846_move_wire(&m).to_string()), "sell {b:?}");
+                        let offered = wires.contains(&g.g1846_move_wire(&m).to_string());
+                        // (a sale into a Ruby dead end is held back while
+                        // another move is left)
+                        if !ok || !g.g1846_held_back(&m) {
+                            assert_eq!(ok, offered, "sell {b:?}");
+                        }
                     }
                     // a buy: some offered buy of the same corporation and
                     // holder applies exactly when any certificate's does

@@ -28,6 +28,14 @@
 //! fail: forcing needs the next player's picks above $320 of their $400 for
 //! the minors' floors, which leaves the chooser able to pay.)
 //!
+//! **Sales into Ruby's dead ends** (docs/RUST_PORT_1817_1871_1846.md
+//! §12.41): a sale after which the engine records a Ruby dead end (it goes
+//! on by the printed rules where Ruby's game stops: the stock round's close
+//! cell, the operating round's stale memoized step or closed last operator,
+//! the emergency sale's `must_spend`), or an emergency sale after which
+//! Ruby leaves the corporation no way on, is held back: offered only where
+//! no other move is left. Replay takes every such sale Ruby takes.
+//!
 //! **The cross-player policy** (`GameTitle::generator_cross_player`,
 //! RESTRICTED by default, `policy="rules"` for Ruby's set) is taken and kept
 //! for the operating round, which has the cross-player choices (trains from
@@ -174,19 +182,21 @@ impl BaseGame {
         // the same move twice (an entity's step and its company's) once
         let mut seen: Vec<String> = Vec::new();
         let mut out = Vec::new();
-        let mut dead_end_sales = Vec::new();
+        let mut held_back = Vec::new();
         for m in cands {
             let key = format!("{}|{:?}", self.g1846_move_wire(&m), m.price.map(|r| (r.lo, r.hi)));
             if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
-            if self.g1846_move_applies(&m) && self.g1846_pair_completes(&m, policy) {
-                if self.g1846_sale_dead_ends(&m) {
-                    dead_end_sales.push(m);
-                } else {
-                    out.push(m);
-                }
+            let Some(dead_end) = self.g1846_move_check(&m) else { continue };
+            if !self.g1846_pair_completes(&m, policy) {
+                continue;
+            }
+            if dead_end {
+                held_back.push(m);
+            } else {
+                out.push(m);
             }
         }
         if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
@@ -199,33 +209,69 @@ impl BaseGame {
             return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
         if out.is_empty() {
-            // (only such sales are left: they lead to the dead end, where the
-            // engine goes on by the printed rules)
-            out = dead_end_sales;
+            // (only sales into a Ruby dead end are left: the engine goes on
+            // by the printed rules there)
+            out = held_back;
         }
         out
     }
 
-    /// A president's emergency sale after which Ruby's rules leave the
-    /// corporation no way on ([`BaseGame::g1846_ebuy_way_on`]; the dead end
-    /// is [`BaseGame::g1846_ebuy_stuck`]: e.g. a sale toward the dearest depot
-    /// train that cannot reach it, after which the cheaper train the money
-    /// did reach is below `must_spend`). The printed rules allow a sale to
-    /// buy a train; the generator offers such a sale only where nothing else
-    /// is left.
-    fn g1846_sale_dead_ends(&self, m: &Move) -> bool {
+    /// Whether the move applies (a ranged move at both ends: `None` if
+    /// not), and whether it is a sale the generator holds back
+    /// ([`Self::g1846_sale_dead_ends`]).
+    fn g1846_move_check(&self, m: &Move) -> Option<bool> {
+        let ends: Vec<Move> = match m.price {
+            Some(r) if r.hi != r.lo => vec![m.with_price(r.lo), m.with_price(r.hi)],
+            _ => vec![m.clone()],
+        };
+        let mut dead_end = false;
+        for e in &ends {
+            let mut g = self.clone_for_search_without_log();
+            if g.g1846_apply_move(e).is_err() {
+                return None;
+            }
+            if matches!(e.action, Action::SellShares { .. }) && self.g1846_sale_dead_ends(e, &g) {
+                dead_end = true;
+            }
+        }
+        Some(dead_end)
+    }
+
+    /// Whether the generator holds the move back (it applies and is a sale
+    /// into a Ruby dead end): offered only where no other move is left.
+    #[cfg(test)]
+    pub(crate) fn g1846_held_back(&self, m: &Move) -> bool {
+        self.g1846_move_check(m) == Some(true)
+    }
+
+    /// A sale (`after` is the state it leaves) that takes Ruby where it
+    /// cannot go on, which the generator offers only where nothing else is
+    /// left (the engine then goes on by the printed rules; the port log
+    /// lists each dead end):
+    /// - a sale after which the engine records a Ruby dead end
+    ///   (`ruby_dead_ends` grows): in the stock round the close cell's
+    ///   (a corporation sold into `0c` while its seller and the next player
+    ///   have nothing left to do, so Ruby's round has no active step); in
+    ///   the operating round the president's $10 sale that closes another
+    ///   corporation into Ruby's stale memoized step or its closed last
+    ///   operator, and the emergency sale into Ruby's `must_spend` dead end
+    ///   ([`BaseGame::g1846_ebuy_stuck`]). The printed rules allow such a
+    ///   sale; Ruby's game stops there;
+    /// - a president's emergency sale after which Ruby's rules leave the
+    ///   corporation no way on, one further sale looked at
+    ///   ([`BaseGame::g1846_ebuy_way_on`]).
+    fn g1846_sale_dead_ends(&self, m: &Move, after: &BaseGame) -> bool {
+        if after.g46().ruby_dead_ends > self.g46().ruby_dead_ends {
+            return true;
+        }
         let Action::SellShares { entity_id, .. } = &m.action else { return false };
         if self.r46().kind != RoundKind::Operating || !matches!(self.g1846_entity(entity_id), Ent::Player(_)) {
             return false;
         }
         let Some(op) = self.g1846_or_entity() else { return false };
-        let mut g = self.clone_for_search_without_log();
-        if g.g1846_apply_move(m).is_err() {
-            return false;
-        }
         // (one further sale looked at: a sale whose every continuation is a
         // sale into the dead end is one too)
-        g.g1846_or_entity().as_deref() == Some(op.as_str()) && g.g1846_must_buy_train(&op) && !g.g1846_ebuy_way_on(&op, 1)
+        after.g1846_or_entity().as_deref() == Some(op.as_str()) && after.g1846_must_buy_train(&op) && !after.g1846_ebuy_way_on(&op, 1)
     }
 
     /// A company's first lay of a pair (`must_lay_together`: MC, O&I,
@@ -259,18 +305,6 @@ impl BaseGame {
             _ => {}
         }
         self.g1846_process_action(&m.action)
-    }
-
-    /// The move applies to a clone (a ranged move at both ends).
-    fn g1846_move_applies(&self, m: &Move) -> bool {
-        let ends: Vec<Move> = match m.price {
-            Some(r) if r.hi != r.lo => vec![m.with_price(r.lo), m.with_price(r.hi)],
-            _ => vec![m.clone()],
-        };
-        ends.iter().all(|e| {
-            let mut g = self.clone_for_search_without_log();
-            g.g1846_apply_move(e).is_ok()
-        })
     }
 
     /// The price of a player's picks so far (DraftDistribution's
