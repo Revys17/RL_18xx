@@ -19,12 +19,14 @@
 //! `bundles_for_corporation` order here (Opal's stable sort, which made the
 //! records); the corpus checks it (the port log).
 
+use std::collections::HashMap;
+
 use crate::actions::{Action, GameError};
 use crate::entities::{EntityId, Train};
 use crate::game::BaseGame;
 
 use super::corp::Bundle;
-use super::{err, Ent};
+use super::{err, Ent, Step};
 
 /// A train's Ruby `sym` (the id's name part: "4-2" → "4", also for a 3/5).
 pub(crate) fn train_sym(t: &Train) -> String {
@@ -379,7 +381,7 @@ impl BaseGame {
         if o.last_share_sold_price.is_none() && o.last_share_issued_price.is_none() {
             return false;
         }
-        if !self.g1846_must_buy_train(corp) || self.g1846_ebuy_way_on(corp, 0) {
+        if !self.g1846_must_buy_train(corp) || self.g1846_ebuy_way_on(corp) {
             return false;
         }
         let bp = self.g1846_train_buying_power(corp) + self.g1846_ebuy_pres_cash(corp);
@@ -392,10 +394,25 @@ impl BaseGame {
     /// BuyTrain) a way on: a buyable train its money reaches (a depot
     /// variant within its buying power and the president's contribution;
     /// another corporation's train at $1 .. buying power), an emergency
-    /// issue, the bankruptcy, or a further sale by the president — `depth`
-    /// sales deep, a further sale (Ruby's and the printed rules') counts only
-    /// if it leads to a way on itself; at depth 0 any sale Ruby takes counts.
-    pub(crate) fn g1846_ebuy_way_on(&self, corp: &str, depth: u32) -> bool {
+    /// issue, the bankruptcy, or any further sale Ruby takes by the
+    /// president. [`Self::g1846_ebuy_stuck`] is its negation (Ruby's dead
+    /// end); the generator's question, any number of sales deep, is
+    /// [`Self::g1846_ebuy_way_on_full`].
+    pub(crate) fn g1846_ebuy_way_on(&self, corp: &str) -> bool {
+        if self.g1846_ebuy_way_on_now(corp) {
+            return true;
+        }
+        let Some(p) = self.g1846_corp_owner(corp).player_id() else { return false };
+        let me = EntityId::player(p);
+        self.g46()
+            .corporations
+            .iter()
+            .any(|c| self.g1846_bundles_for_corporation(&me, c).iter().any(|b| self.g1846_ebuy_can_sell(p, b)))
+    }
+
+    /// The ways on that are not a sale: a buyable train the money reaches
+    /// (Ruby's variant rules), an emergency issue, the bankruptcy.
+    pub(crate) fn g1846_ebuy_way_on_now(&self, corp: &str) -> bool {
         let bp = self.g1846_train_buying_power(corp);
         let money = bp + self.g1846_ebuy_pres_cash(corp);
         for (ow, t) in self.g1846_buyable_trains(corp) {
@@ -411,33 +428,90 @@ impl BaseGame {
         if self.g1846_can_issue(corp) {
             return true;
         }
-        let Some(p) = self.g1846_corp_owner(corp).player_id() else { return false };
-        if self.g1846_can_go_bankrupt(p, corp) {
+        match self.g1846_corp_owner(corp).player_id() {
+            Some(p) => self.g1846_can_go_bankrupt(p, corp),
+            None => false,
+        }
+    }
+
+    /// The corporation is in an emergency: it operates, BuyTrain blocks and
+    /// it must buy a train.
+    pub(crate) fn g1846_ebuy_pending(&self, corp: &str) -> bool {
+        self.g1846_or_entity().as_deref() == Some(corp)
+            && self.g1846_active_step_fresh().map_or(false, |i| self.r46().steps[i] == Step::BuyTrain)
+            && self.g1846_must_buy_train(corp)
+    }
+
+    /// The generator's question for a corporation in an emergency
+    /// ([`Self::g1846_ebuy_pending`]): whether its walk has a way on that no
+    /// Ruby dead end ends — a way on that is not a sale
+    /// ([`Self::g1846_ebuy_way_on_now`]), or a sale the generator offers (by
+    /// Ruby's check and the printed rules': [`Self::g1846_ebuy_can_sell`],
+    /// [`Self::g1846_ebuy_sale_printed`]) after which the engine records no
+    /// dead end and either the emergency is over or there is such a way on
+    /// again, any number of sales deep (each corporation's shares are sold
+    /// once a turn, so the chain ends). `memo` holds the answers by the
+    /// state the sales so far left ([`Self::g1846_ebuy_key`]), for one
+    /// position.
+    pub(crate) fn g1846_ebuy_way_on_full(&self, corp: &str, memo: &mut HashMap<String, bool>) -> bool {
+        if self.g1846_ebuy_way_on_now(corp) {
             return true;
         }
+        let Some(p) = self.g1846_corp_owner(corp).player_id() else { return false };
         let me = EntityId::player(p);
         for c in self.g46().corporations.clone() {
             for b in self.g1846_bundles_for_corporation(&me, &c) {
-                if !self.g1846_ebuy_can_sell(p, &b) {
-                    continue;
-                }
-                if depth == 0 {
-                    return true;
-                }
-                if !self.g1846_ebuy_sale_printed(p, &b) {
+                if !self.g1846_ebuy_can_sell(p, &b) || !self.g1846_ebuy_sale_printed(p, &b) {
                     continue;
                 }
                 let mut g = self.clone_for_search_without_log();
                 let m = self.g1846_share_move(&p.to_string(), &b, true);
-                if g.g1846_apply_move(&m).is_ok()
-                    && g.g1846_or_entity().as_deref() == Some(corp)
-                    && g.g1846_ebuy_way_on(corp, depth - 1)
-                {
+                if g.g1846_apply_move(&m).is_err() || g.g46().ruby_dead_ends > self.g46().ruby_dead_ends {
+                    continue;
+                }
+                if !g.g1846_ebuy_pending(corp) {
+                    return true;
+                }
+                let key = g.g1846_ebuy_key(corp, p);
+                let ok = match memo.get(&key) {
+                    Some(&v) => v,
+                    None => {
+                        let v = g.g1846_ebuy_way_on_full(corp, memo);
+                        memo.insert(key, v);
+                        v
+                    }
+                };
+                if ok {
                     return true;
                 }
             }
         }
         false
+    }
+
+    /// What a chain of the president's sales from one position leaves that
+    /// the rest of the emergency reads: the money (the president's, the
+    /// corporation's), Ruby's `@last_share_sold_price`, the corporations
+    /// sold this turn with their prices and the president's certificates.
+    fn g1846_ebuy_key(&self, corp: &str, pid: u32) -> String {
+        let o = self.or46();
+        let mut sold = o.corporations_sold.clone();
+        sold.sort();
+        let me = EntityId::player(pid);
+        let mut k = format!(
+            "{}|{}|{:?}|{:?}",
+            self.g1846_player_cash(pid),
+            self.corporations[self.g1846_ci(corp)].cash,
+            o.last_share_sold_price,
+            o.last_share_issued_price
+        );
+        for c in &sold {
+            let mut held: Vec<u32> =
+                self.g46().shares.all.iter().filter(|s| &s.corp == c && s.owner == me).map(|s| s.index).collect();
+            held.sort();
+            k.push_str(&format!("|{c}:{:?}:{held:?}", self.g1846_price(c)));
+        }
+        k
     }
 
     /// The president's contribution to a depot train (`president_may_contribute?`).

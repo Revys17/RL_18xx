@@ -45,6 +45,8 @@
 //! involves another player's holdings, so both policies give the same moves
 //! there.
 
+use std::collections::HashMap;
+
 use serde_json::{json, Map, Value};
 
 use crate::actions::Action;
@@ -183,13 +185,14 @@ impl BaseGame {
         let mut seen: Vec<String> = Vec::new();
         let mut out = Vec::new();
         let mut held_back = Vec::new();
+        let mut memo = HashMap::new();
         for m in cands {
             let key = format!("{}|{:?}", self.g1846_move_wire(&m), m.price.map(|r| (r.lo, r.hi)));
             if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
-            let Some(dead_end) = self.g1846_move_check(&m) else { continue };
+            let Some(dead_end) = self.g1846_move_check(&m, &mut memo) else { continue };
             if !self.g1846_pair_completes(&m, policy) {
                 continue;
             }
@@ -219,7 +222,7 @@ impl BaseGame {
     /// Whether the move applies (a ranged move at both ends: `None` if
     /// not), and whether it is a sale the generator holds back
     /// ([`Self::g1846_sale_dead_ends`]).
-    fn g1846_move_check(&self, m: &Move) -> Option<bool> {
+    fn g1846_move_check(&self, m: &Move, memo: &mut HashMap<String, bool>) -> Option<bool> {
         let ends: Vec<Move> = match m.price {
             Some(r) if r.hi != r.lo => vec![m.with_price(r.lo), m.with_price(r.hi)],
             _ => vec![m.clone()],
@@ -230,7 +233,7 @@ impl BaseGame {
             if g.g1846_apply_move(e).is_err() {
                 return None;
             }
-            if matches!(e.action, Action::SellShares { .. }) && self.g1846_sale_dead_ends(e, &g) {
+            if matches!(e.action, Action::SellShares { .. }) && self.g1846_sale_dead_ends(&g, memo) {
                 dead_end = true;
             }
         }
@@ -241,7 +244,7 @@ impl BaseGame {
     /// into a Ruby dead end): offered only where no other move is left.
     #[cfg(test)]
     pub(crate) fn g1846_held_back(&self, m: &Move) -> bool {
-        self.g1846_move_check(m) == Some(true)
+        self.g1846_move_check(m, &mut HashMap::new()) == Some(true)
     }
 
     /// A sale (`after` is the state it leaves) that takes Ruby where it
@@ -254,24 +257,23 @@ impl BaseGame {
     ///   have nothing left to do, so Ruby's round has no active step); in
     ///   the operating round the president's $10 sale that closes another
     ///   corporation into Ruby's stale memoized step or its closed last
-    ///   operator, and the emergency sale into Ruby's `must_spend` dead end
-    ///   ([`BaseGame::g1846_ebuy_stuck`]). The printed rules allow such a
-    ///   sale; Ruby's game stops there;
-    /// - a president's emergency sale after which Ruby's rules leave the
-    ///   corporation no way on, one further sale looked at
-    ///   ([`BaseGame::g1846_ebuy_way_on`]).
-    fn g1846_sale_dead_ends(&self, m: &Move, after: &BaseGame) -> bool {
+    ///   operator, and the emergency sale or issue into Ruby's `must_spend`
+    ///   dead end ([`BaseGame::g1846_ebuy_stuck`]). The printed rules allow
+    ///   such a sale; Ruby's game stops there;
+    /// - an emergency sale or issue (the operating corporation must buy a
+    ///   train in BuyTrain, before and after) after which every way on the
+    ///   generator offers ends in such a dead end, any number of further
+    ///   sales deep ([`BaseGame::g1846_ebuy_way_on_full`]; `memo` is the
+    ///   position's).
+    fn g1846_sale_dead_ends(&self, after: &BaseGame, memo: &mut HashMap<String, bool>) -> bool {
         if after.g46().ruby_dead_ends > self.g46().ruby_dead_ends {
             return true;
         }
-        let Action::SellShares { entity_id, .. } = &m.action else { return false };
-        if self.r46().kind != RoundKind::Operating || !matches!(self.g1846_entity(entity_id), Ent::Player(_)) {
+        if self.r46().kind != RoundKind::Operating {
             return false;
         }
         let Some(op) = self.g1846_or_entity() else { return false };
-        // (one further sale looked at: a sale whose every continuation is a
-        // sale into the dead end is one too)
-        after.g1846_or_entity().as_deref() == Some(op.as_str()) && after.g1846_must_buy_train(&op) && !after.g1846_ebuy_way_on(&op, 1)
+        self.g1846_ebuy_pending(&op) && after.g1846_ebuy_pending(&op) && !after.g1846_ebuy_way_on_full(&op, memo)
     }
 
     /// A company's first lay of a pair (`must_lay_together`: MC, O&I,
