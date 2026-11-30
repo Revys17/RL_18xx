@@ -3452,6 +3452,25 @@ impl BaseGame {
             };
             self.gm().pending_share_price = price;
         }
+        // 1846: a buy / sell action's `share_price` (an issue's or a
+        // redemption's price per share, which Ruby trusts) and whether it
+        // named a `percent` (without one Ruby's bundle is its certificates'
+        // sum); the shared Action keeps neither.
+        if self.g1846.is_some() {
+            let atype = action.action_type();
+            if atype == "buy_shares" || atype == "sell_shares" {
+                let price: Option<i32> = match action_dict.get_item("share_price") {
+                    Ok(Some(v)) if v.is_instance_of::<pyo3::types::PyBool>() => None,
+                    Ok(Some(v)) => v.extract().ok(),
+                    _ => None,
+                };
+                let percent: Option<i32> = match action_dict.get_item("percent") {
+                    Ok(Some(v)) => v.extract().ok(),
+                    _ => None,
+                };
+                self.g1846_set_pending(price, percent);
+            }
+        }
         // Snapshot the input dict (as JSON) before mutating state so failures
         // don't leave a partial entry behind.
         let logged = py_to_json(action_dict.as_any())?;
