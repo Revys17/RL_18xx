@@ -216,29 +216,30 @@ const MAX_MOVES_1846_FULL: usize = 3000;
 /// state. Pinned at the operating round's stage of the 1846 port (branch port/g1846); re-pinned (intended) when the
 /// presidents' BuyTrain sales were cut to the printed rules' emergency sales, and when a company pair's blocking
 /// SpecialTrack began to offer the corporation's other companies' moves (fix round 1, port log §12.38); and when the
-/// generator began to hold back a sale into a recorded Ruby dead end (fix round 2, §12.41: four walks).
+/// generator began to hold back a sale into a recorded Ruby dead end (fix round 2, §12.41: four walks), and a sale of
+/// a receivership corporation's shares, which Ruby's menu lacks (§12.41: twelve walks).
 #[rustfmt::skip]
 const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
     use Pick::*;
     &[
-        (3, 2846, 0, false, Busy, 0x01a8bbba118bfe4a), // 166 moves, ends in Stock
+        (3, 2846, 0, false, Busy, 0xb00c070f4a2dcb54), // 197 moves, ends in Operating
         (3, 2847, 0, true, Uniform, 0xf6cb54adb0196daa), // 154 moves, ends in Stock
         (3, 2848, 1, false, Busy, 0x9b3176185d779e9d), // 333 moves, ends in Stock
-        (3, 2849, 1, true, Uniform, 0xbdd9e6a80d47b53d), // 339 moves, ends in Operating
-        (3, 2850, 2, false, Busy, 0xe8ac74128430fb9a), // 328 moves, ends in Operating
+        (3, 2849, 1, true, Uniform, 0x64e85274e62e46fa), // 222 moves, ends in Operating
+        (3, 2850, 2, false, Busy, 0xf1766c8abcf11fb0), // 223 moves, ends in Operating
         (3, 2851, 2, true, Uniform, 0x91c8d723ccfb74d5), // 316 moves, ends in Stock
-        (4, 2852, 0, false, Busy, 0x5f1c3114a500c0ae), // 398 moves, ends in Stock
-        (4, 2853, 0, true, Uniform, 0xd48ddf3196573fd7), // 414 moves, ends in Operating
+        (4, 2852, 0, false, Busy, 0xee669e69b646efc7), // 511 moves, ends in Operating
+        (4, 2853, 0, true, Uniform, 0x68239025a8c69d73), // 411 moves, ends in Operating
         (4, 2854, 1, false, Busy, 0xe1f69a0f1940cbd9), // 576 moves, ends in Operating
         (4, 2855, 1, true, Uniform, 0xe15dd35c555fcdfd), // 851 moves, ends in Operating
         (4, 2856, 2, false, Busy, 0x24a808cdc704a3be), // 355 moves, ends in Operating
         (4, 2857, 2, true, Uniform, 0xbfda256c93e70139), // 516 moves, ends in Operating
-        (5, 2858, 0, false, Busy, 0x83c56fd5b9f9232c), // 439 moves, ends in Operating
-        (5, 2859, 0, true, Uniform, 0x2629630ce893f435), // 368 moves, ends in Stock
-        (5, 2860, 1, false, Busy, 0xba4c03caf6895710), // 537 moves, ends in Stock
-        (5, 2861, 1, true, Uniform, 0x3dcde3afe9e7c34e), // 658 moves, ends in Operating
-        (5, 2862, 2, false, Busy, 0xb24af856db67362d), // 530 moves, ends in Stock
-        (5, 2863, 2, true, Uniform, 0xd9ddb2dbd1574719), // 445 moves, ends in Stock
+        (5, 2858, 0, false, Busy, 0x4473cc4a638dde78), // 426 moves, ends in Operating
+        (5, 2859, 0, true, Uniform, 0x734ddd7339f2f9a8), // 482 moves, ends in Operating
+        (5, 2860, 1, false, Busy, 0xd63c95975bce1b13), // 707 moves, ends in Stock
+        (5, 2861, 1, true, Uniform, 0xfb126248bd36032c), // 639 moves, ends in Stock
+        (5, 2862, 2, false, Busy, 0xf3eab43fe3bfb1bf), // 583 moves, ends in Operating
+        (5, 2863, 2, true, Uniform, 0x64c0c4d5c1515ffe), // 425 moves, ends in Stock
     ]
 };
 

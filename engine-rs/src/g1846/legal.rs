@@ -28,13 +28,14 @@
 //! fail: forcing needs the next player's picks above $320 of their $400 for
 //! the minors' floors, which leaves the chooser able to pay.)
 //!
-//! **Sales into Ruby's dead ends** (docs/RUST_PORT_1817_1871_1846.md
-//! §12.41): a sale after which the engine records a Ruby dead end (it goes
-//! on by the printed rules where Ruby's game stops: the stock round's close
-//! cell, the operating round's stale memoized step or closed last operator,
-//! the emergency sale's `must_spend`), or an emergency sale after which
-//! Ruby leaves the corporation no way on, is held back: offered only where
-//! no other move is left. Replay takes every such sale Ruby takes.
+//! **Held-back sales** (docs/RUST_PORT_1817_1871_1846.md §12.41): a sale
+//! after which the engine records a Ruby dead end (it goes on by the
+//! printed rules where Ruby's game stops: the stock round's close cell, the
+//! operating round's stale memoized step or closed last operator, the
+//! emergency sale's `must_spend`), an emergency sale after which Ruby
+//! leaves the corporation no way on, and a player's sale of a receivership
+//! corporation's shares (G1846#sellable_bundles lists none) are offered only
+//! where no other move is left. Replay takes every such sale Ruby takes.
 //!
 //! **The cross-player policy** (`GameTitle::generator_cross_player`,
 //! RESTRICTED by default, `policy="rules"` for Ruby's set) is taken and kept
@@ -192,11 +193,11 @@ impl BaseGame {
                 continue;
             }
             seen.push(key);
-            let Some(dead_end) = self.g1846_move_check(&m, &mut memo) else { continue };
+            let Some(held) = self.g1846_move_check(&m, &mut memo) else { continue };
             if !self.g1846_pair_completes(&m, policy) {
                 continue;
             }
-            if dead_end {
+            if held {
                 held_back.push(m);
             } else {
                 out.push(m);
@@ -212,36 +213,52 @@ impl BaseGame {
             return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
         if out.is_empty() {
-            // (only sales into a Ruby dead end are left: the engine goes on
-            // by the printed rules there)
+            // (only the held-back sales are left: off Ruby's menu, or into a
+            // Ruby dead end, where the engine goes on by the printed rules)
             out = held_back;
         }
         out
     }
 
     /// Whether the move applies (a ranged move at both ends: `None` if
-    /// not), and whether it is a sale the generator holds back
-    /// ([`Self::g1846_sale_dead_ends`]).
+    /// not), and whether it is a sale the generator holds back: one off
+    /// Ruby's menu ([`Self::g1846_sale_off_rubys_menu`]) or into a Ruby dead
+    /// end ([`Self::g1846_sale_dead_ends`]).
     fn g1846_move_check(&self, m: &Move, memo: &mut HashMap<String, bool>) -> Option<bool> {
         let ends: Vec<Move> = match m.price {
             Some(r) if r.hi != r.lo => vec![m.with_price(r.lo), m.with_price(r.hi)],
             _ => vec![m.clone()],
         };
-        let mut dead_end = false;
+        let mut held = false;
         for e in &ends {
             let mut g = self.clone_for_search_without_log();
             if g.g1846_apply_move(e).is_err() {
                 return None;
             }
-            if matches!(e.action, Action::SellShares { .. }) && self.g1846_sale_dead_ends(&g, memo) {
-                dead_end = true;
+            if matches!(e.action, Action::SellShares { .. })
+                && (self.g1846_sale_off_rubys_menu(e) || self.g1846_sale_dead_ends(&g, memo))
+            {
+                held = true;
             }
         }
-        Some(dead_end)
+        Some(held)
+    }
+
+    /// A player's sale of a receivership corporation's shares. Ruby's
+    /// `process_sell_shares` takes it (the stock round's `can_sell?`, the
+    /// emergency's), but G1846#sellable_bundles lists none of them — Ruby's
+    /// menu, and the liquidity its emergency counts (`can_go_bankrupt?`,
+    /// the bankruptcy's sales) — so the generator, like Ruby's menu, offers
+    /// one only where no other move is left (a player who must sell and
+    /// holds nothing else). Replay takes it.
+    fn g1846_sale_off_rubys_menu(&self, m: &Move) -> bool {
+        let Action::SellShares { entity_id, corporation_sym, .. } = &m.action else { return false };
+        matches!(self.g1846_entity(entity_id), Ent::Player(_)) && self.g1846_receivership(corporation_sym)
     }
 
     /// Whether the generator holds the move back (it applies and is a sale
-    /// into a Ruby dead end): offered only where no other move is left.
+    /// off Ruby's menu or into a Ruby dead end): offered only where no other
+    /// move is left.
     #[cfg(test)]
     pub(crate) fn g1846_held_back(&self, m: &Move) -> bool {
         self.g1846_move_check(m, &mut HashMap::new()) == Some(true)

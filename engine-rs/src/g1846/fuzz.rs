@@ -207,6 +207,37 @@ fn g1846_generator_offers_the_receivership_buy() {
     assert!(!wires.iter().any(|w| w.contains(&want)), "{wires:?}");
 }
 
+/// A player's sale of a receivership corporation's shares: Ruby's
+/// `process_sell_shares` takes it, but its menu (G1846#sellable_bundles)
+/// lists none, so the generator holds it back while another move is left;
+/// replay takes it.
+#[test]
+fn g1846_generator_holds_back_a_receivership_sale() {
+    use super::stock_tests as st;
+    let mut g = st::new_game(3, 52);
+    st::to_stock_round(&mut g);
+    let corp = st::a_corp(&g);
+    st::give_cash(&mut g, 1, 600);
+    st::give_cash(&mut g, 2, 900);
+    st::par(&mut g, 1, &corp, 100);
+    st::turn_of(&mut g, 2);
+    st::buy(&mut g, 2, &corp, 1, 10).unwrap();
+    st::receivership(&mut g, &corp);
+    st::turn_of(&mut g, 2);
+    let bundles = g.g1846_bundles_for_corporation(&EntityId::player(2), &corp);
+    assert!(!bundles.is_empty());
+    let moves = g.g1846_legal_moves();
+    assert!(!moves.is_empty());
+    let wires: Vec<String> = moves.iter().map(|m| g.g1846_move_wire(m).to_string()).collect();
+    for b in &bundles {
+        let m = g.g1846_share_move("2", b, true);
+        assert!(g.g1846_held_back(&m));
+        assert!(!wires.contains(&g.g1846_move_wire(&m).to_string()), "{wires:?}");
+        let mut c = g.clone_for_search_without_log();
+        c.g1846_apply_move(&m).unwrap_or_else(|e| panic!("replay refuses the sale: {}", e.message));
+    }
+}
+
 /// Walk whole games (every round) over the generator's moves. Returns the
 /// moves applied and the action types seen.
 pub(crate) fn walk_full(g: &mut BaseGame, seed: u64, policy: CrossPlayerPolicy, busy: f64, max_moves: usize) -> (usize, Vec<String>) {

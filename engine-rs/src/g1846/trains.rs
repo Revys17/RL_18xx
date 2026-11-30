@@ -447,7 +447,8 @@ impl BaseGame {
     /// Ruby dead end ends — a way on that is not a sale
     /// ([`Self::g1846_ebuy_way_on_now`]), or a sale the generator offers (by
     /// Ruby's check and the printed rules': [`Self::g1846_ebuy_can_sell`],
-    /// [`Self::g1846_ebuy_sale_printed`]) after which the engine records no
+    /// [`Self::g1846_ebuy_sale_printed`]; not a receivership corporation's
+    /// shares, which Ruby's menu lacks) after which the engine records no
     /// dead end and either the emergency is over or there is such a way on
     /// again, any number of sales deep (each corporation's shares are sold
     /// once a turn, so the chain ends). `memo` holds the answers by the
@@ -460,6 +461,10 @@ impl BaseGame {
         let Some(p) = self.g1846_corp_owner(corp).player_id() else { return false };
         let me = EntityId::player(p);
         for c in self.g46().corporations.clone() {
+            if self.g1846_receivership(&c) {
+                // (off Ruby's menu: the generator holds it back)
+                continue;
+            }
             for b in self.g1846_bundles_for_corporation(&me, &c) {
                 if !self.g1846_ebuy_can_sell(p, &b) || !self.g1846_ebuy_sale_printed(p, &b) {
                     continue;
