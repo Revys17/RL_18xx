@@ -2461,7 +2461,7 @@ u800 -> u1000 .542 +- .025, u1000 -> u1200 .612 +- .024 (4-player 2v2, fair .50)
 .659 / .697 / .731 at u800 / u1000 / u1200. Switch and rollback: `~/longrun/experiments/bots_1867u1200_20261126/switch.sh
 apply|rollback rl18xx-bot-backend[-next]` (the old command lines read from `/proc` before the switch).
 
-### 1822 bots (2026-11-28, built; not served)
+### 1822 bots (2026-11-28; served from 2026-11-29)
 
 The same code plays 1822 seats (`TITLES`: 1822 at 2-6 players; tests `tests/agent/advisor/test_titled_1822.py` on the
 Ruby fixtures `tests/fixtures/1822/33845.json` (1822+) and `1822_game_end_stock_market.json` (1822+ with No Removals
@@ -2481,11 +2481,37 @@ and Single Stack), a tiny untrained 1822 checkpoint, policy-only and searched). 
   1867-only.
 * **Cross-player trades**: a chosen train purchase from another player's corporation stops the bots (the family's
   generator falls back to Ruby's full move set where the restricted one is empty; seen in generated 1822CA positions).
+  Only a move with an open price is checked: in the family's generator every purchase from another corporation has
+  one and nothing else does. A minor's first-turn L (FirstTurnHousekeeping) is posted as "L-0" whatever holds L-0
+  by then, as Ruby's UI does, and Ruby buys the depot's next train with it. Looking the id up stopped dev game 1306
+  (ab29ec4).
+* **Subsidy**: the generator's run posts `"subsidy": 0` (g1822/legal.rs, the RunRoutes arm). The engine computes
+  the mail contracts' subsidy itself at the dividend (`g1822_routes_subsidy`), and so does the site, which stores
+  its own and notes a `revenue_mismatch`. Posting the router's subsidy is a generator-output change (pins), left
+  for later.
 * 2 players: the network pads to 6 seats but never trained at 2 (the user: "even if its bad"); 7 needs a 7-seat model.
 
-To serve it: `--title-policy 1822=<gpg1822 learner>.pth` (optionally `--title-search 1822=generic:<critic>#score...`)
-on a deployment with this code, and the site's `BOT_TITLES` including 1822 -- once the 1822 run gives a checkpoint
-worth serving (the plan: bots only from trained models).
+**Served** (the user's OK, 2026-11-29: "Yes please" to serving gpg1822_a4 u300 policy-only on production once its
+evals landed). Setup:
+- `--title-policy 1822=~/longrun/work/bots/gpg1822_a4_20261127/learner/300.pth` (T 0.5, its run's), with every 1830
+  and 1867 option unchanged, on deployment advisor-20261129b (ab29ec4). Its engine-rs is byte-identical to the site's
+  engine pin 68555e8942f6, so the bots post the router's runs.
+- Dev's bot service (:5014) since 11:15, production's (:5004) since 19:04.
+- The site offers 1822 bot tables once its `BOT_TITLES` names 1822: dev since 11:20; production is the site
+  session's, after the user's yes there.
+
+u300's round: lone vs SL@0.5 .848, vs u100 .460, vs u250 .270 (fair .25); 4p 2v2 vs u100 .739 +- .022; every
+count vs SL at or above u200.
+
+The site session's dev check (`docs/rl18xx-next/DEPLOY.md` "1822's bots"): four games played to the bank's break.
+- Mixed: 1305 (a person and 3 bots, 1822+ and the tax haven).
+- All bots: 1306 (3 seats, base rules), 1307 (6 seats, Single Stack and the tax haven), 1308 (2 seats, No
+  Removals).
+- 6,200 actions, 5,964 bot posts: 0 refused, every Ruby check equal, no R10 row.
+- Bot moves 0.5-1 s (p50), under 1.9 s at most.
+- Refusals: 7-seat tables and 1822CA refuse bots.
+
+Switch / rollback: `~/longrun/experiments/bots_1822u300_20261129/switch.sh apply|rollback <unit>`.
 
 ### Not done / open
 
@@ -2704,9 +2730,11 @@ departures whose rollouts were clear, FPU 0.2 avoided 4 of the 6 bad ones and ke
 played the policy's move at all 9. Head-to-head, bot vs bot, FPU 0.2 is no different: .506 +- .039 vs the old search
 (4p 2v2, 162 games, 11.4 h; `~/longrun/experiments/g1867_search_1v3_20261128/`, `logs/eval/g1867_search_u2000/1v3_fpu2`).
 The departures it avoids are few, and the bots' own play may never punish them. So the test is the user's games: game
-38 (6 players, the user vs five FPU 0.2 bots) went to Bot 4 (7,353), the user second (5,736). A 1v3 of u1200 alone vs
-three searched u2000 runs in the same directory (lone u2000 vs three u1200, both policy-only: .378 +- .024, fair .25).
-Switch / rollback (to FPU at the parent):
+38 (6 players, the user vs five FPU 0.2 bots) went to Bot 4 (7,353), the user second (5,736). From the user's seat --
+one alone against three bots -- the searched bots are far stronger than the earlier ones bot vs bot: u1200 (the bots
+before 2026-11-28) alone vs three searched u2000 (FPU at the parent) scores .069 +- .020 (fair .25, 160 games); lone
+u2000 vs three u1200, both policy-only, .378 +- .024; lone u600 vs three u2000, policy-only, .122 +- .016. So what made
+them easier for the user is something other bots don't exploit. Switch / rollback (to FPU at the parent):
 `~/longrun/experiments/bots_1867fpu2_20261128/switch.sh apply|rollback <unit>`.
 
 ### Cost per searched move (CPU)
