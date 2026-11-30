@@ -282,6 +282,13 @@ pub enum Action {
         entity_id: String,
         corporation_sym: String,
     },
+    /// A player offers a company from their pile for auction (Ruby
+    /// `Action::Offer`; 1871's initial auction: `{"type": "offer",
+    /// "company": <sym>}`).
+    Offer {
+        entity_id: String,
+        company_sym: String,
+    },
 }
 
 impl Action {
@@ -315,6 +322,7 @@ impl Action {
             Action::TakeLoan { entity_id, .. } => entity_id,
             Action::PayoffLoan { entity_id, .. } => entity_id,
             Action::Short { entity_id, .. } => entity_id,
+            Action::Offer { entity_id, .. } => entity_id,
         }
     }
 
@@ -348,6 +356,7 @@ impl Action {
             Action::TakeLoan { .. } => "take_loan",
             Action::PayoffLoan { .. } => "payoff_loan",
             Action::Short { .. } => "short",
+            Action::Offer { .. } => "offer",
         }
     }
 
@@ -602,6 +611,11 @@ impl Action {
                 Ok(Action::Short { entity_id, corporation_sym })
             }
 
+            "offer" => {
+                let company_sym = extract_string(dict, "company")?;
+                Ok(Action::Offer { entity_id, company_sym })
+            }
+
             "remove_token" => {
                 let (hex_id, city_index) = parse_city_ref(&extract_string(dict, "city")?);
                 let slot = extract_optional_i32(dict, "slot")?.unwrap_or(0) as u8;
@@ -762,6 +776,9 @@ impl Action {
             }
             Action::Short { corporation_sym, .. } => {
                 map.insert("corporation".to_string(), corporation_sym.clone());
+            }
+            Action::Offer { company_sym, .. } => {
+                map.insert("company".to_string(), company_sym.clone());
             }
         }
 
