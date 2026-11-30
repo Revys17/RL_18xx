@@ -135,6 +135,54 @@ def snap(g, id, seat, title)
     end
     row['assigned'] = assigned
   end
+  if title == 'The Old Prince 1871'
+    # 1871 (scripts/ruby_diff.py's 1871 arm): Ruby's RNG state, the piles and the auction (the unsold companies in
+    # order, the company up, [auctioneer, bidder 1, bidder 2, receiver], the bids), the companies' owners and values
+    # (the Union Bank company's value follows the Union Bank's worth), the players' order, passes and the stock
+    # round's pass order, the Union Bank (id -1: cash, shares), each corporation's certificates, share_holders,
+    # president, ipoed and cell (with its place in the stack), the PEIR's shares, the tranches, the par prices.
+    own = lambda do |o|
+      if o.nil? then nil
+      elsif o == g.union_bank then 'player:-1'
+      elsif o.respond_to?(:player?) && o.player? then "player:#{seat[o.id]}"
+      elsif o.respond_to?(:corporation?) && o.corporation? then "corp:#{o.id}"
+      elsif o.is_a?(Engine::SharePool) then 'market'
+      else o.respond_to?(:name) ? o.name : o.to_s end
+    end
+    sid = ->(p) { p ? seat[p.id] : nil }
+    real = g.players.reject { |p| p == g.union_bank }
+    row['rand'] = g.instance_variable_get(:@rand)
+    row['piles'] = real.reject { |p| p.unsold_companies.empty? }.to_h { |p| [seat[p.id].to_s, p.unsold_companies.map(&:id)] }
+    auc = g.round.steps.find { |st| st.is_a?(Engine::Game::G1871::Step::Auction) }
+    row['auction'] = if auc
+                       a = auc.auctioning
+                       { 'companies' => auc.companies.map(&:id), 'auctioning' => a&.id,
+                         'players' => %i[@auctioneer @player1 @player2 @receiver].map { |v| sid.call(auc.instance_variable_get(v)) },
+                         'bids' => a ? auc.bids[a].map { |b| [seat[b.entity.id], b.price] } : [] }
+                     else
+                       { 'companies' => [], 'auctioning' => nil, 'players' => [nil, nil, nil, nil], 'bids' => [] }
+                     end
+    row['companies'] = g.companies.reject(&:closed?).select(&:owner).to_h { |c| [c.id, own.call(c.owner)] }
+    row['values'] = g.companies.reject(&:closed?).to_h { |c| [c.id, c.value] }
+    row['order'] = real.map { |p| seat[p.id] }
+    row['passed'] = real.select(&:passed?).map { |p| seat[p.id] }
+    row['pass_order'] = (g.round.pass_order || []).map { |p| seat[p.id] }
+    row['ub'] = { 'cash' => g.union_bank.cash, 'shares' => g.union_bank.shares.map(&:id).sort }
+    row['shares'] = g.corporations.to_h do |c|
+      [c.name, g.shares_for_corporation(c).map { |sh| [sh.id, sh.percent, own.call(sh.owner)] }]
+    end
+    row['holders'] = g.corporations.to_h { |c| [c.name, c.share_holders.map { |k, v| [own.call(k), v] }] }
+    row['corp_owner'] = g.corporations.to_h { |c| [c.name, own.call(c.owner)] }
+    row['ipoed'] = g.corporations.select(&:ipoed).map(&:name)
+    row['cells'] = g.corporations.select(&:share_price).to_h do |c|
+      sp = c.share_price
+      [c.name, [sp.price, sp.coordinates[0], sp.coordinates[1], sp.corporations.index(c)]]
+    end
+    row['peir_shares'] = g.peir_shares.map(&:id)
+    row['tranches'] = g.tranches.map { |t| t.map { |c| c&.id } }
+    row['par_prices'] = g.stock_market.par_prices.map { |p| [p.price, p.coordinates[0], p.coordinates[1]] }
+    row['depot'] = g.depot.upcoming.first(3).map(&:id)
+  end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
     row['order'] = g.players.map { |p| seat[p.id] }

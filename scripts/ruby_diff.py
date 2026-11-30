@@ -67,11 +67,18 @@ TOKENS = False
 # The Ruby rig per title. The default: the ruby:3.2-slim image over a tobymao clone, with the require_all gem
 # dir mounted. 1817's and 1846's reference is the site's fork (--ruby-repo ~/workspace/18xx-next), run in the site's
 # own image (which carries its gems) with no network (docs/RUST_PORT_1817_1871_1846.md "Port log", "Port log (1846)").
+# 1871's reference is tobymao/18xx master (--ruby-repo <a tobymao clone>), run in the same image the same way
+# (docs/RUST_PORT_1817_1871_1846.md "13. Port log (1871)"); its title is "The Old Prince 1871" (--title takes either).
 DEFAULT_RIG = {"image": "ruby:3.2-slim", "network": None, "gems": True}
 RUBY_RIGS = {
     "1817": {"image": "18xx_rack:dev", "network": "none", "gems": False},
     "1846": {"image": "18xx_rack:dev", "network": "none", "gems": False},
+    "1871": {"image": "18xx_rack:dev", "network": "none", "gems": False},
+    "The Old Prince 1871": {"image": "18xx_rack:dev", "network": "none", "gems": False},
 }
+
+# 1871's title string (Ruby's `title`, which records carry).
+TITLE_1871 = "The Old Prince 1871"
 
 
 def ruby_rig(title: str | None) -> dict:
@@ -227,6 +234,46 @@ def rust_dump(game: dict) -> list[dict]:
                 "ipoed": [s for s in snap["corporations"] if snap["corps"][s]["ipoed"]],
                 "cells": {s: v["cell"] for s, v in snap["corps"].items() if v["cell"] is not None},
             }
+        elif title == TITLE_1871:
+            snap = json.loads(rust.g1871_snapshot())
+            a = snap["auction"]
+            row = {
+                "id": fid,
+                "round": snap["round"],
+                "step": snap["step"],
+                "ent": _seat_name((snap["ent"] or "").removeprefix("player:") or None, base),
+                "phase": snap["phase"],
+                "corps": {s: {"p": v["p"], "cash": v["cash"], "fl": v["fl"], "tr": [t.rsplit("-", 1)[0] for t in v["tr"]]}
+                          for s, v in snap["corps"].items()},
+                "pcash": {str(p["id"] - base): p["cash"] for p in snap["players"]},
+                # (Ruby's RNG state, the piles and the auction from the first action on: one draw or one pile out of
+                # place changes the whole game)
+                "rand": snap["rand"],
+                "piles": {str(int(k) - base): v for k, v in snap["piles"].items()},
+                "auction": {"companies": a["companies"], "auctioning": a["auctioning"],
+                            "players": [x - base if x else None
+                                        for x in (a["auctioneer"], a["player1"], a["player2"], a["receiver"])],
+                            "bids": [[p - base, b] for p, b in a["bids"]]},
+                "companies": {c["sym"]: _owner_seat(c["owner"], base) for c in snap["companies"]
+                              if c.get("owner") and not c.get("closed")},
+                "values": {c["sym"]: c["value"] for c in snap["companies"] if not c.get("closed")},
+                "order": [p - base for p in snap["order"]],
+                "passed": [p["id"] - base for p in snap["players"] if p["passed"]],
+                "pass_order": [p - base for p in snap["pass_order"]],
+                "ub": snap["ub"],
+                "shares": {s: [[i, pct, _owner_seat(o, base)] for i, pct, o, _pres, _buy in v["shares"]]
+                           for s, v in snap["corps"].items()},
+                "holders": {s: [[_owner_seat(o, base), pct] for o, pct in v["holders"]] for s, v in snap["corps"].items()},
+                "corp_owner": {s: _owner_seat(v["owner"], base) if v["owner"] else None for s, v in snap["corps"].items()},
+                "ipoed": [s for s in snap["corporations"] if snap["corps"][s]["ipoed"]],
+                "cells": {s: v["cell"] + [v["stack"]] for s, v in snap["corps"].items() if v["cell"] is not None},
+                "peir_shares": snap["peir_shares"],
+                "tranches": snap["tranches"],
+                "par_prices": snap["par_prices"],
+                "depot": snap["depot"][:3],
+                "finished": snap["finished"],
+                "bank": snap["bank"],
+            }
         else:
             rt, _, step, _ = rust.debug_state()
             row = {
@@ -285,7 +332,7 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
             out.append(f"{sym} cash rs={ca['cash']} rb={cb['cash']}")
         if title.startswith("1822") and sorted(ca["tr"]) != sorted(cb["tr"]):
             out.append(f"{sym} trains rs={ca['tr']} rb={cb['tr']}")
-    if title.startswith("1822") or title in ("1817", "1846"):
+    if title.startswith("1822") or title in ("1817", "1846", TITLE_1871):
         for sym, cb in b["corps"].items():
             if sym not in a["corps"] and (cb["fl"] or cb["cash"]):
                 out.append(f"{sym} missing in rust")
@@ -328,6 +375,24 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
         for k in ("deck", "choices", "removals", "rand", "companies", "prices", "minors", "order", "passed",
                   "cert_limit", "train_ids", "depot", "phase", "shares", "holders", "corp_owner", "corp_tokens", "ipoed",
                   "cells", "tiles", "assigned"):
+            if k in b and a.get(k) != b.get(k):
+                if isinstance(b[k], dict):
+                    d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}
+                    d.update({c: (v, None) for c, v in a.get(k, {}).items() if c not in b[k]})
+                    out.append(f"{k} {d}")
+                else:
+                    out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
+        if not (a.get("finished") or b.get("finished")):
+            for k in ("step", "ent"):
+                if a.get(k) != b.get(k):
+                    out.append(f"{k} rs={a.get(k)} rb={b.get(k)}")
+    if title == TITLE_1871:
+        for sym, ca in a["corps"].items():
+            cb = b["corps"].get(sym)
+            if cb is not None and sorted(ca["tr"]) != sorted(cb["tr"]):
+                out.append(f"{sym} trains rs={ca['tr']} rb={cb['tr']}")
+        for k in ("rand", "piles", "auction", "companies", "values", "order", "passed", "pass_order", "ub", "shares",
+                  "holders", "corp_owner", "ipoed", "cells", "peir_shares", "tranches", "par_prices", "depot", "phase"):
             if k in b and a.get(k) != b.get(k):
                 if isinstance(b[k], dict):
                     d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}
