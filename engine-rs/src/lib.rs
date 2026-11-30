@@ -24,6 +24,7 @@ pub mod entities;
 pub mod factored;
 pub mod g1817;
 pub mod g1822;
+pub mod g1846;
 pub mod g1867;
 pub mod game;
 pub mod graph;

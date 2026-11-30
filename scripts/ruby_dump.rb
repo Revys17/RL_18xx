@@ -84,6 +84,57 @@ def snap(g, id, seat, title)
     row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
     row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
   end
+  if title == '1846'
+    # 1846 (scripts/ruby_diff.py's 1846 arm): the draft's deck in order and every player's picks (hidden in the UI,
+    # whole in the engine), the removals, Ruby's RNG state, the companies' owners and prices, the minors, the
+    # players' order and passes, the cert limit, each corporation's trains by id.
+    own = lambda do |o|
+      if o.nil? then nil
+      elsif o.respond_to?(:player?) && o.player? then "player:#{seat[o.id]}"
+      elsif (o.respond_to?(:corporation?) && o.corporation?) || (o.respond_to?(:minor?) && o.minor?) then "corp:#{o.id}"
+      elsif o.is_a?(Engine::SharePool) then 'market'
+      else o.respond_to?(:name) ? o.name : o.to_s end
+    end
+    draft = g.round.steps.find { |st| st.is_a?(Engine::Game::G1846::Step::DraftDistribution) }
+    row['deck'] = draft ? draft.companies.map(&:id) : []
+    row['choices'] = draft ? draft.choices.map { |p, cs| [seat[p.id], cs.map(&:id)] } : []
+    row['removals'] = (g.instance_variable_get(:@removals) || []).map(&:id)
+    row['rand'] = g.instance_variable_get(:@rand)
+    row['companies'] = g.companies.reject(&:closed?).select(&:owner).to_h { |c| [c.id, own.call(c.owner)] }
+    row['prices'] = g.companies.reject(&:closed?).to_h { |c| [c.id, c.min_bid] }
+    row['minors'] = g.minors.to_h do |m|
+      [m.id, { 'owner' => own.call(m.owner), 'cash' => m.cash, 'fl' => m.floated?, 'closed' => m.closed?,
+               'tr' => m.trains.map(&:id) }]
+    end
+    row['order'] = g.players.map { |p| seat[p.id] }
+    row['passed'] = g.players.select(&:passed?).map { |p| seat[p.id] }
+    row['cert_limit'] = g.cert_limit
+    row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map(&:id)] }
+    row['depot'] = g.depot.upcoming.first(3).map(&:id) + g.depot.discarded.map { |t| "d:#{t.id}" }
+    # the stock round's stage: each corporation's certificates (Ruby's ids, percents, owners), its share_holders hash
+    # (which the receivership certificate buy, R17, can make drift from the certificates), its president, tokens and
+    # par state, and its place in its market cell's stack (the operating order's tie-break)
+    row['shares'] = g.corporations.to_h do |c|
+      [c.name, g.shares_for_corporation(c).map { |sh| [sh.id, sh.percent, own.call(sh.owner)] }]
+    end
+    row['holders'] = g.corporations.to_h { |c| [c.name, c.share_holders.map { |k, v| [own.call(k), v] }] }
+    row['corp_owner'] = g.corporations.to_h { |c| [c.name, own.call(c.owner)] }
+    row['corp_tokens'] = g.corporations.to_h do |c|
+      [c.name, c.tokens.map { |t| t.city ? "#{t.city.hex.id}-#{t.city.index}" : nil }]
+    end
+    row['ipoed'] = g.corporations.select(&:ipoed).map(&:name)
+    row['cells'] = g.corporations.select(&:share_price).to_h do |c|
+      [c.name, [c.share_price.price, c.share_price.corporations.index(c)]]
+    end
+    # the operating round's stage: the laid tiles (name and rotation), the hexes' and the corporations' / minors'
+    # assignments
+    row['tiles'] = g.hexes.reject { |h| h.tile.preprinted }.to_h { |h| [h.id, "#{h.tile.name}@#{h.tile.rotation}"] }
+    assigned = g.hexes.reject { |h| h.assignments.empty? }.to_h { |h| [h.id, h.assignments.keys.map(&:to_s).sort] }
+    (g.corporations + g.minors).each do |c|
+      assigned["corp:#{c.id}"] = c.assignments.keys.map(&:to_s).sort unless c.assignments.empty?
+    end
+    row['assigned'] = assigned
+  end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }
     row['order'] = g.players.map { |p| seat[p.id] }

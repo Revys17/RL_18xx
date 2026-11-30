@@ -1,0 +1,240 @@
+//! The 1846 share pool: Ruby's share objects as 1846 uses them (adapted
+//! from `g1817::shares`, without 1817's shorts and sizes). 1846's
+//! corporations are standard 10-share companies (a 20% president's
+//! certificate and 8 × 10%), but their certificates start in the
+//! corporation's treasury (CAPITALIZATION :incremental, `ipo_name`
+//! "Treasury"), are issued to and redeemed from the market by the
+//! corporation, and a company in receivership has no president — so a 1846
+//! game keeps every certificate here, with Ruby's ids and orders, and the
+//! shared `Corporation::shares` of a 1846 corporation stays empty (an own
+//! share pool, as the 1822 and 1817 families have:
+//! docs/RUST_PORT_1817_1871_1846.md §8.3).
+//!
+//! What Ruby orders, this keeps in the same order, because later actions
+//! and tie-breaks depend on it:
+//! - `@_shares` (Game#shares_for_corporation): the global insertion order — `cache_objects` at init, then
+//!   `add_new_share` appends, `remove_share` deletes, `reset_corporation`
+//!   deletes a corporation's and appends its fresh ones. That is `all`.
+//! - `ShareHolder#shares_by_corporation[corp]` (`shares_of`, `corporation
+//!   .shares`): per owner, the order the shares reached
+//!   it (`Share#transfer` deletes and appends). That is `seq`: a share's
+//!   place in its owner's list is its `seq` order.
+//! - `Corporation#share_holders` (owner → percent, a Hash with default 0):
+//!   insertion order of first touch, zero entries kept, `clear`ed by
+//!   `size_corporation` / `convert`. That is `holders`.
+//!
+//! Ruby's share ids are `"#{corporation.id}_#{index}"`, which recorded
+//! actions name — so `index` is kept exactly as Ruby assigns it.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::entities::EntityId;
+
+/// One certificate (Ruby `Share`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Share {
+    pub corp: String,
+    pub index: u32,
+    /// The certificate's percent (20 for the president's, 10 otherwise).
+    pub percent: i32,
+    pub president: bool,
+    /// `player:<id>`, `corp:<sym>` (a treasury — the corporation itself, its
+    /// own `ipo_owner`), or `market` (the share pool).
+    pub owner: EntityId,
+    /// `buyable`.
+    pub buyable: bool,
+    /// `counts_for_limit`.
+    pub counts_for_limit: bool,
+    /// The share's place in its owner's `shares_by_corporation[corp]` list.
+    pub seq: u64,
+}
+
+impl Share {
+    /// Ruby `Share#id`.
+    pub fn id(&self) -> String {
+        format!("{}_{}", self.corp, self.index)
+    }
+}
+
+/// Every certificate of a 1846 game, and each corporation's `share_holders`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SharePool {
+    /// `@_shares` order.
+    pub all: Vec<Share>,
+    /// The next `seq`.
+    pub next_seq: u64,
+    /// `Corporation#share_holders` per corporation: (owner, percent) in
+    /// insertion order.
+    pub holders: BTreeMap<String, Vec<(EntityId, i32)>>,
+}
+
+impl SharePool {
+    /// Ruby `Corporation.new(..., shares: percents)`: the certificates, owned
+    /// by the corporation (its own `ipo_owner`), president first, appended
+    /// to `@_shares` (as `cache_objects` lists `@corporations.flat_map(&:shares)`).
+    pub fn add_corporation(&mut self, corp: &str, percents: &[u8]) {
+        let owner = EntityId::corporation(corp);
+        for (i, &p) in percents.iter().enumerate() {
+            let seq = self.bump();
+            self.all.push(Share {
+                corp: corp.to_string(),
+                index: i as u32,
+                percent: p as i32,
+                president: i == 0,
+                owner: owner.clone(),
+                buyable: true,
+                counts_for_limit: true,
+                seq,
+            });
+        }
+        let total: i32 = percents.iter().map(|&p| p as i32).sum();
+        self.holders.insert(corp.to_string(), vec![(owner, total)]);
+    }
+
+    fn bump(&mut self) -> u64 {
+        let s = self.next_seq;
+        self.next_seq += 1;
+        s
+    }
+
+    /// Ruby `shares_for_corporation(corp)`: positions in `all`.
+    pub fn of_corp(&self, corp: &str) -> Vec<usize> {
+        (0..self.all.len()).filter(|&i| self.all[i].corp == corp).collect()
+    }
+
+    /// Ruby `owner.shares_of(corp)`: positions in `all`, in the owner's list
+    /// order.
+    pub fn shares_of(&self, owner: &EntityId, corp: &str) -> Vec<usize> {
+        let mut v: Vec<usize> =
+            (0..self.all.len()).filter(|&i| self.all[i].corp == corp && &self.all[i].owner == owner).collect();
+        v.sort_by_key(|&i| self.all[i].seq);
+        v
+    }
+
+    /// Ruby `owner.percent_of(corp)`.
+    pub fn percent_of(&self, owner: &EntityId, corp: &str) -> i32 {
+        self.all.iter().filter(|s| s.corp == corp && &s.owner == owner).map(|s| s.percent).sum()
+    }
+
+    /// The position of the share with Ruby id `"<corp>_<index>"`.
+    pub fn find(&self, corp: &str, index: u32) -> Option<usize> {
+        self.all.iter().position(|s| s.corp == corp && s.index == index)
+    }
+
+    /// The president's certificate (`@presidents_share`: index 0).
+    pub fn presidents_share(&self, corp: &str) -> Option<&Share> {
+        self.all.iter().find(|s| s.corp == corp && s.president)
+    }
+
+    /// Ruby `presidents_percent`.
+    pub fn presidents_percent(&self, corp: &str) -> i32 {
+        self.presidents_share(corp).map_or(0, |s| s.percent)
+    }
+
+    /// Ruby `share_percent`: `@second_share.percent` (10 for every 1846
+    /// corporation), else half the president's.
+    pub fn share_percent(&self, corp: &str) -> i32 {
+        match self.all.iter().find(|s| s.corp == corp && s.index == 1) {
+            Some(s) => s.percent,
+            None => self.presidents_percent(corp) / 2,
+        }
+    }
+
+    /// Ruby `total_shares` (`100 / share_percent`): 10.
+    pub fn total_shares(&self, corp: &str) -> i32 {
+        let sp = self.share_percent(corp);
+        if sp == 0 {
+            0
+        } else {
+            100 / sp
+        }
+    }
+
+    /// `corporation.share_holders[owner] += delta` (a new key goes last).
+    pub fn holders_add(&mut self, corp: &str, owner: &EntityId, delta: i32) {
+        let h = self.holders.entry(corp.to_string()).or_default();
+        match h.iter_mut().find(|(o, _)| o == owner) {
+            Some((_, p)) => *p += delta,
+            None => h.push((owner.clone(), delta)),
+        }
+    }
+
+    /// Ruby `Share#transfer(new_owner)`.
+    pub fn transfer(&mut self, i: usize, to: &EntityId) {
+        let (corp, from, pct) = {
+            let s = &self.all[i];
+            (s.corp.clone(), s.owner.clone(), s.percent)
+        };
+        self.holders_add(&corp, &from, -pct);
+        let seq = self.bump();
+        let s = &mut self.all[i];
+        s.owner = to.clone();
+        s.seq = seq;
+        self.holders_add(&corp, to, pct);
+    }
+
+    /// SharePool#move_share: the share changes owner (appended to the new
+    /// owner's list); `share_holders` is NOT touched (the caller's bundle
+    /// transfer, or a presidency swap that nets to zero, accounts for it).
+    pub fn move_share(&mut self, i: usize, to: &EntityId) {
+        let seq = self.bump();
+        let s = &mut self.all[i];
+        s.owner = to.clone();
+        s.seq = seq;
+    }
+
+    /// Ruby `add_new_share(share)`: appended to `@_shares` and its owner's
+    /// list.
+    pub fn add_new_share(&mut self, mut share: Share) -> usize {
+        share.seq = self.bump();
+        let (corp, owner, pct) = (share.corp.clone(), share.owner.clone(), share.percent);
+        self.holders_add(&corp, &owner, pct);
+        self.all.push(share);
+        self.all.len() - 1
+    }
+
+    /// Ruby `remove_share(share)`.
+    pub fn remove_share(&mut self, i: usize) -> Share {
+        let s = self.all.remove(i);
+        self.holders_add(&s.corp, &s.owner, -s.percent);
+        s
+    }
+
+    /// The highest index of the corporation's shares (Ruby
+    /// `shares.map(&:index).max`).
+    pub fn max_index(&self, corp: &str) -> Option<u32> {
+        self.all.iter().filter(|s| s.corp == corp).map(|s| s.index).max()
+    }
+
+    /// Ruby `corporation.player_share_holders` (players only), in
+    /// `share_holders` order.
+    pub fn player_share_holders(&self, corp: &str) -> Vec<(u32, i32)> {
+        self.holders
+            .get(corp)
+            .map(|h| h.iter().filter_map(|(o, p)| o.player_id().map(|id| (id, *p))).collect())
+            .unwrap_or_default()
+    }
+
+    /// Ruby `corporation.num_market_shares` (the pool's `share_holders`
+    /// percent / share percent; Ruby's integer division floors).
+    pub fn num_market_shares(&self, corp: &str) -> i32 {
+        let sp = self.share_percent(corp);
+        if sp == 0 {
+            return 0;
+        }
+        let pct: i32 = self
+            .holders
+            .get(corp)
+            .map(|h| h.iter().filter(|(o, _)| o.is_market()).map(|(_, p)| *p).sum())
+            .unwrap_or(0);
+        ruby_div(pct, sp)
+    }
+}
+
+/// Ruby's Integer#/ : floor division (Rust's `/` truncates toward zero, which
+/// differs for a negative dividend).
+pub fn ruby_div(a: i32, b: i32) -> i32 {
+    a.div_euclid(b) - if b < 0 && a.rem_euclid(b) != 0 { 1 } else { 0 }
+}
