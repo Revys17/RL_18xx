@@ -8,8 +8,9 @@ computes. This is the advisor's side: Contract C of the site's spec
 `/tmp/claude-1000/analysis-design/DESIGN.md` at the time).
 
 Code: `rl18xx/agent/advisor/analysis.py` (the analysis), `analysis_jobs.py` (queues and caches),
-`app.py` (routes, token), `advisor.py` (the search lock, the packed search network).
-Tests: `tests/agent/advisor/test_analysis.py`, `test_analysis_app.py`.
+`app.py` (routes, token), `advisor.py` (the search lock, the packed search network); 1867 and 1822:
+`titled_analysis.py`, `describe_titled.py` ("1867 and 1822" below).
+Tests: `tests/agent/advisor/test_analysis.py`, `test_analysis_app.py`, `test_titled_analysis.py`.
 
 ## Running it
 
@@ -205,6 +206,53 @@ End to end through the dev instance (:5022; HTTP, queue, cache write included):
   gets the same answer.
 - 6-player games: the model was trained on 4 players only (`untested_player_count`); their screens
   flag far more moves (123 searches against 42) and the human there gets many more verdicts.
+
+## 1867 and 1822 (2026-11-30)
+
+The same routes analyse finished 1867 and 1822 games (the site's `ANALYSIS_TITLES`; SPEC.md Contract C "Titles")
+on the title-generic models the bots play (`titled_analysis.py`; `analysis_jobs` routes by the game's `title`: an
+1830 game takes exactly the path above, with the same job ids and results). The result has the same keys plus
+`title`, `policy_only` (false) and `capabilities` (`values`, `verdicts`, `think`).
+
+- **Models** (`main.py advisor --title-policy / --title-search`, `advisor_next.sh`): the bots' policies (1867 u2000,
+  1822 u300; priors at T 0.5) and their runs' critics, read on the **win head** (1867 u2000, 1822 u480) for the
+  graph, the screen and the searches, so losses are win-share points as for 1830. The bots' 1867 search reads the
+  score head; the verifying searches keep its other settings (c_puct 0.05, FPU 0.2, dedupe, 8 leaves per batch,
+  `generic_search`) at 200 readouts, think longer at the readouts asked. Loaded on the first game of the title.
+- **Is the critic good enough?** (`scripts/eval_generic_value.py`: the win head on human games, all held out for a
+  PG critic, which trains on self-play only.) 1822 u480 on 196 games (21k positions): CE 0.848 against the
+  equal-odds 1.386, the winner the argmax 63% of the time; CE by fifths of the game 1.31 / 1.07 / 0.82 / 0.61 /
+  0.43 (u300: 0.867 overall). 1867 u2000 on 116 games: 0.786 against 1.335, 66%; 1.36 / 1.12 / 0.85 / 0.45 / 0.14.
+  As good as 1867's through mid-game, weaker only at the end: full analysis for both (no title is policy only).
+- **Following the game** is the bots' (`titled.TitledGame`): Ruby's filtered stream (`ruby_filtered_actions`: undo
+  / redo, each kept action then its recorded auto actions; messages, `program_*`, `end_game`, `log` dropped), Ruby's
+  seed, the site's seat order, the optional rules canonical. Each entry keeps its site id and auto index
+  (`ruby_filtered_with_sources`), so positions carry the same `before_action_id` / `action_id` / `auto_index` and
+  cursor labels (`label_cursors`) as 1830's. Every entry is a position (no importer substitutions here).
+- **The played move** is matched to a legal move as the title's human-game importer matches it (`importer.match`).
+  A move outside the cross-player policy's moves (a merger or purchase across players, which the bots never make)
+  is shown as "... (a move across players, which the model doesn't play)", never judged. The mover is the player
+  behind the action's entity, else (1867's minor placing its home token before anyone owns it) the player the
+  engine waits for; a move is judged only when that is the encoder's mover (the player the search backs up).
+- **Descriptions** (`describe_titled.py`) in the title's money (£ for 1822): bids on privates, minors and
+  concessions (1822's bid boxes), pars, shares bought (from the IPO, the market, a player), sold, issued and
+  redeemed, tiles, tokens (a private's for its corporation), destination tokens, runs, dividends, trains (from the
+  depot or a corporation, upgrades, trade-ins), mergers and conversions (1867), acquisitions of minors and
+  privates (1822, with the payment choice), nationalisation, the P9 double-cash choice, the tax haven.
+- **Rounds**: "Stock Round N", "Operating Round T.R", "Auction" (1867's private auction), "Merger Round" (1867),
+  "Choices Round" (1822).
+- **Refusals** (422, `reason`): `unsupported_title` (a title without `--title-policy`: 1817, 1846, 1822CA, ...),
+  `unsupported_rules` (1867 with any optional rule; 1822 with a rule outside its four), `unsupported_players`
+  (outside 3-6 for 1867, 2-6 for 1822; results for a count the run never played carry `untested_player_count`).
+  A title given `--title-policy` without `--title-search` is policy only (Contract C "Policy-only results": no
+  `win`, `value`, `verdict`, `summary`; eval and think refused with `reason: policy_only`); none is today.
+- **Think longer** refuses the last position of a game the site ended with "end game" (our engine doesn't play it,
+  so the game isn't over there).
+
+Speed (CPU, 4 threads, the side-work cores at nice 19, the machine at load ~64): a 200-readout 1867 search takes
+~4 s uncontended (~8 s at that load; 1830's 0.8 s); think longer at 800 / 1600 / 3200 readouts ~13 / 25 / 50 s.
+The 221-action 1867 fixture took 332 s (171 decisions, 27 verifying searches + 14 child searches: the searches
+are 97% of it).
 
 ## The auction "Think harder" fix
 
