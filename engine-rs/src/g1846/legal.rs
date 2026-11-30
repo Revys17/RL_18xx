@@ -158,11 +158,37 @@ impl BaseGame {
 
     /// The legal moves under `policy` (see the module docs).
     pub fn g1846_legal_moves_with(&mut self, policy: CrossPlayerPolicy) -> Vec<Move> {
-        if self.finished || self.g1846.is_none() {
-            return Vec::new();
+        let (out, held_back) = self.g1846_legal_moves_split(policy);
+        if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.g1846.is_some() && self.r46().kind == RoundKind::Operating {
+            // the cross-player fallback (g1822's and g1867's CROSS_FALLBACK):
+            // where the policy leaves nothing, the moves it dropped (a train
+            // from another player's corporation, another player's private or
+            // minor) are the corporation's only way on — e.g. after a
+            // president's emergency sale the depot's variants can fall below
+            // `must_spend` while the other corporations' trains stay buyable
+            return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
-        let Some(bi) = self.g1846_active_step() else { return Vec::new() };
-        let Some(ent) = self.g1846_step_current_entity(bi) else { return Vec::new() };
+        if out.is_empty() {
+            // (only the held-back moves are left: sales off Ruby's menu, or
+            // moves into a Ruby dead end, where the engine goes on by the
+            // printed rules)
+            return held_back;
+        }
+        out
+    }
+
+    /// The generator's moves under `policy` before its two fallbacks: (the
+    /// moves offered, the held-back moves). `g1846_legal_moves_with` offers
+    /// the first list, else (the operating round, a policy other than
+    /// RULES) Ruby's set, else the second list. The site layer reads both
+    /// lists (its menus have no cross-player fallback, and a posted
+    /// held-back move is one the printed rules allow).
+    pub(crate) fn g1846_legal_moves_split(&mut self, policy: CrossPlayerPolicy) -> (Vec<Move>, Vec<Move>) {
+        if self.finished || self.g1846.is_none() {
+            return (Vec::new(), Vec::new());
+        }
+        let Some(bi) = self.g1846_active_step() else { return (Vec::new(), Vec::new()) };
+        let Some(ent) = self.g1846_step_current_entity(bi) else { return (Vec::new(), Vec::new()) };
         let mut cands: Vec<Move> = Vec::new();
         match self.r46().steps[bi] {
             Step::DraftDistribution => self.g1846_gen_draft(&ent, &mut cands),
@@ -204,22 +230,7 @@ impl BaseGame {
                 out.push(m);
             }
         }
-        if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
-            // the cross-player fallback (g1822's and g1867's CROSS_FALLBACK):
-            // where the policy leaves nothing, the moves it dropped (a train
-            // from another player's corporation, another player's private or
-            // minor) are the corporation's only way on — e.g. after a
-            // president's emergency sale the depot's variants can fall below
-            // `must_spend` while the other corporations' trains stay buyable
-            return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
-        }
-        if out.is_empty() {
-            // (only the held-back moves are left: sales off Ruby's menu, or
-            // moves into a Ruby dead end, where the engine goes on by the
-            // printed rules)
-            out = held_back;
-        }
-        out
+        (out, held_back)
     }
 
     /// Whether the move applies (a ranged move at both ends: `None` if
