@@ -1,8 +1,10 @@
-"""1871's setup and initial auction against the REAL Ruby engine (tobymao/18xx master, the port's reference).
+"""1871's setup, initial auction and first stock round against the REAL Ruby engine (tobymao/18xx master, the port's
+reference).
 
 For each vendored Ruby fixture (tests/fixtures/1871, scripts/vendor_ruby_fixture.py; `borrow_from` renumbered in seat
-order as `entity` is), the engine's state at action 0, after every action of the auction and once the auction has
-ended must equal Ruby's, field by field (tests/fixtures/1871_setup/ruby_setup.jsonl.gz, written by
+order as `entity` is), the engine's state at action 0, after every action of the auction, once the auction has ended,
+after every action of the first stock round and at its end (the engine parked at the operating round's start, a
+later stage) must equal Ruby's, field by field (tests/fixtures/1871_setup/ruby_setup.jsonl.gz, written by
 scripts/g1871_ruby_setup.rb in the site's image over a tobymao clone): Ruby's RNG state, the corporation order (the
 Mainline, the Shortline, the Union Bank's random share), the piles and the auction, the companies' owners and values,
 the corporations' certificates and presidents, the Union Bank's shares, the PEIR's tokens and shares, the tranches, the
