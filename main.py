@@ -1653,9 +1653,10 @@ def build_parser():
     )
     p.add_argument(
         "--title-policy", type=str, action="append", default=[], metavar="TITLE=CHECKPOINT[@T]",
-        help="--bots: also play bot seats of TITLE (1867) on the local site, with this title-generic checkpoint's "
-        "own moves (no search), sampled at softmax(log p / T) (default T: its run's learner_temperature, as its "
-        "evals played). Repeatable (rl18xx/agent/advisor/titled.py)",
+        help="--bots: also play bot seats of TITLE (1867, 1822) on the local site, with this title-generic "
+        "checkpoint's own moves (no search), sampled at softmax(log p / T) (default T: its run's learner_temperature, "
+        "as its evals played). Also the policy of the site's analysis of TITLE's finished games (/api/analysis*; "
+        "without --title-search it is policy only). Repeatable (rl18xx/agent/advisor/titled.py, titled_analysis.py)",
     )
     p.add_argument(
         "--title-search", type=str, action="append", default=[],
@@ -1664,7 +1665,8 @@ def build_parser():
         "title's moves with that policy's priors (at its T unless :ptemp=) and price cells and this title-generic "
         "critic's values (#score by default; #win, #blend=<w>; 'self': the policy's own heads), the most visited "
         "move played. Default the 1830 bots' settings: @400/0.05:mean,dedupe,par=8 (rl18xx/agent/alphazero/"
-        "generic_search.py). Repeatable, one per title",
+        "generic_search.py). Also the analysis's value: its win estimates (the critic's win head), the searches "
+        "that verify verdicts (200 readouts) and think longer, with these settings. Repeatable, one per title",
     )
     p.add_argument(
         "--bot-settings", type=str, default="~/.config/18xx/bot_hub.json",

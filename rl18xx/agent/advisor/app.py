@@ -267,8 +267,15 @@ def create_app(
         from rl18xx.agent.advisor.analysis import BadGame
         from rl18xx.agent.advisor.analysis_jobs import QueueFull
 
+        from rl18xx.agent.advisor.analysis_jobs import PolicyOnly
+
         if isinstance(e, UnsupportedGame):
-            return jsonify({"error": str(e), "unsupported": True}), 422
+            body = {"error": str(e), "unsupported": True}
+            if getattr(e, "reason", None):
+                body["reason"] = e.reason
+            return jsonify(body), 422
+        if isinstance(e, PolicyOnly):
+            return jsonify({"error": str(e), "reason": PolicyOnly.reason}), 422
         if isinstance(e, (BadGame, ValueError, TypeError)):
             return jsonify({"error": str(e)}), 400
         if isinstance(e, QueueFull):
@@ -512,29 +519,47 @@ def parse_title_search(spec: str, policy: str):
     return title, search
 
 
-def load_title_policies(args, device: str) -> dict:
-    """``--title-policy`` (and ``--title-search``) -> {title: ``titled.TitledPolicy``}: the bots' policies for titles
-    other than 1830, each searched with its title's ``--title-search`` critic when one is given."""
-    from rl18xx.agent.advisor.titled import TitledPolicy
-
+def title_specs(args) -> dict:
+    """``--title-policy`` (and ``--title-search``) -> {title: (checkpoint, temperature or None, ``generic_search.SearchSpec``
+    or None)}."""
     specs = {}
     for spec in getattr(args, "title_policy", None) or []:
         title, path, temperature = parse_title_policy(spec)
         if title in specs:
             raise ValueError(f"--title-policy: {title} given twice")
-        specs[title] = (path, temperature)
-    searches = {}
+        specs[title] = (path, temperature, None)
     for spec in getattr(args, "title_search", None) or []:
         title = str(spec).partition("=")[0]
         if title not in specs:
             raise ValueError(f"--title-search {spec!r}: no --title-policy for {title}")
-        if title in searches:
+        if specs[title][2] is not None:
             raise ValueError(f"--title-search: {title} given twice")
-        searches[title] = parse_title_search(spec, specs[title][0])[1]
+        specs[title] = (specs[title][0], specs[title][1], parse_title_search(spec, specs[title][0])[1])
+    return specs
+
+
+def load_title_policies(args, device: str, specs: Optional[dict] = None) -> dict:
+    """``--title-policy`` (and ``--title-search``) -> {title: ``titled.TitledPolicy``}: the bots' policies for titles
+    other than 1830, each searched with its title's ``--title-search`` critic when one is given."""
+    from rl18xx.agent.advisor.titled import TitledPolicy
+
+    specs = title_specs(args) if specs is None else specs
     return {
-        title: TitledPolicy(title, path, device=device, temperature=temperature, search=searches.get(title))
-        for title, (path, temperature) in specs.items()
+        title: TitledPolicy(title, path, device=device, temperature=temperature, search=search)
+        for title, (path, temperature, search) in specs.items()
     }
+
+
+def titled_analysis_systems(specs: dict, device: str) -> dict:
+    """{title: a callable building its ``titled_analysis.TitledSystem``} for the analysis (``analysis_jobs`` builds one
+    on the first analysis of its title): the ``--title-policy`` checkpoint and, with ``--title-search``, its critic
+    and search settings (the critic's win head); without one the title's analysis is policy only."""
+    from rl18xx.agent.advisor.titled_analysis import TitledSystem
+
+    def factory(title, path, temperature, search):
+        return lambda: TitledSystem(title, path, temperature=temperature, search=search, device=device)
+
+    return {title: factory(title, *spec) for title, spec in specs.items()}
 
 
 def run(args) -> None:
@@ -546,7 +571,9 @@ def run(args) -> None:
         torch.set_num_threads(args.cpu_threads)
     models = load_models(args, device)
     labels = models.labels
-    title_policies = load_title_policies(args, device)
+    specs = title_specs(args)
+    # The bots' title policies (only they play); the analysis builds its own on its first game of a title.
+    title_policies = load_title_policies(args, device, specs) if getattr(args, "bots", False) else {}
     for title, policy in title_policies.items():
         labels[f"play_{title}"] = policy.label  # shown by /api/health and the admin page
         LOGGER.info(
@@ -571,7 +598,15 @@ def run(args) -> None:
         raise SystemExit("--require-token needs --api-token-file")
     from rl18xx.agent.advisor.analysis_jobs import DEFAULT_CACHE_DIR, AnalysisService
 
-    analysis = AnalysisService(advisor, getattr(args, "analysis_cache_dir", None) or DEFAULT_CACHE_DIR)
+    analysis = AnalysisService(
+        advisor,
+        getattr(args, "analysis_cache_dir", None) or DEFAULT_CACHE_DIR,
+        titled=titled_analysis_systems(specs, device),
+    )
+    for title, (path, _, search) in specs.items():
+        LOGGER.info(
+            "Analysis of %s games: %s%s", title, path, f" + {search.value}" if search and search.value else " (policy only)"
+        )
     app = create_app(
         advisor,
         port=args.port,
