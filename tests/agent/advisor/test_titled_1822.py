@@ -198,6 +198,34 @@ def test_a_train_bought_from_another_players_corporation_stops_the_bot(site_game
     pytest.skip("no position with another player's train in this fixture's window")
 
 
+def test_a_first_turn_l_named_l0_is_a_depot_purchase(site_game, policy):
+    """A minor's first-turn L (FirstTurnHousekeeping) is offered as "L-0" whoever holds L-0 by then (Ruby's UI
+    posts it so, and Ruby buys the depot's next train with it): a fixed-price move, so the guard lets it through
+    even where L-0 is another player's minor's (dev game 1306 stopped there, 2026-11-29)."""
+    from rl18xx.agent.alphazero.generic_play import title_play
+
+    play = title_play("1822")
+    for count in range(30, 400):
+        live = TitledGame(active(site_game, count))
+        if live.finished or live.acting() is None or live.acting()[0] != "corporation":
+            continue
+        seat = live.acting_seat()
+        legal = play.legal(live.raw)
+        for k, wire in enumerate(legal.wires):
+            if wire.get("type") != "buy_train" or wire.get("train") != "L-0":
+                continue
+            _, owner = live.raw.g1822_train_info("L-0")
+            president = live.owner_seat(owner) if owner not in ("", "depot") else None
+            if president is None or president == seat:
+                continue
+            assert int(legal.price_range[k][0]) < 0  # fixed price: the depot's L
+            policy._check_own_trade(live, wire, seat, ranged=False)
+            with pytest.raises(AutoplayError, match="don't trade with other players"):
+                policy._check_own_trade(live, wire, seat)  # the same train id as an open-price buy would stop
+            return
+    pytest.skip("no first-turn L offered while L-0 is another player's minor's in this fixture's window")
+
+
 @pytest.fixture
 def hub(tmp_path, policy):
     hub = BotHub(None, tmp_path / "bots.json", connectors={LOCAL: Idle, PUBLIC: Idle}, titled={"1822": policy})
