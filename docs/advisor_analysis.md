@@ -249,10 +249,21 @@ on the title-generic models the bots play (`titled_analysis.py`; `analysis_jobs`
 - **Think longer** refuses the last position of a game the site ended with "end game" (our engine doesn't play it,
   so the game isn't over there).
 
-Speed (CPU, 4 threads, the side-work cores at nice 19, the machine at load ~64): a 200-readout 1867 search takes
-~4 s uncontended (~8 s at that load; 1830's 0.8 s); think longer at 800 / 1600 / 3200 readouts ~13 / 25 / 50 s.
-The 221-action 1867 fixture took 332 s (171 decisions, 27 verifying searches + 14 child searches: the searches
-are 97% of it).
+Speed (the side-work cores at nice 19, the machine at load 50-80). The searches are nearly all of it, so the
+verifying searches of a batch run in lockstep (`LOCKSTEP_TREES` 8 trees per network request, a round at a time
+under the search lock, so a think waits at most one round) and the critic's forwards are value-only: the 221-action
+1867 fixture went from 332 s to 84 s (31 searches + 18 child searches), the first 420 actions of the 4-human 1822
+fixture (110 + 51) from 1126 s to 630 s. Games with bots need far fewer searches (a bot's move rarely screens 4 pp
+below the model's). Think longer, one search: 1867 ~4 / 13 / 25 / 50 s at 200 / 800 / 1600 / 3200 readouts, 1822
+~6 / 18 s at 200 / 800 outside a unit (1830: 0.8 / 3-6 / 13 s). The eval graph of a whole game: ~4 s (1867, 737
+positions) to ~17 s (1822, 1,197 positions), cached per position (an analysis fills the cache).
+
+**Threads.** Inside a systemd unit on the shared cores, OpenMP's default spin-waiting threads starved each other:
+the same 200-readout 1822 search took 93 s at 4 threads against 5.7 s run from a shell. With
+`OMP_WAIT_POLICY=PASSIVE` it took 18.6 s at 4 threads, 11.7 s at 2, 12.7 s at 1 (800 readouts: 54 / 39 / 50 s); the
+1830 end-game fixture's whole analysis 194 s (4, spinning) against 137 s (2, passive). `advisor_next.sh` runs 2
+passive threads (`THREADS`). The bots' units (`rl18xx-bot-backend*`, 4 spinning threads, searched 1867) may lose
+the same way: not changed here.
 
 ## The auction "Think harder" fix
 

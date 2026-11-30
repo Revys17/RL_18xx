@@ -27,6 +27,10 @@ PORT=${PORT:-5012}
 TOKEN_FILE=${TOKEN_FILE:-$HOME/.config/18xx/next_advisor_token}
 CACHE_DIR=${CACHE_DIR:-$HOME/.cache/rl18xx-advisor/analysis}
 CPUS=${CPUS:-24-31,56-63}
+# Torch threads, waiting passively between parallel regions (2026-11-30): inside a systemd unit on the shared side
+# cores, OpenMP's default spin-waiting threads starved each other -- a 200-readout 1822 search took 93 s at 4 threads
+# against 12 s at 2 passive ones (5.7 s outside a unit), and the 1830 end-game fixture's analysis 194 s against 137 s.
+THREADS=${THREADS:-2}
 if [ -z "${PYTHON:-}" ]; then
   if [ -x "$PWD/.venv/bin/python" ]; then PYTHON=$PWD/.venv/bin/python
   else PYTHON=/home/revys/workspace/RL_18xx/.claude/worktrees/autoplay/.venv/bin/python; fi
@@ -54,7 +58,7 @@ fi
 # CPU pinning: taskset, not AllowedCPUs= (this machine's user manager delegates only the cpu, memory and
 # pids controllers, so systemd silently ignores AllowedCPUs= in a user unit). taskset execs python, so the
 # unit's main process is the advisor itself, on the side-work cores at nice 19 (the spec's rule).
-CMD=(/usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads 4 --host 0.0.0.0 --port "$PORT"
+CMD=(/usr/bin/taskset -c "$CPUS" "$PYTHON" main.py advisor --device cpu --cpu-threads "$THREADS" --host 0.0.0.0 --port "$PORT"
   --policy "$GEN4" --auction-policy "$SL10" --value "$VALUE_V2" --search-value "$CRITIC"
   --play-policy "$GEN4" --play-value "$CRITIC" --play-auction-policy "$GEN4" --play-auction-value "$CRITIC"
   --api-token-file "$TOKEN_FILE" --require-token --analysis-cache-dir "$CACHE_DIR" "${TITLE_ARGS[@]}")
@@ -71,7 +75,7 @@ if [ "${1:-}" = --persist ]; then
     echo
     echo "[Service]"
     echo "WorkingDirectory=$PWD"
-    echo "Environment=CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=4 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD"
+    echo "Environment=CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=$THREADS OMP_WAIT_POLICY=PASSIVE PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD"
     echo "Nice=19"
     echo "MemoryMax=12G"
     echo "ExecStart=${CMD[*]}" # (no spaces or quotes in these paths)
@@ -88,7 +92,8 @@ else
   systemctl --user stop "$UNIT" 2>/dev/null || true
   systemctl --user reset-failed "$UNIT" 2>/dev/null || true
   systemd-run --user --unit="$UNIT" -p MemoryMax=12G -p WorkingDirectory="$PWD" -p Nice=19 \
-    -E CUDA_VISIBLE_DEVICES= -E OMP_NUM_THREADS=4 -E PYTHONDONTWRITEBYTECODE=1 -E PYTHONPATH="$PWD" \
+    -E CUDA_VISIBLE_DEVICES= -E OMP_NUM_THREADS="$THREADS" -E OMP_WAIT_POLICY=PASSIVE -E PYTHONDONTWRITEBYTECODE=1 \
+    -E PYTHONPATH="$PWD" \
     "${CMD[@]}"
 fi
 # Check the pinning took: the main process's allowed CPUs and nice value.
