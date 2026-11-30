@@ -237,8 +237,7 @@ class AnalysisService:
             if refused is not None:
                 raise refused
             return None
-        analyser = self.titled_analyser(title)
-        if analyser is None:
+        if title not in self._titled_systems:
             raise Unsupported(
                 f"{title or 'This title'} isn't supported: the advisor analyses {', '.join(self.titles)}.",
                 "unsupported_title",
@@ -246,7 +245,7 @@ class AnalysisService:
         refused = unsupported_titled(game)
         if refused is not None:
             raise refused
-        return analyser
+        return self.titled_analyser(title)  # (its models load on the title's first game)
 
     # ------------------------------------------------------------ analyses
     def analysis_id(self, game: dict, depth: str, analyser=None) -> str:
