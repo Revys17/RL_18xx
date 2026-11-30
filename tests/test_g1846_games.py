@@ -79,10 +79,30 @@ def test_the_fixtures_reach_every_round_and_every_end():
 
 
 STUCK = "closed_last_operator_ruby_stuck.json"
+# Ruby's round left on a stale memoized step (docs/RUST_PORT_1817_1871_1846.md §12.31 finding 1, §12.35): the walk's
+# last move leaves the round's last operator with no step blocking while Ruby's `finished?` reads the memo
+STALE_MEMO = {
+    # another corporation (ERIE) closes on the close cell after the president's $10 sale in C&O's BuyTrain
+    "stale_memo_close_in_buy_train.json": "C&O",
+    # GT's turn starts on a memoized BuyCompany that skipping the earlier steps left with nothing to do
+    "stale_memo_turn_start.json": "GT",
+    # GT's turn starts on a memoized BuyTrain; the generator then offered the president's sale, which Ruby raises on
+    "stale_memo_ruby_raises_on_sale.json": "GT",
+}
+# Ruby's dead end after a president's emergency sale (§12.31 finding 2): `must_spend` leaves no train to buy
+EBUY_STUCK = {"ebuy_partial_president_cert.json": "PRR", "ebuy_whole_president_cert.json": "ERIE"}
+NOT_RUBYS = {STUCK, *STALE_MEMO}
 
 
-@pytest.mark.parametrize("entry", [g for g in REG_GAMES if g["file"] != STUCK],
-                         ids=[g["file"] for g in REG_GAMES if g["file"] != STUCK])
+def _engine(game: dict):
+    return engine_rs.BaseGame.new_titled(
+        "1846", {p["id"]: p["name"] for p in game["players"]}, game["settings"]["optional_rules"] or None,
+        game["settings"]["seed"],
+    )
+
+
+@pytest.mark.parametrize("entry", [g for g in REG_GAMES if g["file"] not in NOT_RUBYS],
+                         ids=[g["file"] for g in REG_GAMES if g["file"] not in NOT_RUBYS])
 def test_regression_walk_matches_ruby(entry):
     _compare(json.loads((REGRESSION / entry["file"]).read_text()), entry["rows"])
 
@@ -116,3 +136,66 @@ def test_closed_last_operator_follows_the_printed_rules():
     snap = json.loads(g.g1846_snapshot())
     assert (snap["round"], snap["round_num"], snap["ent"]) == ("Operating", 2, "B&O")
     assert json.loads(g.g1846_legal_moves_json("rules"))
+
+
+@pytest.mark.parametrize("name", sorted(STALE_MEMO))
+def test_stale_memo_turn_ends_by_the_printed_rules(name):
+    """The round's last operator is left on Ruby's memoized step with no step blocking: Ruby's `finished?` reads the
+    memo, so Ruby's game stops (every action "No step found"). The engine matches every Ruby row before that last move,
+    then ends the turn — and the round — by the printed rules, says so, and the next round has moves."""
+    from scripts.ruby_diff import diffs, rust_dump, split
+
+    entry = next(g for g in REG_GAMES if g["file"] == name)
+    game = json.loads((REGRESSION / name).read_text())
+    states, _final, exc = split(rust_dump(game))
+    rb_states, _rb_final, rb_exc = split(entry["rows"])
+    assert exc is None and rb_exc is None
+    last = game["actions"][-1]["id"]
+    for fid, rb in rb_states.items():
+        if fid != last:
+            assert diffs(states[fid], rb, "1846") == [], f"file action {fid}"
+    rb = rb_states[last]
+    assert rb["round"] == "Operating" and rb["ent"] == STALE_MEMO[name]
+    g = _engine(game)
+    for a in game["actions"]:
+        assert g.g1846_ruby_dead_end() is None
+        g.process_action(dict(a))
+    assert "memoized step" in g.g1846_ruby_dead_end() and "printed rules" in g.g1846_ruby_dead_end()
+    assert json.loads(g.g1846_snapshot())["round"] == "Stock"
+    assert json.loads(g.g1846_legal_moves_json("rules"))
+
+
+@pytest.mark.parametrize("name", sorted(EBUY_STUCK))
+def test_emergency_sale_dead_end_lifts_the_variant_rule(name):
+    """After the president's sale Ruby's `must_spend` leaves the corporation no variant of the depot's train, no
+    bankruptcy and no pass (both engines' states equal Ruby's to the end: test_regression_walk_matches_ruby). The engine
+    records the dead end and, by the printed rules, lets the corporation buy a depot train its money reaches."""
+    game = json.loads((REGRESSION / name).read_text())
+    g = _engine(game)
+    for a in game["actions"]:
+        assert g.g1846_ruby_dead_end() is None
+        g.process_action(dict(a))
+    assert "must_spend" in g.g1846_ruby_dead_end()
+    corp = EBUY_STUCK[name]
+    for policy in ("rules", "restricted"):
+        moves = json.loads(g.g1846_legal_moves_json(policy))
+        assert moves and all(m["wire"]["type"] == "buy_train" and m["wire"]["entity"] == corp for m in moves)
+    buy = json.loads(g.g1846_legal_moves_json("rules"))[0]["wire"]
+    g.process_action(dict(buy, id=game["actions"][-1]["id"] + 1))
+    assert json.loads(g.g1846_snapshot())["corps"][corp]["tr"]
+
+
+def test_restricted_policy_falls_back_to_the_cross_player_moves():
+    """A RESTRICTED walk where, after a needed president's emergency sale, `must_spend` rules out the depot's trains and
+    only other presidents' trains are left (§12.31 finding 3): RESTRICTED offers those (g1822's and g1867's fallback)
+    instead of nothing, and they are the rules policy's moves."""
+    game = json.loads((REGRESSION / "restricted_fallback.json").read_text())
+    g = _engine(game)
+    for a in game["actions"]:
+        g.process_action(dict(a))
+    assert g.g1846_ruby_dead_end() is None
+    restricted = json.loads(g.g1846_legal_moves_json("restricted"))
+    rules = json.loads(g.g1846_legal_moves_json("rules"))
+    assert restricted and restricted == rules
+    assert all(m["wire"]["type"] == "buy_train" and m["range"] for m in restricted)
+
