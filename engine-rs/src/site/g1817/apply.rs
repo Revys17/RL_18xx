@@ -104,13 +104,12 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
         // (the winner's corporation started by this move: its winning bid is new, or already settled within it)
         match (&b.winning, now) {
             (None, Some(w)) => Some(w),
-            (None, None) => match &action {
-                Action::CorporationBid { .. } | Action::Pass { .. } if b.key.kind == RoundKind::Stock => {
-                    // an auction settled and the corporation parred and sized within this one move
-                    g.game.g17().corps.iter().find(|(s, c)| c.ipoed && !b.started.contains(s)).and_then(|(s, _)| super::corp_owner(&g.game, s).map(|p| (p, s.clone())))
-                }
-                _ => None,
-            },
+            // an auction settled and the corporation parred and sized within this one move: by a bid or a pass, or by
+            // a corporate action of the bidder whose turn it was (a redemption or a loan for their corporation passes
+            // them out of the auction: Ruby's "<player> passes on <corp>" in the same move)
+            (None, None) if b.key.kind == RoundKind::Stock => {
+                g.game.g17().corps.iter().find(|(s, c)| c.ipoed && !b.started.contains(s)).and_then(|(s, _)| super::corp_owner(&g.game, s).map(|p| (p, s.clone())))
+            }
             _ => None,
         }
     };
