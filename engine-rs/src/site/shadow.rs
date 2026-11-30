@@ -178,6 +178,9 @@ fn owner_code(e: &EntityId) -> String {
 
 /// The shadow key of the position now. `last` is the raw action the position follows (None at the start).
 pub fn key(g: &mut SiteGame, last: Option<&Value>) -> Value {
+    if g.game.g1817.is_some() {
+        return super::g1817::key::key(g, last);
+    }
     if g.game.g1822.is_some() {
         return super::g1822::key::key(g, last);
     }
