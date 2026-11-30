@@ -414,44 +414,61 @@ pub fn checked_run(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
     let Ok(Action::RunRoutes { routes: posted_routes, .. }) = super::super::json::action_from_json(a) else {
         return Err(refused("A run needs its routes"));
     };
+    // each posted route against a router's route of a train of the same type (two unrun trains of a type are the
+    // same train to the run: the router's own pairing first), the posted train kept
+    let kind = |id: &str| g.game.g1846_find_train(id).map(|(_, t)| t.name).unwrap_or_default();
+    let mut used = vec![false; routes.len()];
     let mut run: Vec<RouteData> = Vec::new();
     let mut travel: Vec<Vec<String>> = Vec::new();
+    let mut posted_ids: Vec<&str> = Vec::new();
     for p in &posted_routes {
-        let Some(router) = routes.iter().find(|r| r.train_name == p.train_name) else { return Err(best()) };
-        let canon = with_ruby_hexes(router.clone(), &router.hexes);
-        let same_stops = if p.nodes.is_empty() {
-            !p.connections.is_empty() && stop_hexes(p) == node_hexes(&canon)
-        } else {
-            let (mut ps, mut rs) = (p.nodes.clone(), canon.nodes.clone());
-            ps.sort();
-            rs.sort();
-            ps == rs
-        };
-        let (stored, stops) = match ruby_form(&p.connections, &canon) {
-            Some((mut f, stops)) => {
-                let posted_hexes = with_ruby_hexes(p.clone(), &f.hexes).hexes;
-                if f.connections.len() == 1 && posted_hexes.iter().rev().eq(f.hexes.iter()) {
-                    f.hexes = posted_hexes;
-                }
-                (f, stops)
-            }
-            None if same_stops => {
-                let stops = canon.nodes.clone();
-                (canon, stops)
-            }
-            None => return Err(best()),
-        };
-        if !p.nodes.is_empty() && !same_stops {
-            return Err(best());
+        if posted_ids.contains(&p.train_name.as_str()) {
+            return Err(refused("Cannot run train twice"));
         }
-        run.push(stored);
+        posted_ids.push(p.train_name.as_str());
+        let mut order: Vec<usize> = (0..routes.len()).filter(|&i| !used[i] && routes[i].train_name == p.train_name).collect();
+        order.extend((0..routes.len()).filter(|&i| !used[i] && routes[i].train_name != p.train_name && kind(&routes[i].train_name) == kind(&p.train_name)));
+        let mut found = None;
+        for i in order {
+            let router = &routes[i];
+            let canon = with_ruby_hexes(router.clone(), &router.hexes);
+            let same_stops = if p.nodes.is_empty() {
+                !p.connections.is_empty() && stop_hexes(p) == node_hexes(&canon)
+            } else {
+                let (mut ps, mut rs) = (p.nodes.clone(), canon.nodes.clone());
+                ps.sort();
+                rs.sort();
+                ps == rs
+            };
+            let stored = match ruby_form(&p.connections, &canon) {
+                Some((mut f, stops)) => {
+                    let posted_hexes = with_ruby_hexes(p.clone(), &f.hexes).hexes;
+                    if f.connections.len() == 1 && posted_hexes.iter().rev().eq(f.hexes.iter()) {
+                        f.hexes = posted_hexes;
+                    }
+                    Some((f, stops))
+                }
+                None if same_stops => {
+                    let stops = canon.nodes.clone();
+                    Some((canon, stops))
+                }
+                None => None,
+            };
+            if let Some((mut f, stops)) = stored {
+                if !p.nodes.is_empty() && !same_stops {
+                    continue;
+                }
+                f.train_name = p.train_name.clone();
+                found = Some((i, f, stops));
+                break;
+            }
+        }
+        let Some((i, f, stops)) = found else { return Err(best()) };
+        used[i] = true;
+        run.push(f);
         travel.push(stops);
     }
-    let (mut theirs, mut mine): (Vec<&str>, Vec<&str>) =
-        (run.iter().map(|r| r.train_name.as_str()).collect(), routes.iter().map(|r| r.train_name.as_str()).collect());
-    theirs.sort();
-    mine.sort();
-    if theirs != mine {
+    if used.iter().any(|u| !u) {
         return Err(best());
     }
     // (priced over the stops in turn: the engine's pricer reads its route's connections, as Ruby's)

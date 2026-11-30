@@ -68,7 +68,7 @@ fn stock_programs(g: &mut SiteGame, pid: u32, now: i64) -> Vec<Value> {
                     continue;
                 }
                 let unconditional = prog.get("unconditional").and_then(Value::as_bool).unwrap_or(false);
-                let reason = if unconditional { None } else { super::super::programs::should_stop_1846(g, pid, None) };
+                let reason = if unconditional { None } else { super::super::programs::should_stop_1846(g, pid, None, now) };
                 match reason {
                     Some(r) => out.push(disable(pid, &r, now)),
                     None => out.push(pass(json!(pid), "player", now)),
@@ -115,7 +115,7 @@ fn stock_programs(g: &mut SiteGame, pid: u32, now: i64) -> Vec<Value> {
                         continue;
                     }
                     let share = cands[0].clone();
-                    if let Some(r) = super::super::programs::should_stop_1846(g, pid, Some(&share)) {
+                    if let Some(r) = super::super::programs::should_stop_1846(g, pid, Some(&share), now) {
                         out.push(disable(pid, &r, now));
                         continue;
                     }

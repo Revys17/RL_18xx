@@ -140,3 +140,103 @@ fn generated_games_replay_to_their_keys() {
         }
     }
 }
+
+fn gen_game() -> Value {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1846_gen/gen-1846-5.json");
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// The receivership's run is the site's automatic move (Caleb's decision): the move that brings a corporation in
+/// receivership to its Route step carries the router's run as an auto action; a game stored standing there asks
+/// nobody (the site's acting list is empty, no menu), the key keeps Ruby's acting (every player), and any next post
+/// (a chat message) makes the run.
+#[test]
+fn a_receivership_runs_automatically() {
+    let data = gen_game();
+    let acts = data["actions"].as_array().unwrap().clone();
+    let k = acts
+        .iter()
+        .position(|a| a["auto_actions"].as_array().is_some_and(|x| x.iter().any(|y| y["type"] == "run_routes")))
+        .expect("a receivership run");
+    let strip = |a: &Value| -> Value {
+        let mut b = a.clone();
+        let o = b.as_object_mut().unwrap();
+        o.remove("auto_actions");
+        o.remove("id");
+        b
+    };
+    let bare = |v: &Value| -> Vec<Value> {
+        v.as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut x| {
+                x.as_object_mut().unwrap().remove("created_at");
+                x
+            })
+            .collect()
+    };
+    // the move decided again on the stored game before it: Rust's auto actions are the runs
+    let mut before = data.clone();
+    before["actions"] = json!(acts[..k].to_vec());
+    let mut g = SiteGame::load(&before).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    let d = super::super::authority::decide(&mut g, &strip(&acts[k]), acts[k]["user"].as_u64(), 1).unwrap();
+    assert_eq!(bare(&d.action["auto_actions"]), bare(&acts[k]["auto_actions"]));
+    assert!(super::receivership_run(&g.game).is_none());
+    // a game stored standing at the receivership's Route step (its auto actions not made)
+    let mut legacy = data.clone();
+    let mut cut: Vec<Value> = acts[..=k].to_vec();
+    cut[k].as_object_mut().unwrap().remove("auto_actions");
+    legacy["actions"] = json!(cut);
+    let mut g = SiteGame::load(&legacy).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    let corp = super::receivership_run(&g.game).expect("a receivership at its Route step");
+    assert!(super::receivership(&g.game, &corp));
+    assert_eq!(super::site_acting(&g), Some(Vec::new()));
+    assert!(super::site_active_players(&g).is_empty());
+    let key = super::super::shadow::key_now(&mut g);
+    assert_eq!(key["acting"].as_array().unwrap().len(), g.game.players.iter().filter(|p| !p.bankrupt).count(), "{}", key["acting"]);
+    assert_eq!(super::super::authority::state(&mut g, &key)["acting"], json!([]));
+    for p in g.players.iter().map(|p| p.0).collect::<Vec<_>>() {
+        assert!(super::super::menu::menu(&mut g, p).is_null(), "player {p} is asked to run {corp}");
+    }
+    let snap = super::view::snapshot(&g, g.current_action_id);
+    assert_eq!(snap["activePlayers"], json!([]));
+    assert!(snap["g1846"]["receivership"].as_array().unwrap().contains(&json!(corp)), "{}", snap["g1846"]["receivership"]);
+    // a player's post of the router's run is taken (Ruby lets any player post it); a chat message makes it too
+    let mut g2 = g.clone();
+    let mut run = super::act::router_action(&mut g2, &corp);
+    run.as_object_mut().unwrap().remove("created_at");
+    let d = super::super::authority::decide(&mut g2, &run, Some(1), 2).unwrap();
+    assert_eq!(d.action["type"], "run_routes");
+    let d = super::super::authority::decide(&mut g, &json!({"type": "message", "entity": 1, "entity_type": "player", "message": "go on"}), Some(1), 3).unwrap();
+    let autos = d.action["auto_actions"].as_array().unwrap();
+    assert!(autos.iter().any(|a| a["type"] == "run_routes" && a["entity"] == json!(corp)), "{autos:?}");
+    assert!(super::receivership_run(&g.game).is_none());
+    // the generated game replays to its end
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert!(g.stopped.is_none() && g.finished(), "{:?}", g.stopped);
+}
+
+/// A held-back move the printed rules allow (a sale into Ruby's dead end) is taken when posted; and the own-only rule
+/// leaves a corporation that may only buy another president's train with a dead end that names it.
+#[test]
+fn cross_player_moves_are_left_out_of_menus_and_taken_when_posted() {
+    // 10264 @42: GT may buy BIG4 (another player's minor) and others' privates in Ruby's set: left out, named
+    let mut g = cut("10264.json", 43);
+    let pid = super::menu_player(&g).unwrap();
+    let m = super::super::menu::menu(&mut g, pid);
+    let left = m["othersLeftOut"].as_array().unwrap();
+    assert!(left.iter().any(|x| x["sym"] == "BIG4" && x["kind"] == "minor"), "{m}");
+    assert!(!m["moves"].as_array().unwrap().iter().any(|x| x["action"]["company"] == "BIG4"), "{m}");
+    // posted (an Opal page, a bot): Ruby's set takes it
+    let corp = m["actor"]["id"].as_str().unwrap().to_string();
+    let posted = json!({"type": "buy_company", "entity": corp, "entity_type": "corporation", "company": "BIG4", "price": 1});
+    let stored = super::super::authority::check(&mut g, &posted).unwrap();
+    assert_eq!(stored["company"], "BIG4");
+}

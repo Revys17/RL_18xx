@@ -404,12 +404,18 @@ pub fn should_stop_1817(g: &mut SiteGame, me: u32, share: Option<&(String, u32)>
 }
 
 /// `should_stop_applying_program` for 1846's stock round (`g1846::autos`): `must_sell?` (the engine's), then the
-/// history since the player's program was enabled.
-pub fn should_stop_1846(g: &mut SiteGame, me: u32, share: Option<&(String, u32)>) -> Option<String> {
+/// history since the player's program was enabled. `now`: the time of the move being decided. A program made by an
+/// auto action of this very move (a buy program's `auto_pass_after`: no id, made at `now`) is Ruby's `Time.now`, later
+/// than every stored action of the same second (`Action#<=>` compares `Time.at` of an integer with a live Time), so an
+/// action stored in that second is before it.
+pub fn should_stop_1846(g: &mut SiteGame, me: u32, share: Option<&(String, u32)>, now: i64) -> Option<String> {
     if g.game.g1846_must_sell(g.seat(me)) {
         return Some(format!("{} must sell shares", player_name(g, me)));
     }
-    let meta = g.program_meta.get(&me).cloned().unwrap_or((None, 0));
+    let mut meta = g.program_meta.get(&me).cloned().unwrap_or((None, 0));
+    if meta.0.is_none() && meta.1 == now {
+        meta.1 = now + 1;
+    }
     should_stop(g, me, &meta, share, &[])
 }
 

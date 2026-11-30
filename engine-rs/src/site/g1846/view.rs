@@ -485,7 +485,7 @@ pub fn static_info(g: &SiteGame) -> Value {
         .map(|c| {
             let minor = fam.minors.contains(&c.sym);
             json!({"sym": c.sym, "name": c.name, "home": c.home_hex, "tokenCount": c.token_prices.len(), "tokenPrices": c.token_prices,
-                   "floatPercent": c.float_percent, "capitalization": "incremental", "sharePercent": if minor { 100 } else { 10 },
+                   "floatPercent": if minor { 0 } else { c.float_percent }, "capitalization": "incremental", "sharePercent": if minor { 100 } else { 10 },
                    "maxOwnership": c.max_ownership_percent, "type": if minor { "minor" } else { "major" }})
         })
         .collect();

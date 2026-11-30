@@ -439,7 +439,10 @@ fn assign_parts(g: &SiteGame, mine: &[Offer], m: &mut Map<String, Value>) {
             let hex = st.hex_assign.iter().find(|(_, v)| v.contains(&co)).map(|(h, _)| h.clone());
             let corp = st.corp_assign.iter().find(|(_, v)| v.contains(&co)).map(|(c, _)| c.clone());
             let skip = of(mine, "pass").find(|o| sval(o.action.get("entity")) == co).map(|o| o.action.clone());
-            let owner = game.g1846_co_idx(&co).map(|i| game.companies[i].owner.0.clone());
+            let owner = game.g1846_co_idx(&co).and_then(|i| {
+                let o = &game.companies[i].owner;
+                o.player_id().map(|p| format!("p:{}", g.site_id(p))).or_else(|| o.corp_sym().map(|c| format!("c:{c}")))
+            });
             json!({"company": co, "name": company_name(g, &co), "owner": owner, "orStart": co == crate::g1846::stock::STEAMBOAT && game.g1846_blocking_for_steamboat(),
                    "current": {"hex": hex, "corp": corp}, "targets": targets, "skip": skip})
         })
@@ -535,6 +538,16 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
                 .get(&crate::g1846::tokens::res_key(&hex, *city_index as usize))
                 .is_some_and(|v| v.iter().any(|r| r.as_deref() == Some(payer.as_str()) || r.as_deref() == Some(entity_id.as_str())));
             let mut x = json!({"hex": hex, "city": city_index, "cities": cities, "price": price, "home": false, "reserved": reserved, "action": o.action});
+            // a corporation's own reserved station (PRR's E11, B&O's H12: $40 connected, a teleport dearer while the
+            // reservation holds, until phase IV)
+            let st = g.game.g46();
+            let ab = g.game.fam46().corporation_abilities_of(&payer).iter().enumerate().find(|(i, a)| {
+                a.kind == "token" && a.hexes.contains(&hex.as_str()) && !st.removed_abilities.iter().any(|(e, j)| *e == payer && j == i)
+            });
+            if let Some((_, a)) = ab {
+                let teleport = a.teleport_price.is_some_and(|t| price == t as i32);
+                x["special"] = json!({"words": a.description, "price": a.price, "teleportPrice": a.teleport_price, "teleport": teleport});
+            }
             if via_company {
                 x["via"] = json!(entity_id);
                 x["tokener"] = json!(payer);
@@ -558,10 +571,13 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
                 let home = game.title_def().corporations().iter().find(|d| d.sym == company_sym.as_str()).map(|d| d.home_hex.to_string()).unwrap_or_default();
                 let has_token_there = game.hex_ref(&home).is_some_and(|h| h.tile.cities.iter().any(|c| c.tokens.iter().flatten().any(|t| t.corporation_id == corp)));
                 let room = game.g1846_room(&corp);
-                json!({"cash": cash, "train": "2", "token": if has_token_there { Value::Null } else { json!(home) },
-                       "words": format!("{} brings its ${cash}, its 2-train (already run this round) and {}", company_name(g, company_sym),
+                let ran = ci.is_some_and(|ci| game.corporations[ci].trains.iter().any(|t| t.operated));
+                json!({"cash": cash, "train": "2", "trainRan": ran, "token": if has_token_there { Value::Null } else { json!(home) },
+                       "words": format!("{} brings its ${cash}, its 2-train{} and {}", company_name(g, company_sym),
+                                        if ran { " (already run this round)" } else { "" },
                                         if has_token_there { "no station (the corporation is there already: the minor's is removed)".to_string() } else { format!("its station on {home}") }),
-                       "trainRoom": room})
+                       "trainRoom": room,
+                       "roomWords": if room { Value::Null } else { json!("No room for the minor's train: the purchase is refused (Cannot buy minor because train tight)") }})
             });
             let r = o.m.price?;
             Some(json!({"sym": company_sym, "name": company_name(g, company_sym), "value": value, "min": r.lo, "max": r.hi, "minor": minor,
@@ -725,7 +741,8 @@ fn train_parts(g: &mut SiteGame, corp: &str, mine: &[Offer]) -> (Value, Value) {
                      "president": pres.map(|p| player_json(g, p)), "others": others, "exchanges": [], "sell": [],
                      "canIssue": can_issue, "emergencyIssued": game.or46().emergency_issued,
                      "variantRule": "Only the cheaper variant when the president's money can't reach the dearer",
-                     "noOtherTrainsInEmergency": must && cash < game.g1846_min_depot_price()});
+                     "presidentSold": game.or46().last_share_sold_price.is_some(),
+                     "othersWords": "Once the president has sold shares to raise money, no train from another corporation (EBUY_FROM_OTHERS :never)"});
     (json!(trains), buy)
 }
 
