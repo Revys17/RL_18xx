@@ -221,10 +221,43 @@ pub fn check_move(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
     let all = moves(g);
     for (m, w) in &all {
         if same(g, a, w, m) {
-            return Ok(canonical(a, w, m));
+            let mut out = canonical(a, w, m);
+            if let Some(shares) = posted_certificates(g, a, w) {
+                out["shares"] = shares;
+            }
+            return Ok(out);
         }
     }
     Err(refused(why_not(g, a, &all)))
+}
+
+/// The posted certificates of a share move that matched a generated one naming others of the same holders, size,
+/// president's certificate and percent (`shares_key`), when the engine takes them as posted (on a copy, with no Ruby
+/// leniency noted): they are the player's choice, and Ruby's (which takes the bundle it is given). Not always the same
+/// state as the generator's: a Shortline treasury sale naming its buyable shares sells those, where the generator's
+/// cumulative bundle may hold a reserved exchange share (rl18xx-next's authority replay, scrape 254771 @280); an
+/// exchange names the reserved share the player picked. None when they are the generator's, or the engine refuses them.
+fn posted_certificates(g: &SiteGame, posted: &Value, w: &Value) -> Option<Value> {
+    if !matches!(atype(w), "buy_shares" | "sell_shares") {
+        return None;
+    }
+    let ids = |a: &Value| -> Vec<String> {
+        let mut v: Vec<String> = a.get("shares").and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        v.sort();
+        v
+    };
+    let mine = ids(posted);
+    if mine.is_empty() || mine == ids(w) {
+        return None;
+    }
+    let mut trial = w.clone();
+    trial["shares"] = posted.get("shares")?.clone();
+    let action = super::super::json::action_from_json(&trial).ok()?;
+    let mut c = g.game.clone_for_search_without_log();
+    let lenient = c.g71().leniencies.len();
+    c.g1871_set_pending(super::pending_of(&trial));
+    c.process_action_internal(&action).ok()?;
+    (c.g71().leniencies.len() == lenient).then(|| trial["shares"].clone())
 }
 
 /// Why a posted move matches nothing: the engine's own words where it refuses it (Ruby's dead ends: the printed rules'

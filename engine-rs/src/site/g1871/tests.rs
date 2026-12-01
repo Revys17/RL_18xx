@@ -319,3 +319,54 @@ fn a_stored_runs_revenue_str_follows_the_stops() {
     }
     assert!(runs > 100, "{runs}");
 }
+
+/// A share move is stored with the certificates posted when the generator's matching move names others of the same
+/// holder, size and percent and the engine takes the posted ones: the player's choice, as Ruby takes it (found by
+/// rl18xx-next's authority replay: a scrape game's Shortline treasury sale of three buyable shares stored as the
+/// generator's bundle holding a reserved exchange share, and an exchange's reserved share). At every position of the
+/// fixtures and generated games where a menu's sale of a player's shares leaves an equal certificate of the same
+/// holder out, the sale posted with that one swapped in is taken and stored as posted.
+#[test]
+fn a_share_move_keeps_the_certificates_posted() {
+    let mut seen = 0;
+    for (name, data) in fixtures().into_iter().chain(generated()) {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() && seen < 40 {
+            for p in super::menu_players(&g) {
+                let m = super::menu::menu(&mut g, p);
+                let sale = m["moves"].as_array().into_iter().flatten().find_map(|x| {
+                    let a = &x["action"];
+                    if a["type"] != "sell_shares" || a["entity_type"] != "player" {
+                        return None;
+                    }
+                    let ids: Vec<String> = a["shares"].as_array()?.iter().filter_map(|s| s.as_str().map(str::to_string)).collect();
+                    let st = g.game.g71();
+                    let first = st.shares.all[g.game.g1871_share_by_id(&ids[0])?].clone();
+                    if first.president {
+                        return None;
+                    }
+                    // another certificate of the same corporation, holder and percent the sale leaves out
+                    let other = st.shares.shares_of(&first.owner, &first.corp).into_iter().map(|i| &st.shares.all[i]).find(|s| {
+                        !s.president && s.percent == first.percent && s.buyable == first.buyable && !ids.contains(&s.id())
+                    })?;
+                    let mut swapped = ids.clone();
+                    swapped[0] = other.id();
+                    let mut posted = a.clone();
+                    posted["shares"] = json!(swapped);
+                    Some(posted)
+                });
+                if let Some(posted) = sale {
+                    let mut copy = g.clone();
+                    copy.raw.truncate(copy.pos);
+                    copy.kept.truncate(copy.pos);
+                    let (stored, _) = copy.act(&posted).unwrap_or_else(|e| panic!("{name} @{}: {e} {posted}", g.current_action_id));
+                    assert_eq!(stored["shares"], posted["shares"], "{name} @{}", g.current_action_id);
+                    seen += 1;
+                }
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+    }
+    assert!(seen >= 10, "{seen}");
+}
