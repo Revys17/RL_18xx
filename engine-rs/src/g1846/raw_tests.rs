@@ -239,3 +239,50 @@ fn rules_7_13_note_the_virtual_10_percent() {
     }
 }
 
+/// Rules 6.32 (2021): "Alternatively, a corporation may redeem any or all of its shares in the Stock Market, paying
+/// one value more than its current stock price ... (If its price is $550, pay $600.)"
+#[test]
+fn rules_6_32_redeeming_at_550_pays_600() {
+    let mut done = false;
+    for seed in 0..30u64 {
+        let mut found: Option<BaseGame> = None;
+        walk(4, 6_320 + seed, &[], 1200, 0.0, |g, _| {
+            if found.is_some() || g.r46().kind != RoundKind::Operating || g.or46().issue_closed {
+                return;
+            }
+            let Some(c) = g.g1846_or_entity() else { return };
+            if g.g1846_is_minor(&c) || g.g1846_receivership(&c) || g.g1846_percent_of(&EntityId::market(), &c) == 0 {
+                return;
+            }
+            let i = g.r46().steps.iter().position(|s| *s == Step::IssueShares).unwrap();
+            if g.g1846_step_active(i) {
+                found = Some(g.clone_for_search_without_log());
+            }
+        });
+        let Some(mut g) = found else { continue };
+        let corp = g.g1846_or_entity().unwrap();
+        let last = (0, g.g46().market.rows[0].len() - 1);
+        assert_eq!(g.g46().market.cell(last).unwrap().price, 550);
+        g.g1846_move_to(&corp, last);
+        let ci = g.g1846_ci(&corp);
+        g.corporations[ci].cash = 5_000;
+        let bundles = g.g1846_redeemable_shares(&corp);
+        assert!(!bundles.is_empty());
+        assert!(bundles.iter().all(|b| b.share_price == Some(600)), "the redemption price at $550 is $600");
+        let moves = g.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+        let m = moves
+            .iter()
+            .find(|m| matches!(&m.action, Action::BuyShares { entity_id, .. } if entity_id == &corp))
+            .expect("a redemption offered")
+            .clone();
+        let Action::BuyShares { percent, .. } = &m.action else { unreachable!() };
+        let n = (*percent as i32 / 10).max(1);
+        let cash = g.corporations[ci].cash;
+        g.g1846_apply_move(&m).unwrap();
+        assert_eq!(g.corporations[ci].cash, cash - 600 * n);
+        done = true;
+        break;
+    }
+    assert!(done, "no operating corporation with pool shares at its step A was found");
+}
+

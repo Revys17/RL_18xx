@@ -891,12 +891,19 @@ impl BaseGame {
 
     /// G1846#redeemable_shares(entity): while IssueShares is active, the
     /// pool's bundles priced one step right that the corporation can pay.
+    /// At the market's last column ($550) a share costs $600 (rules 6.32,
+    /// 2021: "If its price is $550, pay $600."; Caleb's decision,
+    /// 2026-12-01): Ruby's `find_share_price(:right)` stays at $550.
     pub(crate) fn g1846_redeemable_shares(&self, corp: &str) -> Vec<Bundle> {
         if self.g1846_is_minor(corp) || !self.g1846_issue_step_active() {
             return Vec::new();
         }
         let Some(at) = self.g1846_at(corp) else { return Vec::new() };
-        let price = self.g46().market.cell(self.g46().market.right(at)).map_or(0, |c| c.price);
+        let right = self.g46().market.right(at);
+        let mut price = self.g46().market.cell(right).map_or(0, |c| c.price);
+        if right == at && price == 550 {
+            price = 600;
+        }
         let cash = self.corporations[self.g1846_ci(corp)].cash;
         self.g1846_bundles_for_corporation(&EntityId::market(), corp)
             .into_iter()
