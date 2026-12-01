@@ -298,7 +298,11 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             let corp = super::super::game::operator_in(bg, &ent);
             let cost = spent(bg, a, &corp);
             let price = if cost > 0 { format!(" for {}", money(a, cost)) } else { String::new() };
-            out.push(format!("{corp} places a token on {}{price}", hex_desc(a, hex_id)));
+            // Ruby Tokener#place_token: "SWR (P5) places a token on P43 (English Channel)" -- a private's ability names
+            // it; the hex is the city's (the action names the city, `__tile:<tile>-<city>`)
+            let via = if corp != ent { format!(" ({ent})") } else { String::new() };
+            let hex = bg.g1822_resolve_hex(hex_id).unwrap_or_else(|_| hex_id.clone());
+            out.push(format!("{corp}{via} places a token on {}{price}", hex_desc(a, &hex)));
         }
         Action::HexToken { hex_id, .. } => {
             out.push(format!("{who} places its destination token on {hex_id}"));
