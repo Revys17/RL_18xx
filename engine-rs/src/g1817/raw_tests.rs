@@ -63,7 +63,13 @@ fn rules_4_2_private_bids_capped_at_face_value_as_an_option() {
     let e = bid(&mut g, 1, "ME", 45).unwrap_err();
     assert!(e.contains("1817 rules 4.2") && e.contains("face value"), "{e}");
     bid(&mut g, 1, "ME", 40).unwrap();
-    // nobody may outbid the face value: the auction is won at once
+    // nobody may outbid the face value: the others stay in the auction (Ruby's: their cash reaches the minimum) and
+    // their only move is a pass; then the bid at face value wins
+    for p in [2, 3] {
+        let moves = g.g1817_legal_moves_with(CrossPlayerPolicy::RULES);
+        assert!(moves.iter().all(|m| m.action.action_type() == "pass"), "player {p}: {:?}", moves.iter().map(|m| m.action.action_type()).collect::<Vec<_>>());
+        pass(&mut g, p);
+    }
     let i = g.g1817_co_idx("ME").unwrap();
     assert_eq!(g.companies[i].owner, EntityId::player(1));
     assert_eq!(g.g1817_player_cash(1), 380);

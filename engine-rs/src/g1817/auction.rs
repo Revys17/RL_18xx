@@ -182,7 +182,8 @@ impl crate::game::BaseGame {
 
     /// SelectionAuction#max_bid (the player's cash); with the optional rule `capped_private_bids` (the printed
     /// rule 4.2: "No bid may be negative or exceed the face value of the private company"), at most the company's
-    /// face value.
+    /// face value -- the bid's limit and the generator's range; who stays in the auction is Ruby's (the cash), so a
+    /// bidder the cap stops passes, as in Ruby's auction.
     pub(crate) fn g1817_auction_max_bid(&self, pid: u32, company: &str) -> i32 {
         let cash = self.g1817_player_cash(pid);
         match self.g1817_private_bid_cap(company) {
@@ -275,7 +276,9 @@ impl crate::game::BaseGame {
             .active_bidders
             .iter()
             .copied()
-            .filter(|&p| p != pid && self.g1817_auction_max_bid(p, &auctioning) < min)
+            // (Ruby's max_bid, the cash: under `capped_private_bids` a bidder whose cash reaches the minimum but whose
+            // cap doesn't stays in and passes, so the auction is Ruby's move for move)
+            .filter(|&p| p != pid && self.g1817_player_cash(p) < min)
             .collect();
         for p in passing {
             self.g1817_auction_remove(p);
@@ -292,7 +295,7 @@ impl crate::game::BaseGame {
         let players: Vec<u32> = self.r17().entities.iter().filter_map(|e| e.parse().ok()).collect();
         let active: Vec<u32> = players
             .into_iter()
-            .filter(|&p| Some(p) == triggerer || self.g1817_auction_max_bid(p, company) >= min)
+            .filter(|&p| Some(p) == triggerer || self.g1817_player_cash(p) >= min)
             .collect();
         self.aucm().active_bidders = active;
         self.g1817_auction_resolve_bids();
