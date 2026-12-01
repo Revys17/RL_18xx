@@ -629,7 +629,7 @@ pub fn static_info(g: &SiteGame) -> Value {
         .trains()
         .iter()
         .map(|t| json!({"name": t.name, "distance": t.distance, "price": t.price, "rustsOn": t.rusts_on, "obsoleteOn": t.obsolete_on,
-                        "num": if t.count == u32::MAX || t.name == "D" { Value::Null } else { json!(t.count) }, "events": t.events,
+                        "num": if t.count == u32::MAX { 1 } else { t.count }, "unlimited": t.count == u32::MAX || t.name == "D", "events": t.events,
                         "words": super::menu::train_words(t.name)}))
         .collect();
     let phases: Vec<Value> = title
@@ -654,7 +654,9 @@ pub fn static_info(g: &SiteGame) -> Value {
         "hexes": hexes,
         "trainTypes": trains,
         "phases": phases,
-        "bankStart": Value::Null,
+        // (the unlimited bank pays the starting cash and the PEIR's $200: Ruby's bank cash at the start, as Opal's
+        // StaticInfo gives it)
+        "bankStart": -(n as i32) * game.starting_cash - 200,
         "bankUnlimited": true,
         "startingCash": title.starting_cash(n),
         "startingCashNow": game.starting_cash,
