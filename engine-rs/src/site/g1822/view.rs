@@ -389,7 +389,10 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
         .map(|m| {
             let closed = m.closed && !st.deleted_open.contains(&m.sym);
             let owner = if closed || st.bank_owned.contains(&m.sym) { Value::Null } else { holder(g, &m.owner).map_or(Value::Null, Value::from) };
-            json!({"sym": m.sym, "owner": owner, "closed": closed, "bank": st.bank_owned.contains(&m.sym)})
+            // the company's revenue now (Ruby's `company.revenue`, which the engine keeps as Ruby does: P15 / P20 set
+            // to £10 / £5 x the phase and P9 to its phase's at each payout, `set_private_revenues`; 0 for the privates
+            // an acquisition takes it from, PRIVATE_REMOVE_REVENUE; 1822CA's alike)
+            json!({"sym": m.sym, "owner": owner, "closed": closed, "bank": st.bank_owned.contains(&m.sym), "revenue": m.revenue})
         })
         .collect();
     let bids: Vec<Value> = family(g)["bids"].as_array().cloned().unwrap_or_default();

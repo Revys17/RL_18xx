@@ -647,3 +647,51 @@ fn money_and_border_words_by_title() {
     }
     assert!(seen.contains("1822_33845"), "no estuary words met: {seen:?}");
 }
+
+/// The snapshot's companies say what each pays now (Ruby's company.revenue): every 1822 fixture, at the start of each
+/// operating round (G1822#set_private_revenues has just run), a phase-revenue private a player holds (1822's P15 £10 /
+/// P20 £5, 1822CA's P8 $10 / P9 $5) says its rate x the phase number, and the double-cash private held by a company
+/// (1822's P9, 1822CA's P7) its phase's amount; every company's revenue is the engine's.
+#[test]
+fn snapshot_says_each_company_revenue() {
+    use crate::g1822::RoundKind;
+    let mut checked = 0;
+    for name in FIXTURES {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let ca = name.starts_with("1822CA");
+        let (p10, p5, dc) = if ca { ("P8", "P9", "P7") } else { ("P15", "P20", "P9") };
+        let mut was_or = false;
+        while !g.done() {
+            let Some(step) = g.process_next() else { continue };
+            let is_or = !g.game.finished && g.game.rnd().kind == RoundKind::Operating;
+            let snap = super::view::snapshot(&g, step.action_id);
+            let rev = |sym: &str| snap["companies"].as_array().unwrap().iter().find(|c| c["sym"] == sym).map(|c| (c["revenue"].as_i64().unwrap(), c["owner"].as_str().map(str::to_string)));
+            for c in snap["companies"].as_array().unwrap() {
+                let sym = c["sym"].as_str().unwrap();
+                let i = g.game.company_idx[sym];
+                assert_eq!(c["revenue"].as_i64(), Some(g.game.companies[i].revenue as i64), "{name} @{}: {sym}", step.action_id);
+            }
+            if is_or && !was_or {
+                let phase: i64 = g.game.phase.name.parse().unwrap_or(0);
+                for (sym, rate) in [(p10, 10), (p5, 5)] {
+                    if let Some((r, Some(owner))) = rev(sym) {
+                        if owner.starts_with("p:") {
+                            assert_eq!(r, rate * phase, "{name} @{}: {sym} in phase {phase}", step.action_id);
+                            checked += 1;
+                        }
+                    }
+                }
+                if let Some((r, Some(owner))) = rev(dc) {
+                    if owner.starts_with("c:") {
+                        assert_eq!(r, [0, 0, 0, 20, 20, 40, 40, 60][phase as usize] as i64, "{name} @{}: {dc} in phase {phase}", step.action_id);
+                        checked += 1;
+                    }
+                }
+            }
+            was_or = is_or;
+        }
+    }
+    assert!(checked > 20, "{checked}");
+}
