@@ -22,9 +22,9 @@ is first on ``sys.path``, and hashes every position:
   ``absent``.
 * **1871** ("The Old Prince 1871", a rules title, walked as 1817): ``g1871_legal_moves_json(policy)`` under both
   policies, whole games (the auction, the stock rounds with the split, the operating rounds, to the game's end or
-  the move cap); the code's rules and every printed-rules option, 3-4 players. A wheel without 1871 reports it
-  ``absent``; one whose 1871 generator stops at the operating round (stage 2) stops there (``g1871_round_ported``
-  false), so its digest differs from a whole-game wheel's.
+  the move cap); the code's rules and every printed-rules option (all twelve), 3-4 players. A wheel without 1871
+  reports it ``absent``; one whose 1871 generator stops at the operating round (stage 2) stops there
+  (``g1871_round_ported`` false), so its digest differs from a whole-game wheel's.
 
 Every walk is one sha256 over its canonical per-position lines plus the end (finished, the action log, the
 result); a title's digest is the sha256 of its walks' digests in order, and ``all`` the sha256 of the RL titles'
@@ -81,7 +81,8 @@ RULES_1846 = ((), ("first_ed",), ("second_ed_co",))
 # 1871's: the code's readings, and every printed-rules option
 RULES_1871 = ((), ("pdf_km_revenue", "pdf_bid_multiple_of_5", "pdf_forced_buy_ties_from_auctioneer",
                    "pdf_first_sr_ties_from_last_auctioneer", "pdf_unlimited_pool", "pdf_no_presidents_certificate_sale",
-                   "pdf_presidency_ties_in_turn_order", "pdf_vr_owner_only", "pdf_ub_emr_order"))
+                   "pdf_presidency_ties_in_turn_order", "pdf_vr_owner_only", "pdf_ub_emr_order",
+                   "pdf_emr_treasury_first", "pdf_starting_cash", "pdf_private_values"))
 RULES_1830 = ("multiple_brown_from_ipo", "optional_6_train")
 
 MAX_MOVES = {"1830": 2500, "1867": 3000, "1822": 1800, "1822PNW": 1800, "1822MX": 1800, "1822CA": 1800, "1817": 1500,
