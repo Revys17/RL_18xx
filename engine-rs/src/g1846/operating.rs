@@ -72,6 +72,13 @@ pub struct OperSt {
     pub st_company: Option<String>,
     // -- BuyCompany --
     pub just_sold_company: Option<String>,
+    /// Rules 6.2 (Caleb's decision, 2026-12-01): the operator has begun step B or a later step this turn -- its own
+    /// lay, station or track-step pass, or its run -- so its issue or redemption (step A) is over. Ruby keeps
+    /// IssueShares open until Dividend; that timing is the `issue_until_dividends` optional rule. The engine only
+    /// records it here: the generator (and the site, which checks a posted move against it) leaves the issue and
+    /// redemption out, while a recorded game's issue after a lay replays as Ruby took it (a replay-only decision).
+    #[serde(default)]
+    pub issue_closed: bool,
 }
 
 /// `@last_action` (G1846): what the forfeit rule reads of the previous
@@ -174,6 +181,7 @@ impl BaseGame {
         o.last_share_issued_price = None;
         o.corporations_sold.clear();
         o.ebuy_stuck_recorded = false;
+        o.issue_closed = false;
     }
 
     /// Round::Operating#setup with G1846's `after_setup`: the privates pay,

@@ -637,6 +637,9 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
         if !redeem.is_empty() {
             m.insert("redeem".into(), json!(redeem));
         }
+        if let Some(t) = issue_timing(g, &corp, !issue.is_empty() || !redeem.is_empty()) {
+            m.insert("issueTiming".into(), t);
+        }
     }
     match step {
         Step::Route => {
@@ -991,4 +994,31 @@ pub fn legal_actions(g: &mut SiteGame) -> Value {
         }
     }
     json!(out)
+}
+
+/// When the operating corporation issues or redeems (rules 6.2 by default; the table's `issue_until_dividends`: Ruby's
+/// timing): `{rule "6.2" | "until_dividends", open, closed, words}`, given where there is something to say -- an issue
+/// or redemption is offered now, or Ruby's timing would offer one that the printed rule has closed (`closed: true`, the
+/// hand's "why not"). None otherwise.
+fn issue_timing(g: &SiteGame, corp: &str, offered: bool) -> Option<Value> {
+    let game = &g.game;
+    if game.g1846_or_entity().as_deref() != Some(corp) || super::receivership(game, corp) {
+        return None;
+    }
+    let until = game.g1846_rule(crate::game::BaseGame::ISSUE_UNTIL_DIVIDENDS);
+    let open = game.g1846_issue_window_open();
+    let i = game.r46().steps.iter().position(|s| *s == Step::IssueShares)?;
+    let ruby_would = game.g1846_step_active(i) && !game.g1846_issue_actions(&crate::g1846::Ent::Corp(corp.to_string())).is_empty();
+    let closed = ruby_would && !open;
+    if !offered && !closed {
+        return None;
+    }
+    let words = if until {
+        "Issue or redeem at any point of the turn before dividends, once (this table plays the optional rule \"Issue or redeem until dividends (18xx.games)\")".to_string()
+    } else if closed {
+        super::act::issue_closed_words(corp)
+    } else {
+        format!("Issue or redeem first: it is the first step of {corp}'s turn (1846 rules 6.2), once, before laying track or placing a station")
+    };
+    Some(json!({"rule": if until { "until_dividends" } else { "6.2" }, "open": open, "closed": closed, "words": words}))
 }

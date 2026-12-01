@@ -1,0 +1,125 @@
+//! Caleb's rules decisions of 2026-12-01 for 1846 (docs/RUST_PORT_1817_1871_1846.md §12.53,
+//! docs/SITE_ENGINE_RS_1846.md §15): the printed rules (GMT 1846, 2021) by default, the designer's clarification
+//! where they are silent, Ruby's reading as an optional rule only where it makes no gameplay difference
+//! (`issue_until_dividends`). One test per item, each quoting the rule it follows.
+
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+
+use crate::actions::Action;
+use crate::entities::EntityId;
+use crate::game::BaseGame;
+use crate::title::CrossPlayerPolicy;
+
+use super::fuzz::{new_game, pick};
+use super::legal::Move;
+use super::stock_tests::{a_corp, buy, check_holders, give_cash, par, receivership, to_stock_round, turn_of};
+use super::{Ent, RoundKind, Step};
+
+/// The operating corporation's issue or redemption among `moves` (not BuyTrain's emergency issue).
+fn issue_moves(g: &BaseGame, moves: &[Move]) -> usize {
+    let Some(corp) = g.g1846_or_entity() else { return 0 };
+    let bi = g.g1846_active_step();
+    if bi.map(|i| g.r46().steps[i]) == Some(Step::BuyTrain) {
+        return 0;
+    }
+    moves
+        .iter()
+        .filter(|m| match &m.action {
+            Action::SellShares { entity_id, .. } | Action::BuyShares { entity_id, .. } => entity_id == &corp,
+            _ => false,
+        })
+        .count()
+}
+
+/// Ruby's IssueShares would give the operating corporation an issue or a redemption now (the step open, a bundle,
+/// and no earlier step blocking: the Steamboat's OR start, a pair's second lay).
+fn ruby_offers_issue(g: &BaseGame) -> bool {
+    let Some(corp) = g.g1846_or_entity() else { return false };
+    let Some(i) = g.r46().steps.iter().position(|s| *s == Step::IssueShares) else { return false };
+    let Some(bi) = g.g1846_active_step() else { return false };
+    bi > i && g.g1846_step_active(i) && !g.g1846_issue_actions(&Ent::Corp(corp)).is_empty()
+}
+
+/// Walk a whole game over the generator (RESTRICTED), `visit` at every position before the pick; a bankruptcy is
+/// taken when offered with probability `bankrupt`.
+fn walk(players: u32, seed: u64, rules: &[&str], max: usize, bankrupt: f64, mut visit: impl FnMut(&BaseGame, &[Move])) -> BaseGame {
+    let mut g = new_game(players, seed, rules);
+    let mut rng = StdRng::seed_from_u64(seed);
+    for _ in 0..max {
+        if g.finished {
+            break;
+        }
+        let moves = g.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+        assert!(!moves.is_empty(), "seed {seed}: no move");
+        visit(&g, &moves);
+        let bk = moves.iter().find(|m| m.action.action_type() == "bankrupt");
+        let m = match bk {
+            Some(b) if rng.gen::<f64>() < bankrupt => b.clone(),
+            _ => {
+                let rest: Vec<Move> = moves.iter().filter(|m| m.action.action_type() != "bankrupt").cloned().collect();
+                if rest.is_empty() { moves[0].clone() } else { pick(&rest, &mut rng, 0.8).clone() }
+            }
+        };
+        g.g1846_apply_move(&m).unwrap_or_else(|e| panic!("seed {seed}: generated {:?} refused: {}", m.action, e.message));
+    }
+    g
+}
+
+/// Rules 6.2: "To operate, a corporation does all these steps (in order): A. May either issue or redeem shares
+/// to/from the Stock Market. B. May, in any order, lay tiles and/or place one token. C. Run routes ... At any time
+/// during these steps, a corporation may buy one or more Private Companies and/or exercise the abilities of
+/// purchased Private Companies." Once the corporation's own lay, station, track-step pass or run has begun step B,
+/// the generator offers no issue or redemption; Ruby (and the optional rule `issue_until_dividends`) offers them until
+/// Dividend; a recorded later one still replays, as Ruby took it.
+#[test]
+fn rules_6_2_issue_or_redeem_only_as_step_a() {
+    let (mut open, mut closed, mut replayed) = (0usize, 0usize, 0usize);
+    for seed in 0..6u64 {
+        walk(3 + (seed % 3) as u32, 62_000 + seed, &[], 900, 0.0, |g, moves| {
+            if g.r46().kind != RoundKind::Operating || g.g1846_or_entity().is_none() {
+                return;
+            }
+            let n = issue_moves(g, moves);
+            if g.or46().issue_closed {
+                assert_eq!(n, 0, "an issue or redemption offered after step A");
+                if ruby_offers_issue(g) {
+                    closed += 1;
+                    // the variant (Ruby's timing) offers them at the same position
+                    let mut v = g.clone_for_search_without_log();
+                    v.optional_rules.push(BaseGame::ISSUE_UNTIL_DIVIDENDS.to_string());
+                    let vm = v.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+                    assert!(issue_moves(&v, &vm) > 0, "the variant offers no issue where Ruby would");
+                    // a recorded one replays (the default's engine takes it, as Ruby did)
+                    if replayed < 20 {
+                        let m = vm.iter().find(|m| issue_moves(&v, std::slice::from_ref(*m)) == 1).unwrap();
+                        let mut r = g.clone_for_search_without_log();
+                        r.g1846_apply_move(m).expect("a recorded issue after step A replays");
+                        replayed += 1;
+                    }
+                }
+            } else if ruby_offers_issue(g) {
+                assert!(n > 0, "step A: no issue or redemption offered where Ruby offers one");
+                open += 1;
+            }
+        });
+    }
+    eprintln!("rules 6.2: offered at step A {open}, closed after it {closed} (Ruby would offer), replayed {replayed}");
+    assert!(open > 0 && closed > 0 && replayed > 0);
+
+    // with the optional rule the window never closes before Dividend
+    let mut offered_late = 0usize;
+    for seed in 0..3u64 {
+        walk(4, 62_100 + seed, &["issue_until_dividends"], 700, 0.0, |g, moves| {
+            if g.r46().kind != RoundKind::Operating || !ruby_offers_issue(g) {
+                return;
+            }
+            assert!(issue_moves(g, moves) > 0, "issue_until_dividends: Ruby's timing");
+            if g.or46().issue_closed {
+                offered_late += 1;
+            }
+        });
+    }
+    assert!(offered_late > 0, "the variant never offered an issue after a lay");
+}
+

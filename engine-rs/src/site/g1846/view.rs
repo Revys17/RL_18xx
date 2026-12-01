@@ -280,7 +280,8 @@ pub fn family(g: &SiteGame) -> Value {
         "operatingRounds": st.operating_rounds,
         "lastSoldPrice": game.or46().last_share_sold_price,
         "lastIssuedPrice": game.or46().last_share_issued_price,
-        "options": {"firstEd": game.g1846_rule("first_ed"), "secondEdCo": game.g1846_rule("second_ed_co")},
+        "options": {"firstEd": game.g1846_rule("first_ed"), "secondEdCo": game.g1846_rule("second_ed_co"),
+                    "issueUntilDividends": game.g1846_rule("issue_until_dividends")},
     })
 }
 

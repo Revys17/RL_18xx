@@ -65,6 +65,8 @@ pub mod tokens;
 pub mod track;
 pub mod trains;
 #[cfg(test)]
+mod raw_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -489,6 +491,17 @@ impl BaseGame {
     pub(crate) fn g1846_rule(&self, sym: &str) -> bool {
         self.optional_rules.iter().any(|r| r == sym)
     }
+    /// The site's optional rule `issue_until_dividends` ("Issue or redeem until dividends (18xx.games)"): Ruby's
+    /// timing, issue / redeem at any point of the turn before Dividend. Off (the default), the printed rule 6.2:
+    /// only as step A, before the corporation's own lay, station, track-step pass or run.
+    pub const ISSUE_UNTIL_DIVIDENDS: &'static str = "issue_until_dividends";
+
+    /// Whether the operating corporation may still issue or redeem now (rules 6.2, or the optional rule): the
+    /// generator's test. IssueShares' own step state is Ruby's either way (its buying power, its `actions`).
+    pub(crate) fn g1846_issue_window_open(&self) -> bool {
+        self.g1846_rule(Self::ISSUE_UNTIL_DIVIDENDS) || !self.or46().issue_closed
+    }
+
     /// G1846#first_edition?
     pub(crate) fn g1846_first_edition(&self) -> bool {
         self.g1846_rule("first_ed")
@@ -1066,6 +1079,15 @@ impl BaseGame {
             return err(format!("No step found for action {} (entity {})", atype, action.entity_id()));
         };
         self.r46m().acted[i] = true;
+        // rules 6.2: the operator's own lay, station or track-step pass (TrackAndToken) or its run (Route) begins
+        // step B or a later one, so its issue / redemption (step A) is over for the turn (marked before the step
+        // runs: a step that ends the turn sets the next operator up afresh)
+        if self.r46().kind == RoundKind::Operating
+            && matches!(self.r46().steps[i], Step::TrackAndToken | Step::Route)
+            && matches!(&ent, Ent::Corp(c) if Some(c) == self.g1846_or_entity().as_ref())
+        {
+            self.or46m().issue_closed = true;
+        }
         self.g1846_step_process(i, &ent, action)?;
         self.r46m().at_start = false;
         self.g1846_skip_steps();
