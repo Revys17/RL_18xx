@@ -1369,7 +1369,17 @@ impl BaseGame {
         v
     }
 
+    /// The final scores (rules 8: "Each player's total is the market value of his stock, less the value of his
+    /// short shares, plus his cash. Company assets and private companies count for nothing"; 1.3 likewise; Caleb's
+    /// decision, 2026-12-01): Ruby's `Player#value` less the face value of the companies the player still holds.
     pub(crate) fn g1817_results(&self) -> std::collections::HashMap<u32, i32> {
-        self.players.iter().map(|p| (p.id, self.g1817_player_value(p.id))).collect()
+        self.players.iter().map(|p| (p.id, self.g1817_player_score(p.id))).collect()
+    }
+
+    /// A player's final score ([`Self::g1817_results`]): Ruby's `Player#value` without the privates.
+    pub(crate) fn g1817_player_score(&self, pid: u32) -> i32 {
+        let me = EntityId::player(pid);
+        let privates: i32 = self.companies.iter().filter(|c| !c.closed && c.owner == me).map(|c| c.value).sum();
+        self.g1817_player_value(pid) - privates
     }
 }

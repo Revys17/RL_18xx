@@ -85,3 +85,21 @@ fn rules_4_2_private_bids_capped_at_face_value_as_an_option() {
     }
 }
 
+/// Rules 8: "Each player's total is the market value of his stock, less the value of his short shares, plus his
+/// cash. Company assets and private companies count for nothing." (1.3 likewise.) Ruby's `Player#value` counts the
+/// privates' face value.
+#[test]
+fn rules_8_privates_count_nothing_in_the_final_scores() {
+    let mut g = new_game(3, 7, &[]);
+    bid(&mut g, 1, "ME", 0).unwrap();
+    bid(&mut g, 2, "ME", 10).unwrap();
+    pass(&mut g, 3);
+    pass(&mut g, 1);
+    let i = g.g1817_co_idx("ME").unwrap();
+    assert_eq!(g.companies[i].owner, EntityId::player(2));
+    let scores = g.g1817_results();
+    assert_eq!(scores[&2], g.g1817_player_value(2) - 40);
+    assert_eq!(scores[&2], g.g1817_player_cash(2));
+    assert_eq!(scores[&1], g.g1817_player_value(1));
+}
+
