@@ -219,7 +219,9 @@ const MAX_MOVES_1817_FULL: usize = 1500;
 
 /// (players, seed, rule combination, rules policy?, pick, digest) of the full-game walks: pinned at the
 /// operating, merger and acquisition rounds' stage of the 1817 port (branch port/g1817). Each walks every round
-/// to the game's end or 1,500 moves.
+/// to the game's end or 1,500 moves. Re-pinned (intended, 7 of 16 walks) for Caleb's printed-rule decisions of
+/// 2026-12-01 (§11.48: the bankruptcy only after every sale, its leftovers placed, mergers of one president only,
+/// privates $0 in the final scores).
 #[rustfmt::skip]
 const PINNED_1817_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
     use Pick::*;
@@ -227,19 +229,19 @@ const PINNED_1817_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
         (3, 2817, 0, false, Busy, 0xf112e71e08e44026), // 79 moves, ends in Operating
         (4, 2818, 0, true, Uniform, 0xabc4d71288853078), // 94 moves, ends in Stock
         (5, 2819, 0, false, Busy, 0x81bab030d4f99e1b), // 131 moves, ends in Stock
-        (6, 2820, 0, true, Uniform, 0x3cb03ec818137a6b), // 198 moves, ends in Stock
+        (6, 2820, 0, true, Uniform, 0x124183508856f1b7), // 198 moves, ends in Stock
         (3, 2821, 1, true, Busy, 0xf99b908a51e0e353), // 72 moves, ends in Operating
-        (4, 2822, 1, false, Uniform, 0x9dfbbc7a4cbf4bde), // 171 moves, ends in Operating
+        (4, 2822, 1, false, Uniform, 0xdd3f1e8f4440faf5), // 171 moves, ends in Operating
         (5, 2823, 1, true, Busy, 0x4199a4b90409a65e), // 101 moves, ends in Stock
-        (6, 2824, 1, false, Uniform, 0xbf2032d3753beda7), // 244 moves, ends in Acquisition
-        (3, 2825, 2, false, Busy, 0x44b9ab59e0a8413f), // 61 moves, ends in Stock
+        (6, 2824, 1, false, Uniform, 0x9c67305827115713), // 244 moves, ends in Acquisition
+        (3, 2825, 2, false, Busy, 0xc100d6293a101385), // 61 moves, ends in Stock
         (4, 2826, 2, true, Uniform, 0xff5397e5418ce4de), // 348 moves, ends in Acquisition
         (5, 2827, 2, false, Busy, 0xc781a713c42161f0), // 79 moves, ends in Stock
         (6, 2828, 2, true, Uniform, 0x39874b737babb781), // 140 moves, ends in Stock
         (3, 2829, 3, true, Busy, 0xce8d37e671b33767), // 98 moves, ends in Acquisition
-        (4, 2830, 3, false, Uniform, 0xd4d0ac58c905f7ed), // 218 moves, ends in Acquisition
-        (5, 2831, 3, true, Busy, 0xaf6e313819d6d182), // 88 moves, ends in Stock
-        (6, 2832, 3, false, Uniform, 0x3266050b4d265391), // 182 moves, ends in Stock
+        (4, 2830, 3, false, Uniform, 0xd2c8266e90097883), // 218 moves, ends in Acquisition
+        (5, 2831, 3, true, Busy, 0x446151ed5df420ac), // 88 moves, ends in Stock
+        (6, 2832, 3, false, Uniform, 0xf929e73efe3dd05e), // 182 moves, ends in Stock
     ]
 };
 
@@ -486,25 +488,27 @@ fn cases_1817_legal() -> Vec<(u32, u64, usize, bool)> {
 }
 
 /// (players, seed, rule combination (RULES_1817_LEGAL), rules policy?, digest): pinned on branch port/g1817 at
-/// eda31c6's engine (the port's last engine commit 752d9ed), the training session's check before review.
+/// eda31c6's engine (the port's last engine commit 752d9ed), the training session's check before review; re-pinned
+/// (intended, 10 of 16 walks) on rules/raw-1846-1817 for Caleb's printed-rule decisions of 2026-12-01 (§11.48).
+/// Combined digest 0xf54b15700063b56f before, 0x1e5cb72e1379b74f after.
 #[rustfmt::skip]
 const PINNED_1817_LEGAL: &[(u32, u64, usize, bool, u64)] = &[
     (3, 5817, 0, false, 0x7c0417bd6b35f14f), // 214 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
     (4, 5818, 0, true, 0xffb459559432bc3a), // 220 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
     (5, 5819, 0, false, 0xbd9a311b76bfa6d6), // 215 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 13 positions
-    (6, 5820, 0, true, 0xd4d6ace181ea7e48), // 1016 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 45 positions
+    (6, 5820, 0, true, 0x96d366cfcfcaa633), // 1016 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 44 positions
     (3, 5821, 1, true, 0x02f391abd9ec191b), // 668 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 25 positions
     (4, 5822, 1, false, 0xdc1b1df3c4070be8), // 153 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
-    (5, 5823, 1, true, 0xf70d01a60e0b47b4), // 1542 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 90 positions
-    (6, 5824, 1, false, 0x416e681db1031c39), // 422 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 7 positions
-    (3, 5825, 2, false, 0xada1c3c8c2475944), // 526 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 11 positions
+    (5, 5823, 1, true, 0xa537f72be33c23ca), // 1580 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 85 positions
+    (6, 5824, 1, false, 0xf6d052989ebf1517), // 422 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 7 positions
+    (3, 5825, 2, false, 0x6821fffcadb061c9), // 526 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 10 positions
     (4, 5826, 2, true, 0x25e1ac6dae6ce91c), // 617 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 20 positions
-    (5, 5827, 2, false, 0x9d3172bf42f40ab6), // 255 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
-    (6, 5828, 2, true, 0x750f57e3a46f1b24), // 306 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 6 positions
-    (3, 5829, 3, true, 0xfe6bc5ae43089e79), // 302 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 5 positions
-    (4, 5830, 3, false, 0x39eb5ccde68386e0), // 569 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 5 positions
-    (5, 5831, 3, true, 0x8cea00c441e3dc3f), // 373 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
-    (6, 5832, 3, false, 0x2d905690ff311256), // 381 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 4 positions
+    (5, 5827, 2, false, 0x67d9bc56a783a8b6), // 255 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
+    (6, 5828, 2, true, 0x77193218f5a74641), // 306 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 6 positions
+    (3, 5829, 3, true, 0x4b0718083f45f85e), // 302 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 5 positions
+    (4, 5830, 3, false, 0xae0b160f248c3c6c), // 569 moves, finished (final_phase), ends in Acquisition (phase 8), rules-only moves at 5 positions
+    (5, 5831, 3, true, 0x26b1a26f153dba97), // 373 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 0 positions
+    (6, 5832, 3, false, 0x9561e0c0283c9df5), // 381 moves, finished (dnf), ends in Stock (phase 8), rules-only moves at 3 positions
 ];
 
 /// The legal-move walks: 16 cases (3-6 players, the four combinations, both policies) through every round to the
