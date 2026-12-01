@@ -432,6 +432,11 @@ impl BaseGame {
         let corp = corp.clone();
         let owner = self.g71().corps[&corp].owner.clone();
         let Some(pid) = self.g1871_acting_for(&owner) else { return err(format!("{corp} has no president")) };
+        if self.g1871_emr_treasury_due(&corp) {
+            // `pdf_emr_treasury_first` (7.6.4): bankrupt only once the
+            // treasury's sale and the president's money fall short
+            return err(format!("Cannot go bankrupt. {corp} must first sell its treasury shares (pdf_emr_treasury_first)."));
+        }
         if !self.g1871_can_go_bankrupt(pid, &corp) {
             // Ruby's dead end (upstream #8831): the printed rules' money test
             if self.g1871_ub_bankrupt_once(pid, &corp) && self.g1871_emr_dead_end() {

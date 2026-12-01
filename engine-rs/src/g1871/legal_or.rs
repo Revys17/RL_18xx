@@ -263,9 +263,17 @@ impl BaseGame {
             }
         }
         if acts.contains(&"sell_shares") {
-            // the corporation's own treasury (when it must buy)
+            // the corporation's own treasury (when it must buy; under
+            // `pdf_emr_treasury_first` only `emergency_issuable_bundles`' bundle,
+            // all its buyable treasury shares, which need not be one of the
+            // cumulative bundles below)
             let mine = EntityId::corporation(corp);
-            for b in self.g1871_bundles_for_corporation(&mine, corp) {
+            let bundles = if self.g1871_pdf("emr_treasury_first") {
+                self.g1871_emergency_issuable_bundles(corp)
+            } else {
+                self.g1871_bundles_for_corporation(&mine, corp)
+            };
+            for b in bundles {
                 if self.g1871_ebuy_can_sell(&mine, &b) {
                     out.push(self.g1871_share_move_pub(corp, &b, true, Pending::default()));
                 }
@@ -304,6 +312,7 @@ impl BaseGame {
         if let Some(p) = me {
             // (and Ruby's dead end's printed-rules bankruptcy: the engine decides)
             if self.g1871_must_buy_train(corp)
+                && !self.g1871_emr_treasury_due(corp)
                 && (self.g1871_can_go_bankrupt(p, corp)
                     || self.g1871_ub_bankrupt_once(p, corp)
                     || self.g1871_bankrupt_raisable(p, corp))

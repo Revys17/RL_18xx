@@ -11,7 +11,9 @@
 //! the president — or the Union Bank — and by a split company of its
 //! treasury), Engine::Step::DiscardTrain (DISCARDED_TRAINS `:remove`: a
 //! discarded train leaves the game), and the bankruptcy's buying power
-//! (G1871#can_go_bankrupt?, `total_emr_buying_power`, `liquidity`) —
+//! (G1871#can_go_bankrupt?, `total_emr_buying_power`, `liquidity`), and
+//! `pdf_emr_treasury_first` (the printed rules' order: the company's whole
+//! treasury first, then the president) —
 //! docs/RUST_PORT_1817_1871_1846.md §13.
 //!
 //! The shared `Depot::trains` is Ruby's `@upcoming`; a corporation's trains
@@ -217,6 +219,57 @@ impl BaseGame {
         self.or71().last_share_issued_price.is_none() && !self.g1871_emergency_issuable_bundles(corp).is_empty()
     }
 
+    /// `pdf_emr_treasury_first` (PDF 7.6.4: "If this is not enough cash to
+    /// purchase the train, the company must first sell all of its own shares
+    /// held in its treasury. This sale may exceed the 30% sell limitation
+    /// ... The stock price will move down one space for the sale. If the
+    /// company still does not have the necessary cash, responsibility for
+    /// funding the train purchase moves to the president"; the cheat sheet:
+    /// "EMR: company issues treasury shares, then president must
+    /// contribute"): whether the operating corporation's treasury sale is
+    /// still due in a forced train buy — Ruby's `must_issue_before_ebuy?` (G1871 sets
+    /// MUST_EMERGENCY_ISSUE_BEFORE_EBUY: no issue yet this step, and
+    /// `emergency_issuable_bundles`, all its buyable treasury shares when it
+    /// has no train and its cash is under the cheapest depot train) where
+    /// that issue can be made now. While it is due, the president's (or the
+    /// Union Bank's) emergency sales, the president's contribution and the
+    /// bankruptcy wait for it. Ruby (the code's reading) lets the president
+    /// sell first: G1871's BuyTrain#can_sell? never calls the base
+    /// Train#can_sell?, whose guard this is.
+    pub(crate) fn g1871_emr_treasury_due(&self, corp: &str) -> bool {
+        if !self.g1871_pdf("emr_treasury_first")
+            || self.g1871_or_entity().as_deref() != Some(corp)
+            || !self.g1871_must_issue_before_ebuy(corp)
+        {
+            return false;
+        }
+        let Some(b) = self.g1871_emergency_issuable_bundles(corp).into_iter().next() else { return false };
+        // the issue can be made: the corporation-seller checks of
+        // `g1871_ebuy_can_sell` (its own shares, operated, sellable, not sold
+        // this turn)
+        self.g71().corps.get(corp).map_or(false, |c| c.operated)
+            && self.g1871_sellable_bundle(&b)
+            && !self.or71().corporations_sold.iter().any(|c| c == corp)
+            && self.g1871_must_buy_train(corp)
+    }
+
+    /// `pdf_emr_treasury_first`: whether `b` is the operating corporation's
+    /// emergency treasury sale — exactly the bundle of
+    /// `emergency_issuable_bundles` (every buyable treasury share, one sale;
+    /// none when it has a train or its cash pays the cheapest depot train).
+    /// Ruby takes any bundle of its treasury (the Shortline's reserved
+    /// exchange shares too) whenever it must buy a train.
+    fn g1871_is_emr_treasury_bundle(&self, b: &Bundle) -> bool {
+        if self.g1871_or_entity().as_deref() != Some(b.corp.as_str()) {
+            return false;
+        }
+        let Some(e) = self.g1871_emergency_issuable_bundles(&b.corp).into_iter().next() else { return false };
+        let (mut x, mut y) = (b.shares.clone(), e.shares);
+        x.sort_unstable();
+        y.sort_unstable();
+        x == y
+    }
+
     /// G1871 BuyTrain#buyable_trains(corp): the depot's (only its cheapest
     /// when the corporation can't pay it) and the other corporations' (none
     /// with no cash, none after a president's sale: EBUY_FROM_OTHERS
@@ -320,8 +373,14 @@ impl BaseGame {
             return err(format!("Not a buyable train: {train_name}"));
         }
         // train_variant_helper: a depot train the corporation's own cash can't
-        // pay is no variant while it must issue first
-        if owner_corp.is_none() && self.g1871_must_issue_before_ebuy(&corp) && self.corporations[self.g1871_ci(&corp)].cash < train.price {
+        // pay is no variant while it must issue first (`pdf_emr_treasury_first`:
+        // while its treasury sale is due and can be made)
+        let must_issue = if self.g1871_pdf("emr_treasury_first") {
+            self.g1871_emr_treasury_due(&corp)
+        } else {
+            self.g1871_must_issue_before_ebuy(&corp)
+        };
+        if owner_corp.is_none() && must_issue && self.corporations[self.g1871_ci(&corp)].cash < train.price {
             return err(format!("Not a buyable train: {train_name}"));
         }
         if owner_corp.as_deref() == Some(corp.as_str()) {
@@ -686,6 +745,12 @@ impl BaseGame {
         if !self.g1871_sellable_bundle(b) {
             return false;
         }
+        let emr_first = self.g1871_pdf("emr_treasury_first");
+        if emr_first && *seller == EntityId::corporation(&b.corp) && !self.g1871_is_emr_treasury_bundle(b) {
+            // (`pdf_emr_treasury_first`: the company's own sale is all of
+            // its treasury shares at once, and only to fund the train)
+            return false;
+        }
         let ub_order = self.g1871_pdf("ub_emr_order");
         let sold = if ub_order && *seller == ub_id() { &self.or71().ub_corporations_sold } else { &self.or71().corporations_sold };
         if sold.contains(&b.corp) && !self.g1871_treasury_sale_relief(seller, b) {
@@ -693,6 +758,12 @@ impl BaseGame {
         }
         if *seller == EntityId::corporation(&b.corp) {
             return true;
+        }
+        if emr_first && self.g1871_or_entity().map_or(false, |cur| self.g1871_emr_treasury_due(&cur)) {
+            // (`pdf_emr_treasury_first`: the president — or the Union Bank —
+            // sells only after the company's treasury: the base
+            // Train#can_sell?'s guard, which G1871's override drops)
+            return false;
         }
         if b.percent > data::TURN_SELL_LIMIT {
             return false;

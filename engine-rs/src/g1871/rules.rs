@@ -80,6 +80,21 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // leave, a $0 contribution is skipped, and the bankruptcy test adds the
     // two once. (`trains.rs`.)
     ("ub_emr_order", false, true),
+    // The forced train buy's order (PDF 7.6.4: the company's cash, then "the
+    // company must first sell all of its own shares held in its treasury"
+    // in one sale, then the president contributes and sells; the cheat
+    // sheet: "EMR: company issues treasury shares, then president must
+    // contribute"). The code sets MUST_EMERGENCY_ISSUE_BEFORE_EBUY, but
+    // G1871's BuyTrain#can_sell? drops the base Train#can_sell?'s guard
+    // (`must_issue_before_ebuy?`), so the president may sell before the
+    // company's issue, and the company may sell any part of its treasury
+    // (the Shortline's reserved exchange shares too) whenever it must buy a
+    // train, its cash short or not. This rule: the company's sale is
+    // `emergency_issuable_bundles`' bundle (all its buyable treasury shares,
+    // only when its cash is under the cheapest depot train), and the
+    // president's (or the Union Bank's) sales, the contribution and the
+    // bankruptcy wait for it. (`trains.rs` `g1871_emr_treasury_due`.)
+    ("emr_treasury_first", false, true),
 ];
 
 /// The auction's forced buy that no player can ever pay: every player's

@@ -209,3 +209,153 @@ fn g1871_fuzz_whole_games() {
         assert!(seen_all.iter().any(|s| s == t), "no walk played {t}");
     }
 }
+
+/// The `long` pick of the whole-game walks (scripts/g1871_fuzz.py's `--pick long`): trains and payouts favoured,
+/// sales rare, never a voluntary bankruptcy, so that walks reach the later phases (the splits, the treasuries).
+fn pick_long(moves: &[Move], rng: &mut StdRng) -> Move {
+    use crate::actions::{Action, DividendKind};
+    let w: Vec<f64> = moves
+        .iter()
+        .map(|m| match &m.action {
+            Action::BuyTrain { .. } => 3.0,
+            Action::Dividend { kind, .. } => {
+                if *kind == DividendKind::Payout {
+                    3.0
+                } else {
+                    0.2
+                }
+            }
+            Action::SellShares { .. } => 0.05,
+            Action::Bankrupt { .. } => 0.0,
+            Action::Par { .. } => 0.3,
+            Action::Split { .. } => 0.5,
+            Action::Pass { .. } => 0.4,
+            _ => 1.0,
+        })
+        .collect();
+    let tot: f64 = w.iter().sum();
+    let mut k = rng.gen_range(0..moves.len());
+    if tot > 0.0 {
+        let mut x = rng.gen::<f64>() * tot;
+        for (i, wi) in w.iter().enumerate() {
+            if x < *wi {
+                k = i;
+                break;
+            }
+            x -= wi;
+        }
+    }
+    let m = &moves[k];
+    match m.price {
+        Some(r) if r.hi > r.lo => m.with_price(if rng.gen::<f64>() < 0.5 { r.lo } else { r.lo + rng.gen_range(0..=((r.hi - r.lo) / r.step.max(1)).min(12)) * r.step }),
+        _ => m.clone(),
+    }
+}
+
+/// One whole-game walk under `pdf_emr_treasury_first` (with `rules`), checking the printed rules' forced-buy order
+/// (7.6.4) at every position where the operating corporation's treasury sale is due: the only sale offered is that
+/// issue (every buyable treasury share, one sale), and no president's or Union Bank's sale, no bankruptcy and no
+/// depot train the corporation's cash can't pay; no treasury dead end is ever noted. Returns (due positions, the
+/// issues made, whether the game ended).
+pub(crate) fn walk_emr_first(players: u32, seed: u64, rules: &[&str], policy: CrossPlayerPolicy) -> (usize, usize, bool) {
+    use crate::actions::Action;
+    let mut g = new_game_full(players, seed, rules);
+    assert!(g.g1871_pdf("emr_treasury_first"));
+    let mut rng = StdRng::seed_from_u64(seed ^ 0x7164);
+    let (mut due, mut issued, mut n) = (0, 0, 0);
+    while n < 6000 && !g.finished {
+        let moves = g.g1871_legal_moves_with(policy);
+        assert!(!moves.is_empty(), "seed {seed}: no move at {:?}", g.g1871_active_step().map(|i| g.r71().steps[i]));
+        let cur = g.g1871_or_entity();
+        let buy_train = g.g1871_active_step().map(|i| g.r71().steps[i]) == Some(super::Step::BuyTrain);
+        if let Some(c) = cur.as_deref().filter(|c| buy_train && g.g1871_emr_treasury_due(c)) {
+            due += 1;
+            let want = g.g1871_emergency_issuable_bundles(c);
+            let cash = g.corporations[g.g1871_ci(c)].cash;
+            let mut sales = 0;
+            for m in &moves {
+                match &m.action {
+                    Action::SellShares { entity_id, share_indices, .. } => {
+                        assert_eq!(entity_id, c, "seed {seed} @{n}: another's sale before {c}'s treasury: {:?}", m.action);
+                        assert_eq!(share_indices.len(), want[0].shares.len(), "seed {seed} @{n}: a part of {c}'s treasury");
+                        sales += 1;
+                    }
+                    Action::Bankrupt { .. } => panic!("seed {seed} @{n}: a bankruptcy before {c}'s treasury sale"),
+                    Action::BuyTrain { from, price, .. } if from == "depot" => {
+                        assert!(*price <= cash, "seed {seed} @{n}: a contribution before {c}'s treasury sale");
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(sales, 1, "seed {seed} @{n}: {c}'s treasury sale offered once");
+        }
+        // (the treasury's issue taken often where it is due, so that the walks go on to the president's money)
+        let issue = moves.iter().find(|m| matches!(&m.action, Action::SellShares { entity_id, .. } if Some(entity_id) == cur.as_ref()));
+        let m = match issue {
+            Some(m) if rng.gen::<f64>() < 0.7 => m.clone(),
+            _ => pick_long(&moves, &mut rng),
+        };
+        if matches!(&m.action, Action::SellShares { entity_id, .. } if Some(entity_id) == cur.as_ref()) {
+            issued += 1;
+        }
+        g.g1871_apply_move(&m)
+            .unwrap_or_else(|e| panic!("seed {seed}: generated {:?} {:?} refused: {}", m.action, m.pending, e.message));
+        assert!(g.g71().leniencies.is_empty(), "seed {seed}: a generated move took a Ruby leniency: {:?}", g.g71().leniencies);
+        assert!(
+            !g.g71().ruby_dead_ends.iter().any(|d| d.contains("treasury sells")),
+            "seed {seed}: the treasury dead end under pdf_emr_treasury_first"
+        );
+        check_holders(&g);
+        n += 1;
+    }
+    (due, issued, g.finished)
+}
+
+/// `pdf_emr_treasury_first` (PDF 7.6.4's order: the company's treasury, then the president): long whole-game walks,
+/// alone and with every printed-rules option, both policies, 3 and 4 players (seeds whose walks reach a forced buy
+/// with a treasury to sell; `scan_1871_emr_seeds` finds them).
+#[test]
+fn g1871_emr_treasury_first_walks() {
+    const ALL_PDF: &[&str] = &[
+        "pdf_km_revenue",
+        "pdf_bid_multiple_of_5",
+        "pdf_forced_buy_ties_from_auctioneer",
+        "pdf_first_sr_ties_from_last_auctioneer",
+        "pdf_unlimited_pool",
+        "pdf_no_presidents_certificate_sale",
+        "pdf_presidency_ties_in_turn_order",
+        "pdf_vr_owner_only",
+        "pdf_ub_emr_order",
+        "pdf_emr_treasury_first",
+    ];
+    let (mut due, mut issued, mut ended) = (0, 0, 0);
+    for &(players, seed, all, rules) in EMR_SEEDS {
+        let set: &[&str] = if all { ALL_PDF } else { &["pdf_emr_treasury_first"] };
+        let policy = if rules { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED };
+        let (d, i, e) = walk_emr_first(players, seed, set, policy);
+        eprintln!("    ({players}, {seed}, {all}, {rules}): due {d}, issued {i}, ended {e}");
+        due += d;
+        issued += i;
+        ended += e as usize;
+    }
+    eprintln!("g1871 pdf_emr_treasury_first walks: {} walks, {ended} ended, {due} positions with the treasury due, {issued} issues", EMR_SEEDS.len());
+    assert_eq!(ended, EMR_SEEDS.len(), "every walk ends");
+    assert!(due > 0 && issued > 0, "no walk reached a treasury sale: re-scan the seeds");
+}
+
+/// (players, seed, every printed-rules option?, rules policy?) for `g1871_emr_treasury_first_walks`.
+const EMR_SEEDS: &[(u32, u64, bool, bool)] = &[(3, 8112, false, false), (4, 8106, false, true), (3, 8119, true, true), (4, 8115, true, false)];
+
+/// Finds seeds for EMR_SEEDS: the due positions and issues of the walks for seeds `G1871_SCAN_FROM` ..
+/// `G1871_SCAN_TO` (default 8100 .. 8140).
+#[test]
+#[ignore]
+fn scan_1871_emr_seeds() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    for seed in env("G1871_SCAN_FROM", 8100)..env("G1871_SCAN_TO", 8140) {
+        for players in 3..=4u32 {
+            let (d, i, e) = walk_emr_first(players, seed, &["pdf_emr_treasury_first"], CrossPlayerPolicy::RULES);
+            eprintln!("    ({players}, {seed}) due {d} issued {i} ended {e}");
+        }
+    }
+}
