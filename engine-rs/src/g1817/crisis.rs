@@ -94,16 +94,6 @@ impl BaseGame {
         money >= 0
     }
 
-    /// The refusal of a bankruptcy while sales could cover the debt (rules 7.4).
-    pub(crate) fn g1817_bankrupt_too_soon_words(&self, pid: u32) -> String {
-        let owed = -self.g1817_player_cash(pid);
-        let name = self.players.iter().find(|p| p.id == pid).map_or_else(|| pid.to_string(), |p| p.name.clone());
-        format!(
-            "{name} can still cover the ${owed} owed by selling shares: a player goes bankrupt only after selling all \
-             the shares possible (1817 rules 7.4)"
-        )
-    }
-
     /// CashCrisis#process_sell_shares.
     pub(crate) fn g1817_crisis_process(&mut self, ent: &Ent, action: &Action) -> Result<(), GameError> {
         let Ent::Player(p) = ent else { return err("CashCrisis: not a player") };

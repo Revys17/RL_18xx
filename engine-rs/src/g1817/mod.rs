@@ -1369,11 +1369,14 @@ impl BaseGame {
         v
     }
 
-    /// The final scores (rules 8: "Each player's total is the market value of his stock, less the value of his
-    /// short shares, plus his cash. Company assets and private companies count for nothing"; 1.3 likewise; Caleb's
-    /// decision, 2026-12-01): Ruby's `Player#value` less the face value of the companies the player still holds.
+    /// The results: once the game has ended, the final scores (rules 8: "Each player's total is the market value of
+    /// his stock, less the value of his short shares, plus his cash. Company assets and private companies count for
+    /// nothing"; 1.3 likewise; Caleb's decision, 2026-12-01) -- Ruby's `Player#value` less the face value of the
+    /// companies the player still holds; while it runs, the players' current values (Ruby's `Player#value`, which
+    /// Ruby's `result` and the site's key read at every position).
     pub(crate) fn g1817_results(&self) -> std::collections::HashMap<u32, i32> {
-        self.players.iter().map(|p| (p.id, self.g1817_player_score(p.id))).collect()
+        let score = |p: u32| if self.finished { self.g1817_player_score(p) } else { self.g1817_player_value(p) };
+        self.players.iter().map(|p| (p.id, score(p.id))).collect()
     }
 
     /// A player's final score ([`Self::g1817_results`]): Ruby's `Player#value` without the privates.

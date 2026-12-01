@@ -222,8 +222,14 @@ fn printed_rule_refusal(g: &SiteGame, posted: &Value) -> Option<String> {
         }
         "bankrupt" => {
             let pid = sval(posted.get("entity")).parse::<u32>().ok()? + g.seat_offset;
-            (game.g1817_crisis_player() == Some(pid) && game.g1817_crisis_sales_cover(pid))
-                .then(|| game.g1817_bankrupt_too_soon_words(pid))
+            (game.g1817_crisis_player() == Some(pid) && game.g1817_crisis_sales_cover(pid)).then(|| {
+                let owed = -game.g1817_player_cash(pid);
+                let name = game.players.iter().find(|p| p.id == pid).map_or_else(|| pid.to_string(), |p| p.name.clone());
+                format!(
+                    "{name} can still cover the ${owed} owed by selling shares: a player goes bankrupt only after selling \
+                     all the shares possible (1817 rules 7.4)"
+                )
+            })
         }
         "merge" => {
             let corp = sval(posted.get("entity"));

@@ -97,6 +97,10 @@ fn rules_8_privates_count_nothing_in_the_final_scores() {
     pass(&mut g, 1);
     let i = g.g1817_co_idx("ME").unwrap();
     assert_eq!(g.companies[i].owner, EntityId::player(2));
+    // while the game runs, the results are the current values (Ruby's Player#value, the key's `result`)
+    assert_eq!(g.g1817_results()[&2], g.g1817_player_value(2));
+    // once it has ended, the privates count for nothing
+    g.finished = true;
     let scores = g.g1817_results();
     assert_eq!(scores[&2], g.g1817_player_value(2) - 40);
     assert_eq!(scores[&2], g.g1817_player_cash(2));
