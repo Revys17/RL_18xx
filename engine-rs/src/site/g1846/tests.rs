@@ -375,3 +375,21 @@ fn a_program_an_earlier_move_of_the_same_second_made_sees_this_moves_buy() {
         );
     }
 }
+
+#[test]
+fn the_bot_view_names_a_minor_other_as_ruby_does() {
+    // rl18xx-next lib/bot_view.rb: player, corporation, company, else "other"; MS and BIG4 are Ruby's Engine::Minor.
+    // 10264 after action 34: MS lays track in OR 1.1; later in the round the corporations operate
+    let mut g = cut("10264.json", 35);
+    let v = super::super::authority::bot_view(&mut g);
+    assert_eq!(v["entity"]["id"], "MS", "{v}");
+    assert_eq!(v["entity"]["type"], "other", "{v}");
+    assert!(v["entity"]["player"].is_u64(), "{v}");
+    let mut types = std::collections::BTreeSet::new();
+    for at in 35..80 {
+        let mut g = cut("10264.json", at);
+        let v = super::super::authority::bot_view(&mut g);
+        types.insert(v["entity"]["type"].as_str().unwrap_or("").to_string());
+    }
+    assert!(types.contains("corporation") && types.contains("other") && !types.contains("minor"), "{types:?}");
+}

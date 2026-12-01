@@ -348,12 +348,14 @@ pub fn router_exact(g: &SiteGame, corp: &str) -> bool {
 }
 
 /// The bot API's view facts for 1846 (`authority::bot_view`, contract K12): Ruby's `bot_view` values on the position.
+/// The entity's type is rl18xx-next `lib/bot_view.rb`'s: `player`, `corporation`, `company`, else `other` -- a minor
+/// (MS, BIG4: Ruby's `Engine::Minor`, neither `corporation?` nor `company?`) is `other`.
 pub fn bot_view(g: &mut SiteGame, mut out: Value) -> Value {
     let game = &g.game;
     let Some((_, step, ent)) = active(game) else { return out };
     let (id, etype, player) = match &ent {
         Ent::Player(p) => (json!(g.site_id(*p)), "player", Some(g.site_id(*p))),
-        Ent::Corp(c) => (json!(c), if is_minor(game, c) { "minor" } else { "corporation" }, corp_owner(game, c).map(|p| g.site_id(p))),
+        Ent::Corp(c) => (json!(c), if is_minor(game, c) { "other" } else { "corporation" }, corp_owner(game, c).map(|p| g.site_id(p))),
         Ent::Company(c) => (json!(c), "company", acting_for(game, &ent).map(|p| g.site_id(p))),
     };
     out["entity"] = json!({"id": id, "type": etype, "player": player});
