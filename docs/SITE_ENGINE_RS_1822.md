@@ -841,3 +841,33 @@ three); wasm32 `--features wasm,site-titles` and `--features wasm` clean; defaul
 
 After the words (091f95e, src/site only): `--features site` again 401 passed, 0 failed, 14 ignored; wasm32 checks and
 default `cargo check` clean; `--features python` doesn't build `src/site`'s menus (`#[cfg(feature = "site")]`).
+
+### 8.12 Game 41, P2 (2026-12-01, branch `site/fix-1822-borders` a033a24): a private's lay is `extra` only when it is one more
+
+**The report** (Caleb, production game 41 @1094, minor 23 with P2-MtonR): "I'm trying to use P2 in 23 to remove a town
+and it won't let me". **What it was**: not a rules bug and not an engine gap. Ruby (`G1822::Step::SpecialTrack`, P2
+usable once the acquisition step is passed) and engine-rs both offer P2 the same 34 lays on 8 hexes (E40 G32 G34 G42
+I40 K36 M36 O42; O42: #82@2, #83@5); right after the acquisition (@1091) neither does. The page hid them behind a chip
+that had to be clicked before a hex was picked (living-board `fix-p2`). One engine fact was wrong: the menu's
+`abilities` said `extra: true` for every private's lay, so the page called P2's lay "one more, beside 23's own". Ruby
+lays a private's tile as one more only for `company_ability_extra_track?` (1822's P12 L&SR; 1822CA's
+`COMPANIES_EXTRA_TRACK_LAYS`); any other goes through `lay_tile_action` and is the company's lay this turn (Ruby after
+P2's #82 on O42: "23 skips lay track").
+
+**What changed (src/site only)**: `src/site/g1822/menu.rs` `menu`, the track facts: `extra` =
+`g1822_company_ability_extra_track(company)` (the rules' own predicate, read only). The offers, `tile_options`, `act` /
+`move` and the key are unchanged.
+
+**Checked**: game 41 (1,140 actions) on the new package against b76bdd0: every step's snapshot and log, the key and the
+legal actions equal; the menu equal but `extra` (P2's now false); @1094 P2's lays equal Ruby's (34 / 34, legal actions
+and `tileOptions(hex, "P2")` alike). `authority_replay.rb --files` on game 41 with the new binary and production's:
+1,140 / 1,140 accepted, every field of the report equal; on the 1822 / 1822CA fixtures and dev games 1305-1312 (18
+games, 18,699 accepted) every report equal to the earlier runs on production's engine. **Gate** (a033a24): `--features
+site` 401 passed, 0 failed, 14 ignored; `--features python` 336 passed, 0 failed, 11 ignored; every neutrality pin ok
+and unchanged (1830, 1867, 1822 walks and their determinism tests; 1817's and 1846's); wasm32 `--features
+wasm,site-titles` and `--features wasm` clean; default `cargo check` clean. Landed through `site/fix-p2` eefc4d8
+(site/engine-rs-1846 71bd2e6 with a033a24 merged, so the server's pin keeps 1846): `--features site` 417 passed, 0
+failed, 14 ignored, every pin ok. **Gap (not fixed)**: `src/site/g1822/log.rs` names a private's lay by
+`g.operator_of(company)` *after* the action, so a private that closes on use (P2) logs "P2 (P2) lays tile #82 ..." where
+Ruby says "23 (P2) lays tile #82 ..." (and a terrain cost would be left out of "spends"): the operator should come
+from the position before (`b.game`'s company owner).
