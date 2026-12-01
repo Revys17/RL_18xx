@@ -202,3 +202,40 @@ fn rules_4_31_a_bankruptcy_resorts_the_rest_of_the_round() {
     assert!(checked > 0, "no bankruptcy with two corporations left to operate was found");
 }
 
+/// Rules 7.13 NOTE: "A President certificate may not be directly bought from the Stock Market (as two shares).
+/// However, if only the President certificate is in the Stock Market, a player holding a 10% share in that
+/// corporation may purchase a virtual 10% share, swapping certificates appropriately." The buyer pays one share,
+/// gives one 10% certificate to the Stock Market and takes the President certificate: +10% net, the certificates and
+/// the holdings agree, the buyer presides.
+#[test]
+fn rules_7_13_note_the_virtual_10_percent() {
+    for held in 1..=3usize {
+        let mut g = new_game(3, 7_130 + held as u64, &[]);
+        to_stock_round(&mut g);
+        let corp = a_corp(&g);
+        give_cash(&mut g, 1, 600);
+        give_cash(&mut g, 2, 900);
+        par(&mut g, 1, &corp, 100);
+        for i in 1..=held {
+            turn_of(&mut g, 2);
+            buy(&mut g, 2, &corp, i, 10).unwrap();
+        }
+        receivership(&mut g, &corp);
+        let p2 = EntityId::player(2);
+        let before = g.g1846_percent_of(&p2, &corp);
+        let certs = g.g1846_shares_of(&p2, &corp).len();
+        assert!(before >= 10);
+        let pool = g.g1846_percent_of(&EntityId::market(), &corp);
+        turn_of(&mut g, 2);
+        let cash = g.g1846_player_cash(2);
+        buy(&mut g, 2, &corp, 0, 20).unwrap();
+        assert_eq!(g.g1846_player_cash(2), cash - 100, "{held}: one share's price");
+        assert_eq!(g.g1846_percent_of(&p2, &corp), before + 10, "{held}: +10% net");
+        assert_eq!(g.g1846_percent_of(&EntityId::market(), &corp), pool - 10, "{held}: the market gives 20%, takes 10%");
+        assert_eq!(g.g1846_corp_owner(&corp), p2);
+        assert!(g.g1846_shares_of(&p2, &corp).contains(&0), "{held}: the President certificate");
+        assert_eq!(g.g1846_shares_of(&p2, &corp).len(), certs, "{held}: one 10% certificate swapped for the 20%");
+        check_holders(&g);
+    }
+}
+
