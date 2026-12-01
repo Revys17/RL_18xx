@@ -517,3 +517,60 @@ fn print_recorded_runs() {
     }
     std::fs::write(out, lines.join("\n")).unwrap();
 }
+
+/// The lays the rules allow but the treasury can't pay for (`menu::dear_lays`, greyed in the tile picker with the
+/// words why; rl18xx-next game 41: Ruby's tile selector showed minor 15 (£10) N37's 82@4 / 83@1 and O36's 142@1,
+/// which run into a £40 water border, and London's X21, a £20 upgrade, then refused each when laid). At every Track
+/// position of a company on three fixtures: each dear lay is not offered, costs more than the treasury, and is
+/// refused when applied now for that reason alone ("... cannot spend ..."); the menu's `tileDear` hexes are never
+/// ringed; and the offers are unchanged by asking.
+#[test]
+fn dear_lays_are_the_rules_lays_the_treasury_cant_pay() {
+    use crate::actions::Action;
+    use crate::g1822::legal::Move;
+    use crate::g1822::{Ent, Step};
+    let (mut positions, mut dear_n, mut menus_dear) = (0, 0, 0);
+    for name in ["1822_33845", "1822_game_end_stock_market", "1822CA_1"] {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        let ids: Vec<i64> = data["actions"].as_array().unwrap().iter().filter_map(|a| a["id"].as_i64()).collect();
+        for id in ids {
+            g.run_to(Some(id));
+            if g.done() || g.stopped.is_some() {
+                break;
+            }
+            let Some((_, Step::Track, Ent::Corp(corp))) = super::active(&g.game) else { continue };
+            positions += 1;
+            let cash = g.game.corporations[g.game.corp_idx[corp.as_str()]].cash;
+            // (the company's own lays: a private's lay of the same tile is its own offer, P10's free estuary crossing)
+            let lay = |a: &Value| (a["hex"].as_str().unwrap_or("").to_string(), a["tile"].as_str().unwrap_or("").to_string(), a["rotation"].as_u64().unwrap_or(9));
+            let own = |a: &Value| a["type"] == "lay_tile" && a["entity"].as_str() == Some(corp.as_str());
+            let offered: BTreeSet<_> = super::menu::offers(&mut g).0.iter().filter(|o| own(&o.action)).map(|o| lay(&o.action)).collect();
+            for d in super::menu::dear_lays(&mut g) {
+                dear_n += 1;
+                let (hex, tile, rot) = lay(&d);
+                assert!(d["cost"].as_i64().unwrap() > cash as i64, "{name} @{id}: {d}");
+                assert!(!offered.contains(&(hex.clone(), tile.clone(), rot)), "{name} @{id}: offered and dear: {d}");
+                let m = Move::plain(Action::LayTile { entity_id: corp.clone(), hex_id: hex, tile_id: tile, rotation: rot as u8 });
+                let mut c = g.game.clone_for_search_without_log();
+                let err = c.g1822_apply_move(&m).expect_err("a dear lay applied now");
+                assert!(format!("{err:?}").contains("cannot spend"), "{name} @{id}: {d}: {err:?}");
+            }
+            let pid = super::active_players(&g).first().copied();
+            if let Some(pid) = pid {
+                let m = super::menu::menu(&mut g, pid);
+                let ringed: BTreeSet<String> = m["tileHexes"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                for d in m["tileDear"].as_array().into_iter().flatten() {
+                    menus_dear += 1;
+                    assert!(!ringed.contains(d["hex"].as_str().unwrap()), "{name} @{id}: {d} ringed");
+                    assert!(d["why"].as_str().map_or(false, |w| w.contains(" has ")), "{name} @{id}: {d}");
+                }
+            }
+            let again: BTreeSet<_> = super::menu::offers(&mut g).0.iter().filter(|o| own(&o.action)).map(|o| lay(&o.action)).collect();
+            assert_eq!(offered, again, "{name} @{id}: the offers moved");
+        }
+    }
+    eprintln!("dear lays: {positions} Track positions, {dear_n} dear lays, {menus_dear} tileDear hexes");
+    assert!(positions > 100 && dear_n > 0, "{positions} positions, {dear_n} dear lays");
+}
+

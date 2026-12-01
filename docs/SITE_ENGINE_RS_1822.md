@@ -797,3 +797,47 @@ from the pin in rl18xx-next's docker build (`site,wasm,site-titles`). `uv sync -
 tests/` in this worktree's venv, on ef124bf (`src/site` is behind the `site` feature, which the wheel doesn't build, so
 1069a7e's wheel is the same): **1,838 passed, 7 skipped, 2 deselected, 0 failed** (56:45 on cores shared with the
 scratch stack's checks; = §8.9's).
+
+### 8.11 Game 41 (2026-11-30, branch `site/fix-1822-borders` from origin/master 84866b8): the lays the treasury can't pay for
+
+**The report** (Caleb, rl18xx-next production game 41, 1822, OR 4, minor 15 laying track with £10): "it's not allowing
+me to rotate the tiles as I should be". **What it was**: not a rules bug. At his position engine-rs offers exactly the
+lays Ruby *accepts*; Ruby's tile selector (`Tracker#legal_tile_rotation?`) shows four more groups and refuses each when
+laid, for money: N37's 82@4 and 83@1 and O36's 142@1 run into a £40 water border ("15 has 10 and cannot spend 40"),
+London's X21 (all six) costs £20 to upgrade ("cannot spend 20"). The 1822 family's Tracker
+(`G1822::Step::Tracker#remove_border_calculate_cost!`) charges a water border as soon as the laid tile's track points
+into it (`next 0 unless hex.targeting?(neighbor)`), whatever lies across -- here O38 and N39 are empty white hexes --
+where the base Tracker charges only when both sides' track meet; engine-rs (`g1822_remove_border_cost`,
+`g1822_corp_lay_cost`) does the same as Ruby's 1822. Each side of a crossing carries its own border: the far side's is
+removed only when its tile already runs there, so the far side pays its own £40 when it builds in.
+
+**What changed (src/site only, no rules change)**: the page shows those lays too, greyed with the words why.
+- `src/site/g1822/menu.rs` `dear_lays`: the generator's own lays of the operating company (Track step) on a copy with a
+  deep treasury, less the lays offered now; each with its cost (the copy's spend), its terrain (`g1822_upgrade_cost`),
+  the water borders it leads up to (the live `borders`, the neighbour across) and the words, the rulebook's ("Track
+  leading up to the estuary crossing N37/O38 costs £40 (each side pays, £80 in all); Minor 15 has £10"; 1822CA "the
+  water crossing ..., each side pays its own"; "Upgrading M38 costs £20; Minor 15 has £10": 091f95e). The 1822
+  rulebook: "to place a track tile that has a track segment leading up to [an estuary] costs £40 (thus to build an
+  estuary crossing costs a total of £80)". A lay the copy can't
+  make, or one that costs no more than the treasury, isn't one. `dear_tile_options` (one hex, `tile_options`' shape
+  with `dear` and no action); the menu's `tileDear` (the hexes with no affordable lay, the cheapest's words; `tileHexes`
+  then `[]` when nothing else is ringed).
+- `src/site/menu.rs` `dear_tile_options` (the family's; `[]` for the other titles); `src/site/wasm.rs`
+  `WasmGame#dearTileOptions`.
+- `tile_options`, the offers, `act` / `move` (the authority) and the key are unchanged.
+
+**Checked**: `tests.rs` `dear_lays_are_the_rules_lays_the_treasury_cant_pay` (1822 33845, game_end_stock_market,
+1822CA_1, every Track position of a company: 761 positions, 2,928 dear lays, 439 `tileDear` hexes): each dear lay is
+not offered, costs more than the treasury and is refused when applied now with "cannot spend"; no `tileDear` hex is
+ringed; the offers are the same before and after. Game 41 at each of Caleb's six Track positions (@231, 235, 311, 434,
+488, 492): engine-rs's offered lays plus its dear ones equal Ruby's tile selector rotation for rotation (93 rotations;
+@492: offered 30, greyed 9: N37 82@4, 83@1; O36 142@1; M38 X21@0-5). Game 41 replays to @492 with every snapshot, the
+key and the legal actions equal to the pinned 669c551727cb's.
+
+**Gate** (b759f9d): `--features site` 401 passed, 0 failed, 14 ignored; `--features python` 336 passed, 0 failed, 11
+ignored, every neutrality pin ok and unchanged (1830, 1867, 1822 walks and their determinism tests; 1817's three; 1846's
+three); wasm32 `--features wasm,site-titles` and `--features wasm` clean; default `cargo check` clean. Nothing outside
+`src/site`: nothing new for the training session.
+
+After the words (091f95e, src/site only): `--features site` again 401 passed, 0 failed, 14 ignored; wasm32 checks and
+default `cargo check` clean; `--features python` doesn't build `src/site`'s menus (`#[cfg(feature = "site")]`).
