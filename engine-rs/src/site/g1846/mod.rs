@@ -1,5 +1,6 @@
 //! 1846's site layer (docs/SITE_ENGINE_RS_1846.md): base 1846, 3-5 players (Ruby's PLAYER_RANGE), its two optional
-//! rules `first_ed` and `second_ed_co` (mutually exclusive, as Ruby's MUTEX_RULES), dispatched at the entry points of
+//! rules `first_ed` and `second_ed_co` (mutually exclusive, as Ruby's MUTEX_RULES) and the site's own
+//! `issue_until_dividends` (§15: the printed rules by default, Ruby's timing as the option), dispatched at the entry points of
 //! `SiteGame`, `WasmGame` and `site_engine` by `BaseGame::g1846`. "1846 2p Variant" (a separate title, Ruby's
 //! `two_player`) is not played (`unsupported:`).
 //!
@@ -49,8 +50,13 @@ pub const TITLES: &[&str] = &["1846"];
 /// The site's player range for 1846 (Ruby's PLAYER_RANGE; Caleb's decision: base 1846, 3-5 players).
 pub const PLAYERS: (usize, usize) = (3, 5);
 
-/// The optional rules the site plays (Ruby meta's OPTIONAL_RULES; mutually exclusive: MUTEX_RULES).
-pub const RULES: &[&str] = &["first_ed", "second_ed_co"];
+/// The optional rules the site plays: Ruby meta's OPTIONAL_RULES (`first_ed` and `second_ed_co`, mutually exclusive:
+/// MUTEX_RULES) and the site's own `issue_until_dividends` ("Issue or redeem until dividends (18xx.games)", Ruby's
+/// timing; off, the printed rule 6.2: issue / redeem only as the first step of a turn), which Ruby doesn't have.
+pub const RULES: &[&str] = &["first_ed", "second_ed_co", "issue_until_dividends"];
+
+/// Ruby's MUTEX_RULES.
+const MUTEX: [&str; 2] = ["first_ed", "second_ed_co"];
 
 /// The game is 1846's.
 pub fn is_1846(game: &BaseGame) -> bool {
@@ -66,7 +72,7 @@ pub fn table_problem(players: usize, rules: &[String]) -> Option<String> {
     if let Some(bad) = rules.iter().find(|r| !RULES.contains(&r.as_str())) {
         return Some(if bad == "two_player" { "the 1846 2p Variant".to_string() } else { format!("optional rule {bad}") });
     }
-    if RULES.iter().all(|r| rules.iter().any(|x| x == r)) {
+    if MUTEX.iter().all(|r| rules.iter().any(|x| x == r)) {
         // Ruby Meta.check_options
         return Some("optional rules first_ed and second_ed_co together (Cannot guarantee 2nd Edition companies if using 1st Edition)".into());
     }

@@ -105,7 +105,7 @@ impl GameTitle for G1846 {
         data::phases()
     }
     fn optional_rules(&self) -> &'static [&'static str] {
-        data::OPTIONAL_RULES
+        OPTIONAL_RULES
     }
     fn hex_definitions(&self) -> Vec<HexDef> {
         hex_definitions()
@@ -280,6 +280,11 @@ fn num_trains(name: &str, players: u8) -> u32 {
 // The family table (Ruby G1846::Game's `self.class::` constants)
 // ---------------------------------------------------------------------------
 
+/// The optional rules the engine plays: Ruby meta's OPTIONAL_RULES (`data::OPTIONAL_RULES`) and the engine's own,
+/// which Ruby doesn't have (Caleb's decision, 2026-12-01): `issue_until_dividends`, Ruby's issue / redeem timing as an
+/// option (the printed rule 6.2 is the default).
+pub const OPTIONAL_RULES: &[&str] = &["first_ed", "second_ed_co", "issue_until_dividends"];
+
 pub static FAMILY: Family = Family {
     variant: Variant::G1846,
     title: TITLE,
@@ -287,7 +292,7 @@ pub static FAMILY: Family = Family {
     bank_cash: data::bank_cash,
     starting_cash: data::starting_cash,
     cert_limits: data::cert_limits,
-    optional_rules: data::OPTIONAL_RULES,
+    optional_rules: OPTIONAL_RULES,
     mutex_rules: data::MUTEX_RULES,
     game_variants: data::GAME_VARIANTS,
 

@@ -16,6 +16,18 @@ fn fixtures() -> Vec<(String, Value)> {
     out
 }
 
+/// A game recorded under Ruby's rules (the site's fixtures, the scrape) with the optional rule that is Ruby's timing,
+/// `issue_until_dividends` (§15: issue / redeem until dividends; the default is the printed rule 6.2, step A only), so
+/// its recorded moves are on offer where they were played.
+pub(crate) fn rubys_timing(mut data: Value) -> Value {
+    let mut rules: Vec<Value> = data["settings"]["optional_rules"].as_array().cloned().unwrap_or_default();
+    if !rules.iter().any(|r| r == "issue_until_dividends") {
+        rules.push(json!("issue_until_dividends"));
+    }
+    data["settings"]["optional_rules"] = json!(rules);
+    data
+}
+
 /// A fixture cut just before action `at` (the stored game the server holds there), replayed.
 fn cut(name: &str, at: i64) -> SiteGame {
     let (_, mut data) = fixtures().into_iter().find(|(n, _)| n == name).unwrap();
@@ -110,11 +122,13 @@ fn the_blind_draft_shows_the_chooser_their_cards_only() {
 #[test]
 fn recorded_moves_match_the_authority() {
     // every recorded move of the fixtures decided by the authority at its position: accepted but for runs other than
-    // the router's and the receivership's runs (the site makes those itself)
+    // the router's and the receivership's runs (the site makes those itself). The fixtures were played under Ruby's
+    // issue timing: replayed with `issue_until_dividends` (without it, every issue or redemption after the
+    // corporation's lay, station or run is refused by the printed rule 6.2: `rules_6_2_...` below)
     let mut total = 0;
     let mut refused_other = Vec::new();
     for (name, data) in fixtures() {
-        let mut g = SiteGame::load(&data).unwrap();
+        let mut g = SiteGame::load(&rubys_timing(data)).unwrap();
         g.site_log = false;
         let r = super::super::authority::corpus_check(&mut g);
         total += r["moves"].as_u64().unwrap();
@@ -216,11 +230,15 @@ fn a_receivership_runs_automatically() {
     let autos = d.action["auto_actions"].as_array().unwrap();
     assert!(autos.iter().any(|a| a["type"] == "run_routes" && a["entity"] == json!(corp)), "{autos:?}");
     assert!(super::receivership_run(&g.game).is_none());
-    // the generated game replays to its end
+    // the generated game (made by the site's menus before §15, while Ruby's closing of a bankrupt player's privates
+    // held) replays to action 380, its lay in B10, which Michigan Central -- the bank's and inert since its owner's
+    // bankruptcy, the designer's ruling -- still blocks
     let mut g = SiteGame::load(&data).unwrap();
     g.site_log = false;
     g.run_to(None);
-    assert!(g.stopped.is_none() && g.finished(), "{:?}", g.stopped);
+    let stop = g.stopped.clone().expect("the lay MC blocks");
+    assert_eq!(stop.action_id, 380, "{stop:?}");
+    assert!(stop.message.contains("B10 is blocked by Michigan Central") && stop.message.contains("1846 ruling"), "{stop:?}");
 }
 
 /// A held-back move the printed rules allow (a sale into Ruby's dead end) is taken when posted; and the own-only rule
@@ -539,4 +557,54 @@ fn tile_options_name_the_tiles_colour() {
         }
     }
     assert!(n > 100, "{n}");
+}
+
+/// §15, rules 6.2 by default ("To operate, a corporation does all these steps (in order): A. May either issue or
+/// redeem shares ... B. May, in any order, lay tiles and/or place one token"): every recorded issue or redemption of
+/// the fixtures that came after the corporation's lay, station or run is refused with the rule's words, the hand's
+/// `issueTiming` says why, and with `issue_until_dividends` (Ruby's timing) the same move is taken.
+#[test]
+fn rules_6_2_an_issue_after_step_a_is_refused_and_the_variant_takes_it() {
+    let mut refused = 0;
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let r = super::super::authority::corpus_check(&mut g);
+        for x in r["refused"].as_array().unwrap() {
+            let t = x["action"]["type"].as_str().unwrap_or("");
+            if matches!(t, "sell_shares" | "buy_shares") && x["action"]["entity_type"] == "corporation" {
+                assert!(x["error"].as_str().unwrap().contains("1846 rules 6.2"), "{name}: {x}");
+                refused += 1;
+            }
+        }
+    }
+    assert!(refused > 20, "{refused}");
+    // 10264 @43: GT issues after its lay -- the menu has no issue and says why; Ruby's timing offers it
+    let (_, data) = fixtures().into_iter().find(|(n, _)| n == "10264.json").unwrap();
+    let posted_at = data["actions"].as_array().unwrap().iter().find(|a| a["id"] == 43).unwrap().clone();
+    for until in [false, true] {
+        let mut d = if until { rubys_timing(data.clone()) } else { data.clone() };
+        let acts: Vec<Value> = d["actions"].as_array().unwrap().iter().filter(|a| a["id"].as_i64().unwrap() < 43).cloned().collect();
+        d["actions"] = json!(acts);
+        let mut g = SiteGame::load(&d).unwrap();
+        g.site_log = false;
+        g.run_to(None);
+        let pid = super::menu_player(&g).unwrap();
+        let m = super::super::menu::menu(&mut g, pid);
+        let mut posted = posted_at.clone();
+        for f in ["id", "created_at", "user", "auto_actions"] {
+            posted.as_object_mut().unwrap().remove(f);
+        }
+        let got = super::super::authority::check(&mut g, &posted);
+        if until {
+            assert!(m["issue"].as_array().is_some_and(|x| !x.is_empty()), "{m}");
+            assert_eq!(m["issueTiming"]["rule"], "until_dividends", "{m}");
+            assert!(got.is_ok(), "{got:?}");
+        } else {
+            assert!(m.get("issue").is_none(), "{m}");
+            assert_eq!(m["issueTiming"]["closed"], true, "{m}");
+            assert!(m["issueTiming"]["words"].as_str().unwrap().contains("1846 rules 6.2"), "{m}");
+            assert!(got.unwrap_err().contains("1846 rules 6.2"));
+        }
+    }
 }

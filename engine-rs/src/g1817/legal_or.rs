@@ -113,7 +113,17 @@ impl BaseGame {
                         }
                     }
                 }
-                Step::Bankrupt => out.push(Move::plain(Action::Bankrupt { entity_id: eid.clone() })),
+                // rules 7.4 (Caleb's decision, 2026-12-01): a player in a cash crisis goes bankrupt only once every
+                // possible sale can't cover the debt; otherwise they must sell (Ruby offers the bankruptcy at any
+                // time in the crisis; replay takes a recorded one, as Ruby did)
+                Step::Bankrupt => {
+                    if let Ent::Player(pid) = *ent {
+                        if self.g1817_crisis_sales_cover(pid) {
+                            continue;
+                        }
+                    }
+                    out.push(Move::plain(Action::Bankrupt { entity_id: eid.clone() }))
+                }
                 _ => {}
             }
         }

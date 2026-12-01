@@ -189,6 +189,14 @@ impl BaseGame {
                     return Some(co);
                 }
             }
+            // a bankrupt player's private, the bank's and inert until phase III: its block stays (the designer's
+            // ruling), though no player owns it
+            if self.g1846_inert_company(&co) {
+                let blocks = self.g1846_all_abilities(&Ent::Company(co.clone()));
+                if blocks.iter().any(|a| a.def.kind == "blocks_hexes" && a.def.hexes.contains(&hex)) {
+                    return Some(co);
+                }
+            }
         }
         None
     }
@@ -234,6 +242,13 @@ impl BaseGame {
         let hex_id = self.hexes[hi].id.clone();
         let company = matches!(entity, Ent::Company(_));
         if let Some(b) = self.g1846_ability_blocking_hex(entity, hi) {
+            if self.g1846_inert_company(&b) {
+                return err(format!(
+                    "{hex_id} is blocked by {} (1846 ruling: a bankrupt player's private is the bank's, inert until \
+                     phase III, and keeps its hex blocks)",
+                    self.g1846_company_name(&b)
+                ));
+            }
             return err(format!("{hex_id} is blocked by {}", self.g1846_company_name(&b)));
         }
         if !self.g1846_upgrades_to(hi, def, company) {

@@ -353,3 +353,88 @@ fn a_new_corporations_home_station_is_the_openers_turn() {
     assert!(homes > 0, "no new corporation's home station with its auction still open");
     eprintln!("{homes} home stations of an open auction");
 }
+
+fn new_table(n: usize, rules: Value) -> SiteGame {
+    let data = json!({"id": 1, "title": "1817", "players": (1..=n).map(|i| json!({"id": i, "name": format!("P{i}")})).collect::<Vec<_>>(),
+                      "settings": {"optional_rules": rules, "seed": 7}, "actions": []});
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g
+}
+
+/// §14, rules 4.2 as the optional rule `capped_private_bids` ("No bid may be negative or exceed the face value of the
+/// private company"): the hand's bids stop at the face value and say so, a bid above it is refused with the rule's
+/// words; without it (the default, Ruby's no cap) the hand goes up to the bidder's cash.
+#[test]
+fn rules_4_2_capped_private_bids_in_the_hand_and_the_authority() {
+    for capped in [false, true] {
+        let mut g = new_table(3, if capped { json!(["capped_private_bids"]) } else { json!([]) });
+        let m = super::super::menu::menu(&mut g, 1);
+        let lots = m["auction"].as_array().unwrap();
+        assert!(!lots.is_empty(), "{m}");
+        for lot in lots {
+            let (value, max) = (lot["value"].as_i64().unwrap(), lot["maxBid"].as_i64().unwrap());
+            if capped {
+                assert!(max <= value && lot["cap"] == json!(value), "{lot}");
+            } else {
+                assert!(max > value && lot["cap"].is_null(), "{lot}");
+            }
+        }
+        assert_eq!(m.get("bidCap").is_some(), capped, "{m}");
+        let lot = &lots[0];
+        let over = lot["value"].as_i64().unwrap() + 5;
+        let posted = json!({"type": "bid", "entity": 1, "entity_type": "player", "company": lot["sym"], "price": over});
+        let got = super::super::authority::check(&mut g, &posted);
+        if capped {
+            assert!(got.unwrap_err().contains("1817 rules 4.2"));
+        } else {
+            assert!(got.is_ok(), "{got:?}");
+        }
+        let snap = super::view::snapshot(&g, g.current_action_id);
+        assert_eq!(snap["g1817"]["options"]["cappedPrivateBids"], json!(capped), "{}", snap["g1817"]["options"]);
+    }
+}
+
+/// §14, rules 7.4 ("If the player has sold all the shares possible, and still can't make payment, he is bankrupt")
+/// and 7.1 ("The presidents of both companies in a merger must agree to the merger"): at every fixture position where
+/// a player in a cash crisis could still cover the debt by selling, a posted bankruptcy is refused with 7.4's words;
+/// at every merger round position where another president's corporation is mergeable, a posted merger with it is
+/// refused with 7.1's words. (Ruby takes both; the recorded games replay.)
+#[test]
+fn rules_7_4_and_7_1_refusals_in_the_authority() {
+    let (mut bankrupt, mut merge) = (0, 0);
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let mut n = 0;
+        while !g.done() && n < 4000 {
+            let game = &g.game;
+            if let Some(pid) = game.g1817_crisis_player() {
+                if game.g1817_crisis_sales_cover(pid) && bankrupt < 5 {
+                    let posted = json!({"type": "bankrupt", "entity": pid - g.seat_offset, "entity_type": "player"});
+                    let e = super::super::authority::check(&mut g.clone(), &posted).unwrap_err();
+                    assert!(e.contains("1817 rules 7.4"), "{name}: {e}");
+                    bankrupt += 1;
+                }
+            }
+            let game = &g.game;
+            if let Some(bi) = game.g1817_active_step() {
+                if game.r17().steps[bi] == crate::g1817::Step::Conversion && merge < 5 {
+                    if let Some(crate::g1817::Ent::Corp(corp)) = game.g1817_step_current_entity(bi) {
+                        let pres = game.g1817_corp_owner(&corp);
+                        if let Some(t) = game.g1817_mergeable(&corp).into_iter().find(|t| game.g1817_corp_owner(t) != pres) {
+                            let posted = json!({"type": "merge", "entity": corp, "entity_type": "corporation", "corporation": t});
+                            let e = super::super::authority::check(&mut g.clone(), &posted).unwrap_err();
+                            assert!(e.contains("1817 rules 7.1"), "{name}: {e}");
+                            merge += 1;
+                        }
+                    }
+                }
+            }
+            g.process_next();
+            n += 1;
+        }
+    }
+    eprintln!("refused: bankruptcies while sales cover {bankrupt}, mergers with another president {merge}");
+    assert!(bankrupt + merge > 0, "no such position in the fixtures");
+}

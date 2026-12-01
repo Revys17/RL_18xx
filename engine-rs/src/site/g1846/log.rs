@@ -102,6 +102,8 @@ pub fn start(g: &SiteGame) -> Vec<String> {
     let rules: &[(&str, &str, &str)] = &[
         ("first_ed", "1st Edition Private Companies", "Exclude the 2nd Edition companies Boomtown and Little Miami"),
         ("second_ed_co", "Guarantee 2E and C&O", "Ensure that Boomtown, Little Miami, and Chesapeake & Ohio Railroad are not removed during setup."),
+        // the site's own (Ruby has no such rule; without it, the printed rule 6.2)
+        ("issue_until_dividends", "Issue or redeem until dividends (18xx.games)", "A corporation may issue or redeem shares at any point of its turn before dividends"),
     ];
     let used: Vec<String> =
         rules.iter().filter(|(k, _, _)| game.optional_rules.iter().any(|r| r == k)).map(|(_, n, d)| format!(" * {n}: {d}")).collect();

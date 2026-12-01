@@ -339,6 +339,41 @@ impl BaseGame {
         }
     }
 
+    /// Rules 7.13 NOTE, the receivership president's certificate bought as a "virtual 10%" (Caleb's decision,
+    /// 2026-12-01, port risk R17): "if only the President certificate is in the Stock Market, a player holding a 10%
+    /// share in that corporation may purchase a virtual 10% share, swapping certificates appropriately". The buyer
+    /// pays one share's price to the bank, puts one of their 10% certificates into the Stock Market and takes the 20%
+    /// President certificate: +10% net, the certificates and `share_holders` agree, and the buyer presides (7.13:
+    /// "If, after buying a share, a player owns 20% ... that player becomes President"). Ruby moves the hash by 10%
+    /// while the 20% certificate moves, then its presidency swap sends the buyer's first two certificates to the pool:
+    /// with two or more shares held the buyer's hash is 10% above their certificates. (Who may buy is Ruby's
+    /// `can_buy?` with the 10% bundle, checked by the caller.)
+    pub(crate) fn g1846_virtual_10_buy(&mut self, pid: u32, b: &Bundle) -> Result<(), GameError> {
+        let corp = b.corp.clone();
+        let me = EntityId::player(pid);
+        let market = EntityId::market();
+        let give = self
+            .g1846_shares_of(&me, &corp)
+            .into_iter()
+            .find(|&i| self.g1846_share(&corp, i).is_some_and(|s| !s.president && s.percent == 10))
+            .ok_or_else(|| GameError::new(format!("{corp}: the virtual 10% needs a 10% share of the buyer's")))?;
+        let price = self.g1846_bundle_price(&corp, 10);
+        self.g1846_spend(&me, price, &EntityId::bank())?;
+        {
+            let sp = &mut self.g46m().shares;
+            sp.holders_add(&corp, &me, -10);
+            sp.holders_add(&corp, &market, 10);
+        }
+        self.g1846_move_share(&corp, give, &market);
+        let mut whole = b.clone();
+        whole.percent = self.g1846_bundle_sum(&whole);
+        self.g1846_transfer_shares(&whole, &me, None, false)?;
+        if let Some(c) = self.g46m().corps.get_mut(&corp) {
+            c.owner = me;
+        }
+        Ok(())
+    }
+
     /// SharePool#move_share (the owners' lists; `share_holders` untouched).
     fn g1846_move_share(&mut self, corp: &str, index: u32, to: &EntityId) {
         let sp = &mut self.g46m().shares;

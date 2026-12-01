@@ -230,6 +230,9 @@ fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)]) -> String 
     if super::active(&g.game).is_none() {
         return "Nobody may act now".into();
     }
+    if let Some(words) = issue_timing_refusal(g, posted) {
+        return words;
+    }
     // the engine's own refusal, where it refuses the move (on a copy)
     let engine_says = super::super::json::action_from_json(posted).ok().and_then(|action| {
         let mut c = g.clone();
@@ -264,6 +267,41 @@ fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)]) -> String 
         return e;
     }
     format!("That {} is not on offer", t.replace('_', " "))
+}
+
+/// Rules 6.2 (the default; §15 of docs/SITE_ENGINE_RS_1846.md): a corporation's issue or redemption posted after its
+/// step A -- its own lay, station, track-step pass or run this turn -- which Ruby (and the optional rule
+/// `issue_until_dividends`) takes until Dividend. None when the post isn't that (the emergency issue in BuyTrain is
+/// another move).
+pub fn issue_timing_refusal(g: &SiteGame, posted: &Value) -> Option<String> {
+    let t = atype(posted);
+    if !matches!(t, "sell_shares" | "buy_shares") || posted.get("entity_type").and_then(Value::as_str) != Some("corporation") {
+        return None;
+    }
+    let game = &g.game;
+    let corp = sval(posted.get("entity"));
+    if game.g1846_or_entity().as_deref() != Some(corp.as_str()) || game.g1846_issue_window_open() {
+        return None;
+    }
+    let (_, step, _) = super::active(game)?;
+    if step == Step::BuyTrain {
+        return None;
+    }
+    // Ruby's IssueShares would take it: the step open, the move one of its
+    let i = game.r46().steps.iter().position(|s| *s == Step::IssueShares)?;
+    if !game.g1846_step_active(i) || !game.g1846_issue_actions(&Ent::Corp(corp.clone())).contains(&t) {
+        return None;
+    }
+    Some(issue_closed_words(&corp))
+}
+
+/// The words of the closed issue window (rules 6.2).
+pub fn issue_closed_words(corp: &str) -> String {
+    format!(
+        "{corp} may issue or redeem shares only as the first step of its turn (1846 rules 6.2), before it lays track, \
+         places a station or runs; it has begun those steps this turn. (A table may play the optional rule \
+         \"Issue or redeem until dividends (18xx.games)\".)"
+    )
 }
 
 /// The engine's words when the acting player has no move: the own-only rule's (only deals with other players'

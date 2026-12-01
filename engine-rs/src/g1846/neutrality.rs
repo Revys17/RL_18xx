@@ -222,29 +222,32 @@ const MAX_MOVES_1846_FULL: usize = 3000;
 /// SpecialTrack began to offer the corporation's other companies' moves (fix round 1, port log §12.38); and when the
 /// generator began to hold back a sale into a recorded Ruby dead end (fix round 2, §12.41: four walks), and a sale of
 /// a receivership corporation's shares, which Ruby's menu lacks (§12.41: twelve walks), and when a close-cell close
-/// that ends the game at once in Ruby (all closed) stopped counting as a dead end (§12.41: one walk).
+/// that ends the game at once in Ruby (all closed) stopped counting as a dead end (§12.41: one walk). Re-pinned
+/// (intended, all 18 walks) for Caleb's printed-rule decisions of 2026-12-01 (§12.53: issue / redeem only as step A,
+/// no sale of a receivership corporation's shares, the bankruptcy's re-sort, the virtual 10%, $600 at $550, unlimited
+/// phase IV trains, a bought minor's train idle that round, a bankrupt player's privates inert).
 #[rustfmt::skip]
 const PINNED_1846_FULL: &[(u32, u64, usize, bool, Pick, u64)] = {
     use Pick::*;
     &[
-        (3, 2846, 0, false, Busy, 0xb00c070f4a2dcb54), // 197 moves, ends in Operating
-        (3, 2847, 0, true, Uniform, 0xf6cb54adb0196daa), // 154 moves, ends in Stock
-        (3, 2848, 1, false, Busy, 0x9b3176185d779e9d), // 333 moves, ends in Stock
-        (3, 2849, 1, true, Uniform, 0x64e85274e62e46fa), // 222 moves, ends in Operating
-        (3, 2850, 2, false, Busy, 0xf1766c8abcf11fb0), // 223 moves, ends in Operating
-        (3, 2851, 2, true, Uniform, 0x91c8d723ccfb74d5), // 316 moves, ends in Stock
-        (4, 2852, 0, false, Busy, 0xee669e69b646efc7), // 511 moves, ends in Operating
-        (4, 2853, 0, true, Uniform, 0x68239025a8c69d73), // 411 moves, ends in Operating
-        (4, 2854, 1, false, Busy, 0xe1f69a0f1940cbd9), // 576 moves, ends in Operating
-        (4, 2855, 1, true, Uniform, 0xe15dd35c555fcdfd), // 851 moves, ends in Operating
-        (4, 2856, 2, false, Busy, 0x24a808cdc704a3be), // 355 moves, ends in Operating
-        (4, 2857, 2, true, Uniform, 0xbfda256c93e70139), // 516 moves, ends in Operating
-        (5, 2858, 0, false, Busy, 0x4473cc4a638dde78), // 426 moves, ends in Operating
-        (5, 2859, 0, true, Uniform, 0x734ddd7339f2f9a8), // 482 moves, ends in Operating
-        (5, 2860, 1, false, Busy, 0x3ebca54a01b8e373), // 705 moves, ends in Stock
-        (5, 2861, 1, true, Uniform, 0xfb126248bd36032c), // 639 moves, ends in Stock
-        (5, 2862, 2, false, Busy, 0xf3eab43fe3bfb1bf), // 583 moves, ends in Operating
-        (5, 2863, 2, true, Uniform, 0x64c0c4d5c1515ffe), // 425 moves, ends in Stock
+        (3, 2846, 0, false, Busy, 0x6654482843f7c85c), // 409 moves, ends in Stock
+        (3, 2847, 0, true, Uniform, 0xf973bad23323be56), // 144 moves, ends in Stock
+        (3, 2848, 1, false, Busy, 0x3f7210d1e855d555), // 422 moves, ends in Operating
+        (3, 2849, 1, true, Uniform, 0x54bbbeb4503dfd43), // 177 moves, ends in Operating
+        (3, 2850, 2, false, Busy, 0x782ea057b504f834), // 281 moves, ends in Operating
+        (3, 2851, 2, true, Uniform, 0xabb1a5184eb4ff8a), // 166 moves, ends in Stock
+        (4, 2852, 0, false, Busy, 0x7b7b4e36f566b363), // 567 moves, ends in Stock
+        (4, 2853, 0, true, Uniform, 0x2418c2f8d7e7b079), // 346 moves, ends in Operating
+        (4, 2854, 1, false, Busy, 0x38d53a26c8aa00c2), // 527 moves, ends in Operating
+        (4, 2855, 1, true, Uniform, 0x521ffb8e1db57d59), // 356 moves, ends in Operating
+        (4, 2856, 2, false, Busy, 0xe459a56403ab23af), // 462 moves, ends in Operating
+        (4, 2857, 2, true, Uniform, 0x474d0e1a8d1b1e42), // 439 moves, ends in Operating
+        (5, 2858, 0, false, Busy, 0x6a936672a2ba8b45), // 356 moves, ends in Operating
+        (5, 2859, 0, true, Uniform, 0xd8848c3e843e5047), // 499 moves, ends in Stock
+        (5, 2860, 1, false, Busy, 0xabbc34442218f0e2), // 592 moves, ends in Stock
+        (5, 2861, 1, true, Uniform, 0x46f37da5cbc077e8), // 771 moves, ends in Operating
+        (5, 2862, 2, false, Busy, 0xeb1cd02a7835c25b), // 581 moves, ends in Stock
+        (5, 2863, 2, true, Uniform, 0x83db1b806acc7a51), // 327 moves, ends in Stock
     ]
 };
 
@@ -489,27 +492,29 @@ fn cases_1846_legal() -> Vec<(u32, u64, usize, bool)> {
 }
 
 /// (players, seed, rule set (RULES_1846), rules policy?, digest): pinned on branch port/g1846 when the port was
-/// finished for review (the engine of the port's last engine commit, 23343f6).
+/// finished for review (the engine of the port's last engine commit, 23343f6); re-pinned (intended, all 18 walks) on
+/// rules/raw-1846-1817 for Caleb's printed-rule decisions of 2026-12-01 (§12.53). Combined digest
+/// 0x6380148d0b249180 before, 0xdb71ddf0a3371951 after.
 #[rustfmt::skip]
 const PINNED_1846_LEGAL: &[(u32, u64, usize, bool, u64)] = &[
-    (3, 5846, 0, false, 0x6daa35c86324b39f), // 417 moves, finished (bank), ends in Operating (phase II), rules-only moves at 103 positions
-    (4, 5847, 0, false, 0xf5994ce7766b0118), // 695 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 246 positions
-    (5, 5848, 0, false, 0xc1f919d42d3212c7), // 613 moves, finished (bank), ends in Operating (phase III), rules-only moves at 268 positions
-    (3, 5849, 0, true, 0x007f356eae07215d), // 391 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 63 positions
-    (4, 5850, 0, true, 0x1718c9eae448a70a), // 579 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 120 positions
-    (5, 5851, 0, true, 0x3abac67539944e64), // 697 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 145 positions
-    (3, 5852, 1, false, 0x1f825831e97068f6), // 265 moves, finished (bank), ends in Operating (phase II), rules-only moves at 76 positions
-    (4, 5853, 1, false, 0x5d252d01e0002aa0), // 442 moves, finished (bank), ends in Operating (phase III), rules-only moves at 209 positions
-    (5, 5854, 1, false, 0x41bb931f3cfd7ac9), // 753 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 209 positions
-    (3, 5855, 1, true, 0x3ac00850069b249b), // 555 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 124 positions
-    (4, 5856, 1, true, 0x1c11b4f9e2e8158e), // 660 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 142 positions
-    (5, 5857, 1, true, 0xf3fa2eed25e779a8), // 756 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 184 positions
-    (3, 5858, 2, false, 0xfd771cdc49d4a414), // 575 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 129 positions
-    (4, 5859, 2, false, 0x04b23210b81ecf82), // 452 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 116 positions
-    (5, 5860, 2, false, 0xe17723871df99e41), // 704 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 194 positions
-    (3, 5861, 2, true, 0xd20be61611c8b6b9), // 468 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 89 positions
-    (4, 5862, 2, true, 0x60c7b604d239c3e7), // 571 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 142 positions
-    (5, 5863, 2, true, 0xcc261b87d98133f0), // 787 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 179 positions
+    (3, 5846, 0, false, 0x61ca93da443b0e5d), // 515 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 112 positions
+    (4, 5847, 0, false, 0xdb9a9e57b73215a3), // 562 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 206 positions
+    (5, 5848, 0, false, 0xa0d6a91de850dbe5), // 770 moves, finished (bank), ends in Operating (phase III), rules-only moves at 496 positions
+    (3, 5849, 0, true, 0x4af773cb8889927f), // 360 moves, finished (bank), ends in Operating (phase II), rules-only moves at 64 positions
+    (4, 5850, 0, true, 0xcf84d2e103cbeb12), // 650 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 162 positions
+    (5, 5851, 0, true, 0x2fa27b02f359eb9d), // 689 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 160 positions
+    (3, 5852, 1, false, 0xf5441df91066385f), // 321 moves, finished (bank), ends in Operating (phase III), rules-only moves at 71 positions
+    (4, 5853, 1, false, 0xd76373282d0883ca), // 365 moves, finished (bank), ends in Operating (phase III), rules-only moves at 83 positions
+    (5, 5854, 1, false, 0x9bae081059d818f4), // 719 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 206 positions
+    (3, 5855, 1, true, 0x60e7152e0203e37c), // 492 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 94 positions
+    (4, 5856, 1, true, 0x71b6c0a82905e7dc), // 672 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 140 positions
+    (5, 5857, 1, true, 0x752c1a6f78e11466), // 742 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 187 positions
+    (3, 5858, 2, false, 0x5900353b93082e37), // 503 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 117 positions
+    (4, 5859, 2, false, 0x8150e2f55681a961), // 688 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 153 positions
+    (5, 5860, 2, false, 0xa7ab2706112ba114), // 817 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 218 positions
+    (3, 5861, 2, true, 0x2a1dfdb012cceefb), // 376 moves, finished (bank), ends in Operating (phase II), rules-only moves at 66 positions
+    (4, 5862, 2, true, 0x33d0bd9ded8c80f5), // 665 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 156 positions
+    (5, 5863, 2, true, 0xe5e4076bf07f5c69), // 594 moves, finished (bank), ends in Operating (phase IV), rules-only moves at 163 positions
 ];
 
 /// The legal-move walks: 18 cases (3-5 players, the three rule sets, both policies) through every round to the

@@ -65,6 +65,8 @@ pub mod tokens;
 pub mod track;
 pub mod trains;
 #[cfg(test)]
+mod raw_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -414,6 +416,11 @@ pub struct G1846State {
     /// The abilities' run-time state (`abil.rs`), by "owner#index".
     #[serde(default)]
     pub abil: BTreeMap<String, abil::AbilRt>,
+    /// A bankrupt player's private companies (Caleb's decision, 2026-12-01, on the designer's ruling, rulespal
+    /// 2017-01-13): the bank's, inert until phase III removes them -- they pay nothing and nobody uses or buys them,
+    /// while their hex blocks (MC, O&I), C&WI's reservation and the assignments stay. Ruby closes them at once.
+    #[serde(default)]
+    pub inert_companies: Vec<String>,
     /// `Corporation#companies` (purchase order).
     #[serde(default)]
     pub corp_companies: BTreeMap<String, Vec<String>>,
@@ -489,6 +496,17 @@ impl BaseGame {
     pub(crate) fn g1846_rule(&self, sym: &str) -> bool {
         self.optional_rules.iter().any(|r| r == sym)
     }
+    /// The site's optional rule `issue_until_dividends` ("Issue or redeem until dividends (18xx.games)"): Ruby's
+    /// timing, issue / redeem at any point of the turn before Dividend. Off (the default), the printed rule 6.2:
+    /// only as step A, before the corporation's own lay, station, track-step pass or run.
+    pub const ISSUE_UNTIL_DIVIDENDS: &'static str = "issue_until_dividends";
+
+    /// Whether the operating corporation may still issue or redeem now (rules 6.2, or the optional rule): the
+    /// generator's test. IssueShares' own step state is Ruby's either way (its buying power, its `actions`).
+    pub(crate) fn g1846_issue_window_open(&self) -> bool {
+        self.g1846_rule(Self::ISSUE_UNTIL_DIVIDENDS) || !self.or46().issue_closed
+    }
+
     /// G1846#first_edition?
     pub(crate) fn g1846_first_edition(&self) -> bool {
         self.g1846_rule("first_ed")
@@ -554,6 +572,33 @@ impl BaseGame {
 
     /// Ruby `company.close!`: closed, its abilities gone, out of its owner's
     /// list, no owner.
+    /// A bankrupt player's private (rules: the designer's ruling): the bank's, inert until phase III removes it.
+    pub(crate) fn g1846_inert_company(&self, sym: &str) -> bool {
+        self.g46().inert_companies.iter().any(|c| c == sym)
+            && self.g1846_co_idx(sym).is_some_and(|i| !self.companies[i].closed)
+    }
+
+    /// The bankruptcy's companies (the designer's ruling, rulespal 2017-01-13: "become property of the bank and
+    /// stay inert until removed"; Ruby closes them): each private the player owns goes to the bank with its
+    /// abilities kept -- the hex blocks and C&WI's reservation keep working until phase III's `close_companies`
+    /// removes it; nothing pays it and no ability of its can be used (none has an owner that may use it), and no
+    /// corporation may buy it (6.91: privates are bought from players).
+    pub(crate) fn g1846_company_to_bank_inert(&mut self, sym: &str) {
+        let Some(i) = self.g1846_co_idx(sym) else { return };
+        if self.companies[i].closed {
+            return;
+        }
+        if let Some(pid) = self.companies[i].owner.player_id() {
+            if let Some(v) = self.g46m().player_companies.get_mut(&pid) {
+                v.retain(|c| c != sym);
+            }
+        }
+        self.companies[i].owner = EntityId::bank();
+        if !self.g46().inert_companies.iter().any(|c| c == sym) {
+            self.g46m().inert_companies.push(sym.to_string());
+        }
+    }
+
     pub(crate) fn g1846_close_company(&mut self, sym: &str) {
         if let Some(i) = self.g1846_co_idx(sym) {
             // `all_abilities.dup.each { remove_ability }`: the reservations'
@@ -776,6 +821,7 @@ impl BaseGame {
             ruby_dead_end: None,
             ruby_dead_ends: 0,
             abil: BTreeMap::new(),
+            inert_companies: Vec::new(),
             corp_companies: BTreeMap::new(),
             hex_assign: BTreeMap::new(),
             corp_assign: BTreeMap::new(),
@@ -1066,6 +1112,15 @@ impl BaseGame {
             return err(format!("No step found for action {} (entity {})", atype, action.entity_id()));
         };
         self.r46m().acted[i] = true;
+        // rules 6.2: the operator's own lay, station or track-step pass (TrackAndToken) or its run (Route) begins
+        // step B or a later one, so its issue / redemption (step A) is over for the turn (marked before the step
+        // runs: a step that ends the turn sets the next operator up afresh)
+        if self.r46().kind == RoundKind::Operating
+            && matches!(self.r46().steps[i], Step::TrackAndToken | Step::Route)
+            && matches!(&ent, Ent::Corp(c) if Some(c) == self.g1846_or_entity().as_ref())
+        {
+            self.or46m().issue_closed = true;
+        }
         self.g1846_step_process(i, &ent, action)?;
         self.r46m().at_start = false;
         self.g1846_skip_steps();

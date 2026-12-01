@@ -603,7 +603,7 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
                 let ran = ci.is_some_and(|ci| game.corporations[ci].trains.iter().any(|t| t.operated));
                 json!({"cash": cash, "train": "2", "trainRan": ran, "token": if has_token_there { Value::Null } else { json!(home) },
                        "words": format!("{} brings its ${cash}, its 2-train{} and {}", company_name(g, company_sym),
-                                        if ran { " (already run this round)" } else { "" },
+                                        if ran { " (already run this round)".to_string() } else { format!(" (it runs for {corp} from the next operating round: 1846 rules 6.93)") },
                                         if has_token_there { "no station (the corporation is there already: the minor's is removed)".to_string() } else { format!("its station on {home}") }),
                        "trainRoom": room,
                        "roomWords": if room { Value::Null } else { json!("No room for the minor's train: the purchase is refused (Cannot buy minor because train tight)") }})
@@ -636,6 +636,9 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
             .collect();
         if !redeem.is_empty() {
             m.insert("redeem".into(), json!(redeem));
+        }
+        if let Some(t) = issue_timing(g, &corp, !issue.is_empty() || !redeem.is_empty()) {
+            m.insert("issueTiming".into(), t);
         }
     }
     match step {
@@ -799,20 +802,32 @@ fn bankrupt_fact(g: &SiteGame, seat: u32, o: &Offer) -> Value {
         }
     }
     let minors: Vec<&String> = game.g46().minors.iter().filter(|m| game.corp_idx.get(m.as_str()).is_some_and(|&ci| game.corporations[ci].owner_id == me && !game.corporations[ci].closed)).collect();
-    let companies = super::view::owned_companies(g, &me);
+    // the minors' own company cards close with their minors; the privates go to the bank, inert until phase III (the
+    // designer's ruling, §15)
+    let (minor_cards, privates): (Vec<String>, Vec<String>) =
+        super::view::owned_companies(g, &me).into_iter().partition(|c| game.g1846_is_minor(c));
+    // (a minor's card is the minor itself, named in `minorsClosed`)
+    let minor_cards: Vec<String> = minor_cards.into_iter().filter(|c| !minors.iter().any(|m| *m == c)).collect();
     let ends = a.as_ref().is_some_and(|a| a.finished);
     let mut words = vec![format!("{} goes bankrupt: their shares are sold, the rest go to the market", player_name(g, g.site_id(seat)))];
     if !receivership.is_empty() {
         words.push(format!("{} enter{} receivership", receivership.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "), if receivership.len() == 1 { "s" } else { "" }));
     }
-    if !minors.is_empty() || !companies.is_empty() {
-        words.push("their minors and privates close".into());
+    if !minors.is_empty() {
+        words.push("their minors close".into());
+    }
+    if !privates.is_empty() {
+        words.push(format!(
+            "their privates ({}) go to the bank, inert until phase III removes them (they pay nothing; their blocks and assignments stay)",
+            privates.iter().map(|c| company_name(g, c)).collect::<Vec<_>>().join(", ")
+        ));
     }
     if ends {
         words.push("the game ends".into());
     }
     json!({"action": o.action, "player": player_name(g, g.site_id(seat)), "cash": player_cash(game, seat), "receivership": receivership,
-           "presidencies": passes, "minorsClosed": minors, "companiesClosed": companies, "endsGame": ends, "words": words.join("; ")})
+           "presidencies": passes, "minorsClosed": minors, "companiesClosed": minor_cards, "companiesToBank": privates, "endsGame": ends,
+           "words": words.join("; ")})
 }
 
 /// The tile lays on a hex for the operating corporation or one of its companies (`via`): each tile (Ruby's instance) in
@@ -991,4 +1006,31 @@ pub fn legal_actions(g: &mut SiteGame) -> Value {
         }
     }
     json!(out)
+}
+
+/// When the operating corporation issues or redeems (rules 6.2 by default; the table's `issue_until_dividends`: Ruby's
+/// timing): `{rule "6.2" | "until_dividends", open, closed, words}`, given where there is something to say -- an issue
+/// or redemption is offered now, or Ruby's timing would offer one that the printed rule has closed (`closed: true`, the
+/// hand's "why not"). None otherwise.
+fn issue_timing(g: &SiteGame, corp: &str, offered: bool) -> Option<Value> {
+    let game = &g.game;
+    if game.g1846_or_entity().as_deref() != Some(corp) || super::receivership(game, corp) {
+        return None;
+    }
+    let until = game.g1846_rule(crate::game::BaseGame::ISSUE_UNTIL_DIVIDENDS);
+    let open = game.g1846_issue_window_open();
+    let i = game.r46().steps.iter().position(|s| *s == Step::IssueShares)?;
+    let ruby_would = game.g1846_step_active(i) && !game.g1846_issue_actions(&crate::g1846::Ent::Corp(corp.to_string())).is_empty();
+    let closed = ruby_would && !open;
+    if !offered && !closed {
+        return None;
+    }
+    let words = if until {
+        "Issue or redeem at any point of the turn before dividends, once (this table plays the optional rule \"Issue or redeem until dividends (18xx.games)\")".to_string()
+    } else if closed {
+        super::act::issue_closed_words(corp)
+    } else {
+        format!("Issue or redeem first: it is the first step of {corp}'s turn (1846 rules 6.2), once, before laying track or placing a station")
+    };
+    Some(json!({"rule": if until { "until_dividends" } else { "6.2" }, "open": open, "closed": closed, "words": words}))
 }

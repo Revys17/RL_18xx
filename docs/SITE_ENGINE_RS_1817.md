@@ -480,3 +480,36 @@ dev site's checks beside it):
 `src/neutrality.rs`, `src/map.rs` and `src/g1817/*` are unchanged (`git diff a5566ce 1e2953e` names the two `src/site`
 files and the test data only). The dev site re-pinned to this branch's head and the checks after it: rl18xx-next
 CLIENT.md §27.
+
+
+## 14. Caleb's rules decisions (2026-12-01): the no-cap auction kept, the printed cap as an option
+
+Branch `rules/raw-1846-1817` (RL_18xx worktree `.claude/worktrees/raw-1846-1817`, with 1846's: `SITE_ENGINE_RS_1846.md`
+§15), from `site/site-polish-1` 05fd367; the engine side, every item's rule, commit and test:
+`RUST_PORT_1817_1871_1846.md` §11.48. What the site layer adds (`src/site/g1817` only):
+
+| Item | The site |
+|---|---|
+| D4, rules 4.2 as an option | **A new optional rule, `capped_private_bids`, "Private bids capped at face value"** (the title's `OPTIONAL_RULES`; the start log names it). The auction lots carry **`cap`** (the face value, or null) and `maxBid` stops at it; the menu's **`bidCap`** words; snapshot `g1817.options.cappedPrivateBids`; a bid above face posted: "No bid may exceed <Name>'s face value of $<V> (1817 rules 4.2; this table caps private bids at face value)". Default (no rule): Ruby's no cap, unchanged |
+| D5 | no change here: `five_shorts` is the printed base rule, its wording the server's ("Five shorts (printed base rule)") |
+| D6a, rules 8 | the game's result (`g.result()`, the key's `result`) leaves the privates out; the players' `value` stays Ruby's `Player#value` |
+| D6b, rules 7.4 | a bankruptcy posted while selling could still cover the debt: "<Player> can still cover the $<N> owed by selling shares: a player goes bankrupt only after selling all the shares possible (1817 rules 7.4)" (`act::printed_rule_refusal`); the menus offer it only once no sale can |
+| D6c, rules 7.4 | snapshot `companies[]` of a bankrupt player's private in the open market: `owner` null, **`market: true`, `inert`** words; the key's `companies.<SYM>` is `market` (Ruby's: the bankrupt player) |
+| D6d, rules 7.1 | a merger with another president's corporation posted: "<CORP> may not merge with <OTHER>: the presidents of both companies must agree to a merger (1817 rules 7.1), and this site has no step for the other president's consent; only a merger of two of your own corporations is taken" (the menus already left them out; `othersLeftOut` no longer names them, as Ruby's set -- the generator's `"rules"` -- no longer has them) |
+
+**Tests** (`src/site/g1817/tests.rs`): `rules_4_2_capped_private_bids_in_the_hand_and_the_authority` (both ways: the
+lots' `maxBid` and `cap`, `bidCap`, a bid above face refused or taken, the snapshot's option);
+`rules_7_4_and_7_1_refusals_in_the_authority` (every fixture position where a player in a cash crisis could still sell
+enough, or another president's corporation is mergeable: the posted move refused with the rule's words).
+
+**Later commits**: 5687b1f (the results: the players' current values while the game runs -- Ruby's `result`, which
+the key compares at every position -- and the final scores without the privates once it has ended; found by
+rl18xx-next's specs), a6508bf (the bankruptcy's menu fact `companiesToMarket` and words), 90100a7 (under the cap, who
+stays in an auction is Ruby's -- the cash -- so a bidder the cap stops passes and Ruby's check stays `equal`; found on
+:9301, game 1337).
+
+**On the dev site** (rl18xx-next CLIENT.md §37): tables 1336 / 1340 (no rule: a $45 bid for a $40 private taken) and
+1337 / 1341 (`capped_private_bids`: the hand's bids stop at face value, $45 refused with 4.2's words -- Ruby's check
+`raw_1817_bid_cap` -- $40 taken, the other two bidders' only move a pass; every other Ruby check row `equal`).
+
+**The gate** at the code head: RUST_PORT_1817_1871_1846.md §12.53.

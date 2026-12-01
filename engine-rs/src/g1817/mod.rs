@@ -62,6 +62,8 @@ mod fuzz;
 #[cfg(test)]
 mod neutrality;
 #[cfg(test)]
+mod raw_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -444,6 +446,10 @@ impl BaseGame {
     pub(crate) fn r17m(&mut self) -> &mut RoundSt {
         &mut self.g17m().round
     }
+
+    /// The site's optional rule `capped_private_bids` ("Private bids capped at face value": the printed rule 4.2);
+    /// Ruby has no cap, the default (Caleb's decision, 2026-12-01).
+    pub const CAPPED_PRIVATE_BIDS: &'static str = "capped_private_bids";
 
     /// Whether optional rule `sym` is on (Ruby `@optional_rules.include?`).
     pub(crate) fn g1817_rule(&self, sym: &str) -> bool {
@@ -1363,7 +1369,20 @@ impl BaseGame {
         v
     }
 
+    /// The results: once the game has ended, the final scores (rules 8: "Each player's total is the market value of
+    /// his stock, less the value of his short shares, plus his cash. Company assets and private companies count for
+    /// nothing"; 1.3 likewise; Caleb's decision, 2026-12-01) -- Ruby's `Player#value` less the face value of the
+    /// companies the player still holds; while it runs, the players' current values (Ruby's `Player#value`, which
+    /// Ruby's `result` and the site's key read at every position).
     pub(crate) fn g1817_results(&self) -> std::collections::HashMap<u32, i32> {
-        self.players.iter().map(|p| (p.id, self.g1817_player_value(p.id))).collect()
+        let score = |p: u32| if self.finished { self.g1817_player_score(p) } else { self.g1817_player_value(p) };
+        self.players.iter().map(|p| (p.id, score(p.id))).collect()
+    }
+
+    /// A player's final score ([`Self::g1817_results`]): Ruby's `Player#value` without the privates.
+    pub(crate) fn g1817_player_score(&self, pid: u32) -> i32 {
+        let me = EntityId::player(pid);
+        let privates: i32 = self.companies.iter().filter(|c| !c.closed && c.owner == me).map(|c| c.value).sum();
+        self.g1817_player_value(pid) - privates
     }
 }

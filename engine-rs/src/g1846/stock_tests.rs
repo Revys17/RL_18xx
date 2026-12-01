@@ -2,9 +2,11 @@
 //! twice the par, the home token, IC's subsidy), the treasury and pool buys,
 //! a president's sale (the price one step left, the presidency), the close
 //! cell, the end-of-round moves, and R17 — the receivership certificate
-//! buy, with one and with two shares held, as Ruby does it (the
-//! certificates and the `share_holders` hash both; Ruby's own answer for
-//! the same two positions is in scripts/g1846_r17_ruby.rb). The checks
+//! buy, with one and with two shares held: the printed "virtual 10%" (rules
+//! 7.13 NOTE; Caleb's decision, 2026-12-01), the certificates and the
+//! `share_holders` hash agreeing (Ruby's own answer for the same two
+//! positions, the hash 10% off with two shares held, is in
+//! scripts/g1846_r17_ruby.rb). The checks
 //! against Ruby are `scripts/ruby_diff.py --title 1846` and
 //! tests/test_g1846_stock.py.
 
@@ -36,7 +38,7 @@ pub(crate) fn to_stock_round(g: &mut BaseGame) {
 }
 
 /// Every corporation's `share_holders` equals its certificates (Ruby's
-/// agree on every path but the receivership buy, R17).
+/// agree on every path; the receivership buy, R17, too since the printed "virtual 10%").
 pub(crate) fn check_holders(g: &BaseGame) {
     let st = g.g46();
     for corp in &st.corporations {
@@ -293,16 +295,16 @@ fn r17_the_receivership_buy_with_two_shares_held() {
     buy(&mut g, 2, &corp, 0, 20).unwrap();
     assert_eq!(g.g1846_player_cash(2), cash - 100);
     assert_eq!(g.g1846_corp_owner(&corp), EntityId::player(2));
-    // Ruby's swap takes P2's first two certificates (its two 10%s) to the
-    // pool: P2 paid a share's price and holds 20%, as before; the hash says
-    // 30% for P2 and 10% for the pool, which holds 20% (R17)
-    assert_eq!(g.g1846_percent_of(&EntityId::player(2), &corp), 20);
-    assert_eq!(g.g1846_shares_of(&EntityId::player(2), &corp), vec![0]);
-    // (the pool's list: the swap's two, then handle_partial moves its first
-    // to itself — Ruby's ["<corp>_2", "<corp>_1"], scripts/g1846_r17_ruby.rb)
-    assert_eq!(g.g1846_shares_of(&EntityId::market(), &corp), vec![2, 1]);
+    // rules 7.13 NOTE, the virtual 10% (Caleb's decision, 2026-12-01): P2
+    // swaps its first 10% certificate into the pool for the 20% one, +10%
+    // net (30%); the hash agrees. (Ruby's swap takes both 10%s: P2 keeps
+    // 20% in certificates while its hash says 30%.)
+    assert_eq!(g.g1846_percent_of(&EntityId::player(2), &corp), 30);
+    assert_eq!(g.g1846_shares_of(&EntityId::player(2), &corp), vec![2, 0]);
+    assert_eq!(g.g1846_shares_of(&EntityId::market(), &corp), vec![1]);
     assert_eq!(holder(&g, &corp, &EntityId::player(2)), 30);
     assert_eq!(holder(&g, &corp, &EntityId::market()), 10);
+    check_holders(&g);
 }
 
 #[test]

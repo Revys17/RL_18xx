@@ -72,6 +72,13 @@ pub struct OperSt {
     pub st_company: Option<String>,
     // -- BuyCompany --
     pub just_sold_company: Option<String>,
+    /// Rules 6.2 (Caleb's decision, 2026-12-01): the operator has begun step B or a later step this turn -- its own
+    /// lay, station or track-step pass, or its run -- so its issue or redemption (step A) is over. Ruby keeps
+    /// IssueShares open until Dividend; that timing is the `issue_until_dividends` optional rule. The engine only
+    /// records it here: the generator (and the site, which checks a posted move against it) leaves the issue and
+    /// redemption out, while a recorded game's issue after a lay replays as Ruby took it (a replay-only decision).
+    #[serde(default)]
+    pub issue_closed: bool,
 }
 
 /// `@last_action` (G1846): what the forfeit rule reads of the previous
@@ -174,6 +181,7 @@ impl BaseGame {
         o.last_share_issued_price = None;
         o.corporations_sold.clear();
         o.ebuy_stuck_recorded = false;
+        o.issue_closed = false;
     }
 
     /// Round::Operating#setup with G1846's `after_setup`: the privates pay,
@@ -784,6 +792,13 @@ impl BaseGame {
         };
         let co = company_sym.clone();
         let Some(i) = self.g1846_co_idx(&co) else { return err(format!("No company {co}")) };
+        if self.g1846_inert_company(&co) {
+            return err(format!(
+                "{} belongs to the bank, inert until phase III (a bankrupt player's private: the designer's ruling); \
+                 privates are bought from players (1846 rules 6.91)",
+                self.g1846_company_name(&co)
+            ));
+        }
         let owner = self.companies[i].owner.clone();
         // company_sellable: not owned by a corporation
         if owner.is_corporation() {
@@ -832,8 +847,12 @@ impl BaseGame {
         if cash > 0 {
             self.g1846_spend(&EntityId::corporation(&minor), cash, &EntityId::corporation(&entity))?;
         }
-        if let Some(t) = self.corporations[mi].trains.first().cloned() {
+        if let Some(mut t) = self.corporations[mi].trains.first().cloned() {
             self.g46m().unbuyable_trains.retain(|x| x != &t.id);
+            // rules 6.93 (Caleb's decision, 2026-12-01): "An Independent Railroad's train cannot be run by its owning
+            // corporation in the round it is purchased" -- it counts as run this round (Ruby keeps the minor's own
+            // flag: a train the minor did not run could run again)
+            t.operated = true;
             self.g1846_buy_train_free(&entity, &t);
         }
         self.g1846_minor_token_to(&minor, &entity);
@@ -883,12 +902,19 @@ impl BaseGame {
 
     /// G1846#redeemable_shares(entity): while IssueShares is active, the
     /// pool's bundles priced one step right that the corporation can pay.
+    /// At the market's last column ($550) a share costs $600 (rules 6.32,
+    /// 2021: "If its price is $550, pay $600."; Caleb's decision,
+    /// 2026-12-01): Ruby's `find_share_price(:right)` stays at $550.
     pub(crate) fn g1846_redeemable_shares(&self, corp: &str) -> Vec<Bundle> {
         if self.g1846_is_minor(corp) || !self.g1846_issue_step_active() {
             return Vec::new();
         }
         let Some(at) = self.g1846_at(corp) else { return Vec::new() };
-        let price = self.g46().market.cell(self.g46().market.right(at)).map_or(0, |c| c.price);
+        let right = self.g46().market.right(at);
+        let mut price = self.g46().market.cell(right).map_or(0, |c| c.price);
+        if right == at && price == 550 {
+            price = 600;
+        }
         let cash = self.corporations[self.g1846_ci(corp)].cash;
         self.g1846_bundles_for_corporation(&EntityId::market(), corp)
             .into_iter()
@@ -1312,9 +1338,15 @@ impl BaseGame {
         for m in minors {
             self.g1846_close_corporation(&m);
         }
+        // the player's private companies: the bank's, inert until phase III (the designer's ruling; Ruby closes
+        // them); the minors' own company cards close with their minors, as Ruby's
         let comps = self.g46().player_companies.get(&pid).cloned().unwrap_or_default();
         for co in comps {
-            self.g1846_close_company(&co);
+            if self.g1846_is_minor(&co) {
+                self.g1846_close_company(&co);
+            } else {
+                self.g1846_company_to_bank_inert(&co);
+            }
         }
         let cash = self.g1846_player_cash(pid);
         if cash > 0 {
@@ -1325,6 +1357,10 @@ impl BaseGame {
         for c in closing {
             self.g1846_close_corporation(&c);
         }
+        // rules 4.31 / 6.88 NOTE: the bankruptcy's sales may alter the order of the corporations still to operate
+        // this round; the rest of the round is re-sorted (base Ruby's Step::Bankrupt `recalculate_order`; G1846's
+        // override doesn't)
+        self.g1846_or_recalculate_order();
         // declare_bankrupt
         if self.players.iter().any(|p| p.id == pid && p.bankrupt) {
             return err("already bankrupt");

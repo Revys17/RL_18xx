@@ -38,12 +38,42 @@ REG_RUBY = HERE / "fixtures" / "1846_games" / "regression_rows.jsonl.gz"
 REG_GAMES = [json.loads(line) for line in gzip.open(REG_RUBY, "rt").read().splitlines()] if REG_RUBY.exists() else []
 
 
-def _compare(game: dict, rows: list[dict]) -> None:
+# Caleb's rules decisions (2026-12-01; docs/RUST_PORT_1817_1871_1846.md §12.53): where the printed rules (or the
+# designer's ruling) differ from Ruby, the engine follows them. A bankrupt player's private companies are the bank's,
+# inert until phase III, where Ruby closes them: the engine's `bank` owner is read here as Ruby's closed company (what
+# it still does -- a block, C&WI's slot -- would show as a later difference). The generator walks that meet another
+# such rule are Ruby's only up to it: file -> (the file action, the engine's words there). (Rules 7.13: no player may
+# sell a receivership corporation's shares; the old generator held such a sale back and offered it where nothing
+# else was left, and Ruby takes it.)
+RAW_1846 = {
+    "stale_can_token_after_close.json": (123, "1846 rules 7.13"),
+    "closed_last_operator_ruby_stuck.json": (205, "1846 rules 7.13"),
+}
+
+
+def _inert_as_closed(states: dict) -> None:
+    """The engine's inert privates (owner `bank`) as Ruby's closed ones: out of `companies` and `prices`."""
+    for st in states.values():
+        inert = [c for c, o in (st.get("companies") or {}).items() if o == "bank"]
+        for c in inert:
+            st["companies"].pop(c, None)
+            (st.get("prices") or {}).pop(c, None)
+
+
+def _compare(game: dict, rows: list[dict], file: str = "") -> None:
     from scripts.ruby_diff import diffs, rust_dump, split
 
     states, final, exc = split(rust_dump(game))
+    _inert_as_closed(states)
     rb_states, rb_final, rb_exc = split(rows)
     kinds = {a["id"]: a["type"] for a in game["actions"]}
+    if file in RAW_1846:
+        at, words = RAW_1846[file]
+        assert exc is not None and exc["id"] == at and words in exc["exception"], exc
+        for fid, rb in rb_states.items():
+            if fid < at:
+                assert diffs(states[fid], rb, "1846") == [], f"file action {fid}"
+        return
     if rb_exc is not None:
         # Ruby refuses the record here: the engine must refuse it at the same action
         assert exc is not None and exc["id"] == rb_exc["id"], (exc, rb_exc)
@@ -64,7 +94,7 @@ def _compare(game: dict, rows: list[dict]) -> None:
 
 @pytest.mark.parametrize("entry", GAMES, ids=[g["file"] for g in GAMES])
 def test_whole_game_matches_ruby(entry):
-    _compare(json.loads((FIXTURES / entry["file"]).read_text()), entry["rows"])
+    _compare(json.loads((FIXTURES / entry["file"]).read_text()), entry["rows"], entry["file"])
 
 
 def test_every_fixture_has_rubys_game():
@@ -117,18 +147,26 @@ def _engine(game: dict):
 @pytest.mark.parametrize("entry", [g for g in REG_GAMES if g["file"] not in NOT_RUBYS],
                          ids=[g["file"] for g in REG_GAMES if g["file"] not in NOT_RUBYS])
 def test_regression_walk_matches_ruby(entry):
-    _compare(json.loads((REGRESSION / entry["file"]).read_text()), entry["rows"])
+    _compare(json.loads((REGRESSION / entry["file"]).read_text()), entry["rows"], entry["file"])
 
 
 def test_closed_last_operator_follows_the_printed_rules():
     """A generator walk where the operating round's last corporation (GT) closes as its turn begins: its president
     sold its share at $10 in B&O's BuyTrain, which ended B&O's turn. Ruby's round is left on the closed GT with a stale
     memoized step and no move for anyone (a dead end); the engine matches every Ruby row before that last move, then
-    ends the round by the printed rules (a closed corporation does not operate) and says so."""
+    ends the round by the printed rules (a closed corporation does not operate) and says so.
+
+    Since rules 7.13 (2026-12-01: no player sells a receivership corporation's shares) the walk stops earlier, at its
+    action 205, a receivership sale the old generator offered where nothing else was left: the engine refuses it in
+    the printed rules' words and matches every Ruby row before it (the dead end itself stays the engine's,
+    `g1846_or_closed_last_entity`, no longer reached by this walk)."""
     from scripts.ruby_diff import diffs, rust_dump, split
 
     entry = next(g for g in REG_GAMES if g["file"] == STUCK)
     game = json.loads((REGRESSION / STUCK).read_text())
+    if STUCK in RAW_1846:
+        _compare(game, entry["rows"], STUCK)
+        return
     states, _final, exc = split(rust_dump(game))
     rb_states, _rb_final, rb_exc = split(entry["rows"])
     assert exc is None and rb_exc is None
