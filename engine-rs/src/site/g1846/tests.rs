@@ -333,3 +333,45 @@ fn a_presidents_certificate_sale_is_stored_with_its_percent() {
     let stored = super::act::check_move(&mut g, &rec).unwrap();
     assert_eq!(stored["percent"], 40, "{stored}");
 }
+
+#[test]
+fn a_program_an_earlier_move_of_the_same_second_made_sees_this_moves_buy() {
+    // site/fixtures/g1846_cases/same_second_program.json: Player 2's buy program for PRR ends at action 21 and its
+    // auto_pass_after makes a share-pass program by an auto action (no id; created at the move's second); at 22, in
+    // the same second, Player 4 buys PRR_2. Ruby's check loads the game (every time a whole second: the program's equals
+    // the buy's, so `action < program` is false) and disables the program; only a program made in the move being
+    // decided counts as later than the move's actions (Ruby's live Time.now), which this one isn't
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1846_cases/same_second_program.json");
+    let mut data: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let all = data["actions"].as_array().unwrap().clone();
+    let last = all.last().unwrap().clone();
+    data["actions"] = json!(all[..all.len() - 1].to_vec());
+    let second = last["created_at"].as_i64().unwrap();
+    let made = all[all.len() - 2]["auto_actions"].as_array().unwrap().iter().find(|a| a["type"] == "program_share_pass").unwrap().clone();
+    assert_eq!(made["entity"], 2);
+    let mut posted = last.clone();
+    for k in ["id", "user", "created_at", "auto_actions"] {
+        posted.as_object_mut().unwrap().remove(k);
+    }
+    for now in [made["created_at"].as_i64().unwrap(), second] {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        g.run_to(None);
+        assert!(g.stopped.is_none(), "{:?}", g.stopped);
+        let d = super::super::authority::decide(&mut g, &posted, Some(4), now).unwrap();
+        let autos: Vec<(String, Value, String)> = d.action["auto_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a["type"].as_str().unwrap().to_string(), a["entity"].clone(), a["reason"].as_str().unwrap_or("").to_string()))
+            .collect();
+        assert_eq!(
+            autos,
+            vec![
+                ("pass".to_string(), json!(1), String::new()),
+                ("program_disable".to_string(), json!(2), "Player 4 bought on corporation PRR and is unsecure".to_string())
+            ],
+            "now {now}"
+        );
+    }
+}

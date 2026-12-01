@@ -164,6 +164,10 @@ pub struct SiteGame {
     pub stock_history: super::programs::StockHistory,
     /// Each player's program's (id, created_at): what Ruby's `action < program` compares
     pub program_meta: BTreeMap<u32, (Option<i64>, i64)>,
+    /// A program made by an auto action (no id of its own: a buy program's `auto_pass_after`): the current action id
+    /// when it was noted, so the shenanigan check knows a program made in the move being decided (Ruby's live
+    /// `Time.now`, after every action of that second) from one an earlier move of the same second made
+    pub program_made_in: BTreeMap<u32, i64>,
     /// The players who were to act when a manual end finished the game (Ruby's round is left as it was: bot_view's
     /// `acting` of a finished game)
     pub acting_at_end: Option<Vec<u32>>,
@@ -227,6 +231,7 @@ impl Clone for SiteGame {
             orphan_trains: self.orphan_trains.clone(),
             stock_history: self.stock_history.clone(),
             program_meta: self.program_meta.clone(),
+            program_made_in: self.program_made_in.clone(),
             acting_at_end: self.acting_at_end.clone(),
             train_owners: self.train_owners.clone(),
             seat_offset: self.seat_offset,
@@ -392,6 +397,7 @@ impl SiteGame {
             orphan_trains: Vec::new(),
             stock_history: Default::default(),
             program_meta: BTreeMap::new(),
+            program_made_in: BTreeMap::new(),
             acting_at_end: None,
             train_owners: HashMap::new(),
             seat_offset,
@@ -1042,9 +1048,15 @@ impl SiteGame {
         }
         if t == "program_disable" {
             self.program_meta.remove(&pid);
+            self.program_made_in.remove(&pid);
         } else {
             let created = a.get("created_at").and_then(Value::as_i64).unwrap_or(0);
             self.program_meta.insert(pid, (a.get("id").and_then(Value::as_i64), created));
+            if a.get("id").and_then(Value::as_i64).is_none() {
+                self.program_made_in.insert(pid, self.current_action_id);
+            } else {
+                self.program_made_in.remove(&pid);
+            }
         }
         let list = self.programs.entry(pid).or_default();
         list.pop();
