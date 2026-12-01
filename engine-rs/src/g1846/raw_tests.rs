@@ -286,3 +286,30 @@ fn rules_6_32_redeeming_at_550_pays_600() {
     assert!(done, "no operating corporation with pool shares at its step A was found");
 }
 
+/// Rules 6.84: "The number of trains available for purchase in each game phase is also limited, except for Phase IV
+/// trains, which are unlimited. NOTE: If Phase IV train certificates ever do run out, use Phase I train certificates
+/// to represent the extra needed trains."
+#[test]
+fn rules_6_84_phase_iv_trains_are_unlimited() {
+    let mut g = new_game(4, 684, &[]);
+    let sixes: Vec<String> = g.depot.trains.iter().filter(|t| t.name == "6").map(|t| t.id.clone()).collect();
+    assert_eq!(sixes.len(), 9, "Ruby's num_trains('6')");
+    // every 6-train but the last leaves the depot; the last one bought leaves another
+    for id in &sixes[..8] {
+        g.g1846_remove_train(id);
+    }
+    let last = g.depot.trains.iter().find(|t| t.id == "6-8").cloned().unwrap();
+    g.g1846_remove_train("6-8");
+    g.g1846_restock_unlimited(&last);
+    assert_eq!(g.depot.trains.iter().filter(|t| t.name == "6").map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["6-9"]);
+    // not while another 6 is upcoming, and never for another train
+    let nine = g.depot.trains.iter().find(|t| t.id == "6-9").cloned().unwrap();
+    g.g1846_restock_unlimited(&nine);
+    assert_eq!(g.depot.trains.iter().filter(|t| t.name == "6").count(), 1);
+    let four = g.depot.trains.iter().find(|t| t.name == "4").cloned().unwrap();
+    let fours = g.depot.trains.iter().filter(|t| t.name == "4").count();
+    g.g1846_remove_train(&four.id);
+    g.g1846_restock_unlimited(&four);
+    assert_eq!(g.depot.trains.iter().filter(|t| t.name == "4").count(), fours - 1);
+}
+
