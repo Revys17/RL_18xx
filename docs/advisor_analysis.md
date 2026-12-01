@@ -16,8 +16,8 @@ Tests: `tests/agent/advisor/test_analysis.py`, `test_analysis_app.py`, `test_tit
 
 | Instance | How | Log |
 |---|---|---|
-| final, port 5012 | `scripts/launch/2026-11/advisor_next.sh` (systemd user unit `rl18xx-advisor-next`) | `journalctl --user -u rl18xx-advisor-next` |
-| dev, port 5022 | the same flags from the `analysis` worktree, `setsid nohup` (`/tmp/claude-1000/advisor-next/start_5022.sh`) | `/tmp/claude-1000/advisor-5022.log` |
+| final, port 5012 | the frozen deployment `~/longrun/deploy/advisor-analysis-20261130b` (84866b8, since 2026-11-30) started by its own `scripts/launch/2026-11/advisor_next.sh --persist` (unit file `rl18xx-advisor-next`, enabled); switch / rollback `~/longrun/experiments/advisor_analysis_titles_20261130/switch.sh apply\|rollback` | `journalctl --user -u rl18xx-advisor-next` |
+| dev, port 5022 | the same deployment, `switch.sh dev` (transient unit `rl18xx-advisor-dev`, its own cache dir `analysis-dev`) | `journalctl --user -u rl18xx-advisor-dev` |
 
 Both use the 5002 service's models (`advisor_service.sh`) plus `--api-token-file
 ~/.config/18xx/next_advisor_token --require-token`; the site's `.env` has the same token as
@@ -264,6 +264,11 @@ the same 200-readout 1822 search took 93 s at 4 threads against 5.7 s run from a
 1830 end-game fixture's whole analysis 194 s (4, spinning) against 137 s (2, passive). `advisor_next.sh` runs 2
 passive threads (`THREADS`). The bots' units (`rl18xx-bot-backend*`, 4 spinning threads, searched 1867) may lose
 the same way: not changed here.
+
+**Served** since 2026-11-30 16:57 on production :5012 (the user's OK) and dev :5022, both from
+`advisor-analysis-20261130b` (84866b8: `played.rank` is the move's place in `best`'s order, so a move tied with the
+moves listed above it, often all at probability 0, ranks below them; before, it took their rank, in 1830 too).
+The 1830 flags, models and cache dir are as before; results cached before the fix keep the old rank.
 
 ## The auction "Think harder" fix
 

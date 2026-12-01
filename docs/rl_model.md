@@ -2522,7 +2522,8 @@ probability, verdicts from 200-readout `generic_search` searches, think longer, 
 moves (`describe_titled.py`). `--title-policy` / `--title-search` configure it; the analysis reads the critic's win
 head. Critics checked on held-out human games (`scripts/eval_generic_value.py`): 1822 u480 win CE 0.848 vs
 equal-odds 1.386, 1867 u2000 0.786 vs 1.335, both improving through every fifth of the game, so 1822 gets the
-full analysis (policy u300 + critic u480), not a policy-only one.
+full analysis (policy u300 + critic u480), not a policy-only one. Served on the site's production advisor (:5012)
+since 2026-11-30 (the user's OK; docs/advisor_analysis.md "Running it").
 
 ### Not done / open
 
