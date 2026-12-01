@@ -12,9 +12,10 @@
 //! `RULES`) and keeps itself the records the shared step machine's hooks keep for 1830 and 1867.
 //!
 //! **The Union Bank** is Ruby's `Player.new(-1, 'Union Bank')`: a share holder and a president, out of the seats, the
-//! turn order and the results. Ruby's `active_players` rejects it, so at the turn of a corporation it presides Ruby
-//! names nobody; the site names the Union Bank's owner (`site_acting`), who acts for it (`acting_for_entity`), while
-//! the shadow key keeps Ruby's list. Its emergency sales are posted with entity -1 by its owner.
+//! turn order and the results. At the turn of a corporation it presides Ruby's `active_players` names the Union Bank's
+//! owner (Base's `acting_for_player(entity.player)`, which G1871 maps from the Union Bank to its owner, before G1871
+//! rejects the Union Bank itself), who acts for it (`acting_for_entity`); the site, the key and the bot view name the
+//! same. Its emergency sales are posted with entity -1 by its owner.
 //!
 //! **The printed rules' switches** (`crate::g1871::rules::PDF_RULES`) are the lobby's optional rules (`rule_options`):
 //! each offered as the reading that is not the default (today every default is the code's, so the lobby offers the
@@ -229,16 +230,37 @@ fn ruby_player(game: &BaseGame, e: &Ent) -> Option<i64> {
     }
 }
 
-/// Ruby `active_players_id` (G1871#active_players: Base's, the Union Bank rejected): the active step's current
-/// entity's player; none when the Union Bank presides it (Ruby rejects the Union Bank and names nobody); every player
-/// not bankrupt when the entity has no player.
+/// Ruby `active_players_id` (G1871#active_players: Base's `acting_for_player(entity.player)` of the active entities,
+/// then the Union Bank rejected): the active step's current entity's player; the Union Bank's owner when the Union
+/// Bank presides it (G1871#acting_for_player maps the Union Bank to its owner); every player not bankrupt when the
+/// entity has no player.
 pub fn active_players(g: &SiteGame) -> Vec<u32> {
     let game = &g.game;
     let Some((_, _, ent)) = active(game) else { return Vec::new() };
-    match ruby_player(game, &ent) {
-        Some(UB_ID) => Vec::new(),
+    ruby_acting(g, ruby_player(game, &ent))
+}
+
+/// Ruby `acting_for_player(player)` of a Ruby `entity.player` (a player's id, the Union Bank's -1, or none), as Base's
+/// `active_players` lists it: the player; the Union Bank's owner for the Union Bank; every player not bankrupt when
+/// there is none (`players_.empty?`).
+fn ruby_acting(g: &SiteGame, player: Option<i64>) -> Vec<u32> {
+    match player {
+        Some(UB_ID) => match ub_owner(&g.game) {
+            Some(p) => vec![g.site_id(p)],
+            None => solvent(g),
+        },
         Some(p) => vec![g.site_id(p as u32)],
         None => solvent(g),
+    }
+}
+
+/// Ruby `entity.player&.id` of an entity (the bot view's `entity.player`): a player's site id, -1 the Union Bank (a
+/// corporation it presides, a company such a corporation owns, and the Union Bank itself), none.
+pub fn ruby_player_site(g: &SiteGame, e: &Ent) -> Option<i64> {
+    match ruby_player(&g.game, e) {
+        Some(UB_ID) => Some(UB_ID),
+        Some(p) => Some(i64::from(g.site_id(p as u32))),
+        None => None,
     }
 }
 
@@ -261,11 +283,7 @@ pub fn finished_acting(g: &SiteGame) -> Vec<u32> {
             return a.clone();
         }
     }
-    match ruby_current_entity(game).and_then(|e| ruby_player(game, &e)) {
-        Some(UB_ID) => Vec::new(),
-        Some(p) => vec![g.site_id(p as u32)],
-        None => solvent(g),
-    }
+    ruby_acting(g, ruby_current_entity(game).and_then(|e| ruby_player(game, &e)))
 }
 
 /// The players the site's menu offers the active step's moves to: the acting entity's player (the Union Bank's owner
@@ -284,16 +302,11 @@ pub fn menu_player(g: &SiteGame) -> Option<u32> {
     menu_players(g).first().copied()
 }
 
-/// Who the site says is to act where it differs from Ruby's `active_players` (`Some`), else `None`: a corporation the
-/// Union Bank presides, where Ruby rejects the Union Bank and names nobody, and the site names its owner, who acts for
-/// it. The server's `acting` and the snapshot's `activePlayers` are then the owner; the shadow key keeps Ruby's.
-pub fn site_acting(g: &SiteGame) -> Option<Vec<u32>> {
-    let game = &g.game;
-    let (_, _, ent) = active(game)?;
-    if ruby_player(game, &ent) != Some(UB_ID) {
-        return None;
-    }
-    Some(ub_owner(game).map(|p| vec![g.site_id(p)]).unwrap_or_default())
+/// Who the site says is to act where it differs from Ruby's `active_players` (`Some`), else `None`: nowhere in 1871.
+/// At the turn of a corporation the Union Bank presides Ruby names the Union Bank's owner (`active_players`), who has
+/// the menu (`menu_players`), so the server's `acting`, the snapshot's `activePlayers` and the key are Ruby's list.
+pub fn site_acting(_g: &SiteGame) -> Option<Vec<u32>> {
+    None
 }
 
 /// The snapshot's `activePlayers` before the end: `site_acting`, else Ruby's `active_players`.
@@ -418,11 +431,13 @@ pub fn router_exact(g: &SiteGame, corp: &str) -> bool {
 pub fn bot_view(g: &mut SiteGame, mut out: Value) -> Value {
     let game = &g.game;
     let Some((_, step, ent)) = active(game) else { return out };
-    let (id, etype, player) = match &ent {
-        Ent::Player(p) => (json!(g.site_id(*p)), "player", Some(g.site_id(*p))),
-        Ent::UnionBank => (json!(UB_ID), "player", ub_owner(game).map(|p| g.site_id(p))),
-        Ent::Corp(c) => (json!(c), "corporation", corp_player(game, c).map(|p| g.site_id(p))),
-        Ent::Company(c) => (json!(c), "company", acting_for(game, &ent).map(|p| g.site_id(p))),
+    // (`player` is Ruby's `entity.player&.id`: -1 where the Union Bank presides, as lib/bot_view.rb shows it)
+    let player = ruby_player_site(g, &ent);
+    let (id, etype) = match &ent {
+        Ent::Player(p) => (json!(g.site_id(*p)), "player"),
+        Ent::UnionBank => (json!(UB_ID), "player"),
+        Ent::Corp(c) => (json!(c), "corporation"),
+        Ent::Company(c) => (json!(c), "company"),
     };
     out["entity"] = json!({"id": id, "type": etype, "player": player});
     out["step"] = json!(step_class(step));

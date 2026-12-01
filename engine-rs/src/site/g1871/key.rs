@@ -5,7 +5,7 @@
 //!
 //! | Field | Ruby |
 //! |---|---|
-//! | `acting` | `active_players_id` (G1871#active_players rejects the Union Bank: empty at the turn of a corporation it presides) |
+//! | `acting` | `active_players_id` (Base's `acting_for_player(entity.player)`: the Union Bank's owner at the turn of a corporation it presides; G1871#active_players rejects the Union Bank itself) |
 //! | `corps` | `@game.corporations` not closed, v2's fields; `ipo` the treasury's buyable percent, `market` the pool's, `par` the par cell's price, `president` a player's id, -1 the Union Bank, null |
 //! | `corps[sym].certs` | the corporation's certificates (`shares_for_corporation`) as `[id, percent, holder]` sorted by index; holder `p<id>`, `ub`, `c<sym>`, `market`; a deleted PEIR share `deleted` |
 //! | `corps[sym].reserved` | the treasury's percent not buyable (the Shortline's three exchange shares) |
@@ -17,7 +17,7 @@
 //! | `piles` | each player's `unsold_companies` (the auction), `{id: [company ids]}` |
 //! | `auction` | Auction step: `{auctioning, auctioneer, player1, player2, receiver, bids [[id, price]]}` (the auction round) |
 //! | `stock` | Round::Stock: `{bank_bought, last_to_act, pass_order, sold {sym: percent} (current_actions' sales: the turn's sell left is 30 - it), players_sold {holder: [syms]}}` |
-//! | `operating` | Round::Operating: `{order (@entities), bought_trains, last_sale [sold, issued]}` |
+//! | `operating` | Round::Operating: `{order (@entities), bought_trains, last_sale [sold, issued?]}` (BuyTrain's `last_share_sold_price` and whether `last_share_issued_price` is set: G1871's step reads only that, and sets it from the bundle after the sale, the engine before it) |
 //! | `hunslet` | the Hunslet's owner code (`closed` once closed) |
 //! | `reservations` | each city's reservations with one: `{"<hex>-<city index>" => [sym or nil, ...]}` |
 //! | `par_prices` | `@stock_market.par_prices` ids |
@@ -293,7 +293,7 @@ fn family_fields(g: &SiteGame, m: &mut Map<String, Value>) {
         m.insert(
             "operating".into(),
             json!({"order": r.or_entities, "bought_trains": r.oper.bought_trains,
-                   "last_sale": [r.oper.last_share_sold_price, r.oper.last_share_issued_price]}),
+                   "last_sale": [r.oper.last_share_sold_price, r.oper.last_share_issued_price.is_some()]}),
         );
     }
     let hse = game.g1871_co_idx(crate::g1871::split::HSE).map(|i| {

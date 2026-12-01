@@ -155,7 +155,7 @@ pub fn ruby_active_players(g: &mut SiteGame) -> Vec<u32> {
         return g.game.players.iter().filter(|p| !p.bankrupt).map(|p| g.site_id(p.id)).collect();
     }
     if g.game.g1871.is_some() {
-        // (Ruby's own: empty at the turn of a corporation the Union Bank presides, G1871#active_players)
+        // (Ruby's own: the Union Bank's owner at the turn of a corporation the Union Bank presides)
         return super::g1871::active_players(g);
     }
     if g.game.g1822.is_some() {
@@ -197,7 +197,7 @@ pub fn state(g: &mut SiteGame, key: &Value) -> Value {
         // (1846: a corporation in receivership at its Route step asks nobody: the site runs it, `g1846::site_acting`)
         super::g1846::site_acting(g)
     } else if g.game.g1871.is_some() && !g.game.finished {
-        // (1871: a corporation the Union Bank presides: Ruby names nobody, the site its owner, `g1871::site_acting`)
+        // (1871: none; Ruby names the Union Bank's owner at a corporation it presides, as the site does: `g1871::site_acting`)
         super::g1871::site_acting(g)
     } else {
         None

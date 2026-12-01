@@ -196,10 +196,11 @@ fn generated_games_replay_to_their_keys_and_menus_equal_the_restricted_set() {
     assert!(r.ub_turns > 0, "the Union Bank presides an operating company in the generated games: {j}");
 }
 
-/// The server's `acting` (the state) is the players the menus offer moves to at every position; Ruby's (the key's)
-/// differs only where the Union Bank presides the company to act (Ruby names nobody, the site its owner).
+/// The server's `acting` (the state) is the players the menus offer moves to at every position, and Ruby's (the key's):
+/// where the Union Bank presides the company to act, its owner (Ruby's `acting_for_player`), the bot view's entity's
+/// player the Union Bank's -1 (Ruby's `entity.player`).
 #[test]
-fn the_acting_list_is_the_menus_and_the_key_keeps_rubys() {
+fn the_acting_list_is_the_menus_and_rubys() {
     let mut ub_positions = 0;
     for (name, data) in fixtures().into_iter().chain(generated()) {
         let mut g = SiteGame::load(&data).unwrap();
@@ -210,11 +211,18 @@ fn the_acting_list_is_the_menus_and_the_key_keeps_rubys() {
                 let state = super::super::authority::state(&mut g, &key);
                 let menus = super::menu_players(&g);
                 assert_eq!(state["acting"], json!(menus), "{name} @{}", g.current_action_id);
-                if key["acting"] != state["acting"] {
-                    let Some((_, _, crate::g1871::Ent::Corp(c))) = super::active(&g.game) else { panic!("{name} @{}", g.current_action_id) };
-                    assert!(super::ub_presides(&g.game, &c), "{name} @{}", g.current_action_id);
-                    assert_eq!(key["acting"], json!([]), "{name} @{}", g.current_action_id);
-                    ub_positions += 1;
+                // (Ruby's active_players: the Union Bank's owner at a corporation the Union Bank presides)
+                assert_eq!(key["acting"], state["acting"], "{name} @{}", g.current_action_id);
+                if let Some((_, _, crate::g1871::Ent::Corp(c))) = super::active(&g.game) {
+                    if super::ub_presides(&g.game, &c) {
+                        let owner = super::ub_owner(&g.game).map(|p| g.site_id(p));
+                        assert_eq!(key["acting"], json!([owner]), "{name} @{}", g.current_action_id);
+                        // (the bot view's entity is the corporation, its player Ruby's entity.player: the Union Bank)
+                        let view = super::super::authority::bot_view(&mut g);
+                        assert_eq!(view["entity"]["player"], json!(-1), "{name} @{}: {view}", g.current_action_id);
+                        assert_eq!(view["acting"], key["acting"], "{name} @{}", g.current_action_id);
+                        ub_positions += 1;
+                    }
                 }
                 for p in &menus {
                     let m = super::menu::menu(&mut g, *p);
