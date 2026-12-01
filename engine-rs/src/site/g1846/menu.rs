@@ -913,8 +913,15 @@ fn dear_lays_besides(g: &SiteGame, mine: &[Offer]) -> Vec<Value> {
         }
         let Some(&hi) = game.hex_idx.get(&hex) else { continue };
         let what = if game.hexes[hi].tile.color == crate::tiles::TileColor::White { "to lay" } else { "to upgrade" };
-        let since = if cost == tile_cost { " (every lay costs at least $20)" } else { "" };
-        let why = format!("{hex}: ${cost} {what}{since}, {name} has ${cash}");
+        // (a treasury under the $20 every lay costs, which Ruby's step lets lay because a minor's cash may come in:
+        // every hex is dear for the same reason, said once without the hex, so the hand's words don't repeat it)
+        let why = if cash < tile_cost && cost == tile_cost {
+            format!("every lay costs at least ${tile_cost}, {name} has ${cash}")
+        } else if cost == tile_cost {
+            format!("{hex}: ${cost} {what} (every lay costs at least ${tile_cost}), {name} has ${cash}")
+        } else {
+            format!("{hex}: ${cost} {what}, {name} has ${cash}")
+        };
         let base = tile.rsplit_once('-').map_or(tile.clone(), |x| x.0.to_string());
         let w = game.g1846_move_wire(&m);
         let action = super::to_site(g, &w);
