@@ -166,3 +166,108 @@ fn the_key_and_views_build_everywhere_and_the_cli_answers() {
     let m = super::menu::menu(&mut g, p);
     assert!(m.is_object(), "{m}");
 }
+
+fn generated() -> Vec<(String, Value)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1871_gen");
+    let mut out: Vec<(String, Value)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap()))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[test]
+fn generated_games_replay_to_their_keys_and_menus_equal_the_restricted_set() {
+    let mut r = super::check::Report::default();
+    for (name, data) in generated() {
+        super::generate::replays(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
+        super::check::check_game(&name, &data, &mut r).unwrap();
+    }
+    let j = r.json();
+    eprintln!("{}", serde_json::to_string_pretty(&j).unwrap());
+    assert!(r.menu_only.is_empty() && r.engine_only.is_empty(), "{j}");
+    assert_eq!(r.equal + r.fallback, r.positions, "{j}");
+    assert!(r.foreign.is_empty() && r.uncovered.is_empty() && r.ub_leaks.is_empty(), "{j}");
+    assert_eq!(r.cross_named, r.cross_positions, "{j}");
+    assert!(r.ub_turns > 0, "the Union Bank presides an operating company in the generated games: {j}");
+}
+
+/// The server's `acting` (the state) is the players the menus offer moves to at every position; Ruby's (the key's)
+/// differs only where the Union Bank presides the company to act (Ruby names nobody, the site its owner).
+#[test]
+fn the_acting_list_is_the_menus_and_the_key_keeps_rubys() {
+    let mut ub_positions = 0;
+    for (name, data) in fixtures().into_iter().chain(generated()) {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        loop {
+            if !g.finished() && super::active(&g.game).is_some() {
+                let key = super::super::shadow::key_now(&mut g);
+                let state = super::super::authority::state(&mut g, &key);
+                let menus = super::menu_players(&g);
+                assert_eq!(state["acting"], json!(menus), "{name} @{}", g.current_action_id);
+                if key["acting"] != state["acting"] {
+                    let Some((_, _, crate::g1871::Ent::Corp(c))) = super::active(&g.game) else { panic!("{name} @{}", g.current_action_id) };
+                    assert!(super::ub_presides(&g.game, &c), "{name} @{}", g.current_action_id);
+                    assert_eq!(key["acting"], json!([]), "{name} @{}", g.current_action_id);
+                    ub_positions += 1;
+                }
+                for p in &menus {
+                    let m = super::menu::menu(&mut g, *p);
+                    assert!(m["moves"].as_array().is_some_and(|v| !v.is_empty()) || m.get("deadEnd").is_some(), "{name} @{}", g.current_action_id);
+                }
+            }
+            if g.done() {
+                break;
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+    }
+    assert!(ub_positions > 0);
+}
+
+/// The Vernon River Bridge on N18: under the code's reading a lay there by a company whose player doesn't own VR
+/// carries the consent fact (the log action to post first, in upstream's site's words); the log and then the lay are
+/// accepted. Under `pdf_vr_owner_only` no such lay is offered at any position.
+#[test]
+fn the_vernon_river_bridge_needs_consent_or_its_owner() {
+    let mut seen = 0;
+    for (name, data) in generated() {
+        let owner_only = data["settings"]["optional_rules"].as_array().unwrap().iter().any(|r| r == "pdf_vr_owner_only");
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        loop {
+            if !g.finished() {
+                for p in super::menu_players(&g) {
+                    let m = super::menu::menu(&mut g, p);
+                    let n18: Vec<&Value> = m["moves"].as_array().into_iter().flatten().filter(|x| x["action"]["hex"] == "N18").collect();
+                    let vr_open = g.game.g1871_co_idx("VR").is_some_and(|i| !g.game.companies[i].closed);
+                    let vr_owner = g.game.g1871_co_idx("VR").and_then(|i| g.game.companies[i].owner.player_id());
+                    if !n18.is_empty() && vr_open && vr_owner != Some(g.seat(p)) {
+                        assert!(!owner_only, "{name} @{}: an N18 lay offered under pdf_vr_owner_only", g.current_action_id);
+                        let c = &m["consent"][0];
+                        assert_eq!(c["hex"], "N18", "{name} @{}: {m}", g.current_action_id);
+                        assert_eq!(c["log"]["type"], "log");
+                        assert!(c["log"]["message"].as_str().unwrap().starts_with("• confirmed receiving consent from "), "{c}");
+                        // posted first, then the lay: both taken
+                        let mut copy = g.clone();
+                        copy.raw.truncate(copy.pos);
+                        copy.kept.truncate(copy.pos);
+                        copy.act(&c["log"]).unwrap();
+                        copy.act(&n18[0]["action"]).unwrap();
+                        seen += 1;
+                    }
+                }
+            }
+            if g.done() {
+                break;
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+    }
+    assert!(seen > 0, "a consent position in the generated games");
+}
