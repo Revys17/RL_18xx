@@ -47,6 +47,28 @@ pub fn is_ca(game: &BaseGame) -> bool {
     game.g1822.is_some() && game.title == "1822CA"
 }
 
+/// The title's money sign (Ruby's `CURRENCY_FORMAT_STR`): 1822's pounds, the dollars of 1822CA, 1822PNW and 1822MX.
+pub fn currency(game: &BaseGame) -> &'static str {
+    match game.g1822.as_ref().map(|_| game.fam().variant) {
+        Some(crate::g1822::family::Variant::G1822) => "£",
+        _ => "$",
+    }
+}
+
+/// A costed border as the words name it, by the title and the border's own type (the map's `border=...,type:<ty>`):
+/// 1822's water borders are its estuaries ("estuary crossing"), the other titles' water borders "water crossing"s,
+/// any other type "<ty> border". Every side of one pays its own cost when its track leads up to it
+/// (`G1822::Step::Tracker#remove_border_calculate_cost!`); 1822's rulebook says it of its estuaries ("to place a track
+/// tile that has a track segment leading up to it costs £40 (thus to build an estuary crossing costs a total of £80)").
+pub fn border_name(game: &BaseGame, ty: &str) -> String {
+    let base = game.g1822.as_ref().is_some_and(|_| game.fam().variant == crate::g1822::family::Variant::G1822);
+    match ty {
+        "water" if base => "estuary crossing".to_string(),
+        "water" | "" => "water crossing".to_string(),
+        other => format!("{other} border"),
+    }
+}
+
 /// Ruby `initialize_seed`: `settings.seed`, else the game id's first digit run (0 without either).
 pub fn ruby_seed(data: &Value) -> u64 {
     match data.pointer("/settings/seed") {

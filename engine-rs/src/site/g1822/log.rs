@@ -28,7 +28,7 @@ pub fn before(g: &SiteGame, _raw: &Value) -> Before {
 }
 
 fn cur(game: &BaseGame) -> &'static str {
-    if super::is_ca(game) { "$" } else { "£" }
+    super::currency(game)
 }
 
 fn money(game: &BaseGame, x: i32) -> String {

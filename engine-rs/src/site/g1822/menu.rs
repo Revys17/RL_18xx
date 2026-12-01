@@ -832,8 +832,8 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
     let nbrs = g.game.g1822_neighbors();
     // (the company as the page names it: "Minor 15", a major by its symbol)
     let name = if corp.chars().all(|ch| ch.is_ascii_digit()) { format!("Minor {corp}") } else { corp.clone() };
-    let ca = super::is_ca(&g.game);
-    let cur = if ca { "$" } else { "£" };
+    let cur = super::currency(&g.game);
+    let estuaries = g.game.fam().variant == crate::g1822::family::Variant::G1822;
     let mut out = Vec::new();
     for m in more {
         let Some((hex, tile, rotation)) = key(&m) else { continue };
@@ -858,18 +858,20 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
             sum += terrain;
         }
         let mut crossed = Vec::new();
-        for (edge, bcost, _ty) in g.game.g().borders.get(&hex).cloned().unwrap_or_default() {
+        for (edge, bcost, ty) in g.game.g().borders.get(&hex).cloned().unwrap_or_default() {
             let Some(&nb) = nbrs.get(&hi).and_then(|x| x.get(&edge)) else { continue };
             if !exits.contains(&edge) {
                 continue;
             }
             let nb_id = g.game.hexes[nb].id.clone();
             // (the rulebook's words: 1822's estuaries, "to place a track tile that has a track segment leading up to
-            // it costs £40 (thus to build an estuary crossing costs a total of £80)"; 1822CA's water crossings alike)
-            parts.push(if ca {
-                format!("Track leading up to the water crossing {hex}/{nb_id} costs {cur}{bcost} (each side pays its own)")
+            // it costs £40 (thus to build an estuary crossing costs a total of £80)"; the other titles' borders alike,
+            // named by their type, in the title's money)
+            let what = super::border_name(&g.game, &ty);
+            parts.push(if estuaries && ty == "water" {
+                format!("Track leading up to the {what} {hex}/{nb_id} costs {cur}{bcost} (each side pays, {cur}{} in all)", 2 * bcost)
             } else {
-                format!("Track leading up to the estuary crossing {hex}/{nb_id} costs {cur}{bcost} (each side pays, {cur}{} in all)", 2 * bcost)
+                format!("Track leading up to the {what} {hex}/{nb_id} costs {cur}{bcost} (each side pays its own)")
             });
             crossed.push(json!({"edge": edge, "hex": nb_id, "cost": bcost}));
             sum += bcost;

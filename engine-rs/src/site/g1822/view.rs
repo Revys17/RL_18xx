@@ -20,7 +20,7 @@ fn holder(g: &SiteGame, e: &EntityId) -> Option<String> {
 }
 
 fn currency(g: &SiteGame) -> &'static str {
-    if super::is_ca(&g.game) { "$" } else { "£" }
+    super::currency(&g.game)
 }
 
 /// The round's name, short name, label, turn and number (adapter.ts `roundInfo`).

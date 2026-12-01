@@ -607,3 +607,43 @@ fn every_station_has_its_recorded_city() {
     }
     assert!(checked > 10_000, "{checked}");
 }
+
+/// The family's money and its costed borders' names come from the title (Ruby's CURRENCY_FORMAT_STR; the map's border
+/// type): 1822's estuaries in pounds, 1822CA's water crossings in dollars, and 1822PNW / 1822MX in dollars, should they
+/// ever be offered; the dear lays' words say them (1822 and 1822CA's fixtures, every Track position).
+#[test]
+fn money_and_border_words_by_title() {
+    let mk = |title: &str| {
+        let ids: Vec<u32> = (1001..1005).collect();
+        let names = ids.iter().map(|&i| (i, format!("P{i}"))).collect();
+        crate::game::BaseGame::build_seeded(title, ids, names, Vec::new(), Some(1))
+    };
+    for (title, cur, water) in [("1822", "£", "estuary crossing"), ("1822CA", "$", "water crossing"), ("1822PNW", "$", "water crossing"), ("1822MX", "$", "water crossing")] {
+        let g = mk(title);
+        assert_eq!(super::currency(&g), cur, "{title}");
+        assert_eq!(super::border_name(&g, "water"), water, "{title}");
+        assert_eq!(super::border_name(&g, "mountain"), "mountain border", "{title}");
+    }
+    let mut seen = BTreeSet::new();
+    for (name, cur, what) in [("1822_33845", "£", "estuary crossing"), ("1822CA_1", "$", "water crossing")] {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let ids: Vec<i64> = data["actions"].as_array().unwrap().iter().filter_map(|a| a["id"].as_i64()).collect();
+        for id in ids {
+            g.run_to(Some(id));
+            if g.done() || g.stopped.is_some() {
+                break;
+            }
+            for d in super::menu::dear_lays(&mut g) {
+                let why = d["why"].as_str().unwrap();
+                assert!(why.contains(&format!(" has {cur}")), "{name} @{id}: {why}");
+                if why.contains("crossing") {
+                    assert!(why.contains(what), "{name} @{id}: {why}");
+                    seen.insert(name);
+                }
+            }
+        }
+    }
+    assert!(seen.contains("1822_33845"), "no estuary words met: {seen:?}");
+}
