@@ -206,7 +206,12 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
     }
     {
         if let Some(o) = of(&mine, "bankrupt").next() {
-            m.insert("bankrupt".into(), json!({"action": o.action, "player": player_name(g, pid), "cash": player_cash(&g.game, seat)}));
+            // rules 7.4 (§14): the leftovers are placed in the open market with the privates, which then pay nobody
+            let me = crate::entities::EntityId::player(seat);
+            let privates: Vec<String> = g.game.companies.iter().filter(|c| !c.closed && c.owner == me).map(|c| c.sym.clone()).collect();
+            m.insert("bankrupt".into(), json!({"action": o.action, "player": player_name(g, pid), "cash": player_cash(&g.game, seat),
+                                                "companiesToMarket": privates,
+                                                "words": "Your shares, short shares and privates are placed in the open market (rules 7.4): no cash is raised for them, and the privates pay nobody"}));
         }
     }
     if !oot.is_empty() {

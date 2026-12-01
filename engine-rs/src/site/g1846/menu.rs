@@ -802,20 +802,32 @@ fn bankrupt_fact(g: &SiteGame, seat: u32, o: &Offer) -> Value {
         }
     }
     let minors: Vec<&String> = game.g46().minors.iter().filter(|m| game.corp_idx.get(m.as_str()).is_some_and(|&ci| game.corporations[ci].owner_id == me && !game.corporations[ci].closed)).collect();
-    let companies = super::view::owned_companies(g, &me);
+    // the minors' own company cards close with their minors; the privates go to the bank, inert until phase III (the
+    // designer's ruling, §15)
+    let (minor_cards, privates): (Vec<String>, Vec<String>) =
+        super::view::owned_companies(g, &me).into_iter().partition(|c| game.g1846_is_minor(c));
+    // (a minor's card is the minor itself, named in `minorsClosed`)
+    let minor_cards: Vec<String> = minor_cards.into_iter().filter(|c| !minors.iter().any(|m| *m == c)).collect();
     let ends = a.as_ref().is_some_and(|a| a.finished);
     let mut words = vec![format!("{} goes bankrupt: their shares are sold, the rest go to the market", player_name(g, g.site_id(seat)))];
     if !receivership.is_empty() {
         words.push(format!("{} enter{} receivership", receivership.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "), if receivership.len() == 1 { "s" } else { "" }));
     }
-    if !minors.is_empty() || !companies.is_empty() {
-        words.push("their minors and privates close".into());
+    if !minors.is_empty() {
+        words.push("their minors close".into());
+    }
+    if !privates.is_empty() {
+        words.push(format!(
+            "their privates ({}) go to the bank, inert until phase III removes them (they pay nothing; their blocks and assignments stay)",
+            privates.iter().map(|c| company_name(g, c)).collect::<Vec<_>>().join(", ")
+        ));
     }
     if ends {
         words.push("the game ends".into());
     }
     json!({"action": o.action, "player": player_name(g, g.site_id(seat)), "cash": player_cash(game, seat), "receivership": receivership,
-           "presidencies": passes, "minorsClosed": minors, "companiesClosed": companies, "endsGame": ends, "words": words.join("; ")})
+           "presidencies": passes, "minorsClosed": minors, "companiesClosed": minor_cards, "companiesToBank": privates, "endsGame": ends,
+           "words": words.join("; ")})
 }
 
 /// The tile lays on a hex for the operating corporation or one of its companies (`via`): each tile (Ruby's instance) in
