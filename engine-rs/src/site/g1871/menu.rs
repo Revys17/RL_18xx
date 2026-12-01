@@ -839,11 +839,21 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
             if !issue.is_empty() {
                 m.insert("issue".into(), json!(issue));
             }
-            let sells = sell_list(g, mine, true);
+            let mut sells = sell_list(g, mine, true);
             if !sells.is_empty() {
-                m.insert("sell".into(), json!(sells));
-                let owed = g.game.g1871_min_depot_price() - corp_cash(&g.game, &corp);
-                m.insert("mustSell".into(), json!({"kind": "train", "owed": owed.max(0), "corp": corp, "sell": m.get("sell").cloned().unwrap_or(json!([]))}));
+                let owed = (g.game.g1871_min_depot_price() - corp_cash(&g.game, &corp)).max(0);
+                if g.game.g1871_must_buy_train(&corp) {
+                    // a forced train buy: the president's (and the Union Bank's) sales fund it
+                    m.insert("sell".into(), json!(sells));
+                    m.insert("mustSell".into(), json!({"kind": "train", "owed": owed, "corp": corp, "forced": true, "sell": m.get("sell").cloned().unwrap_or(json!([]))}));
+                } else {
+                    // Ruby's BuyTrain offers the sales whenever the company can't pay the cheapest train
+                    // (EBUY_CAN_SELL_SHARES), also where it needn't buy one; then the president may not add money
+                    // (`president_may_contribute?` is `must_buy_train?`), so no train becomes buyable by them
+                    let free = free_sale_fact(g, &corp, mine, &mut sells, owed);
+                    m.insert("sell".into(), json!(sells));
+                    m.insert("freeSell".into(), free);
+                }
             }
         }
         _ => {}
@@ -945,6 +955,7 @@ fn train_parts(g: &mut SiteGame, corp: &str, mine: &[Offer]) -> (Value, Value) {
     let can_issue = of(mine, "sell_shares").any(|o| sval(o.action.get("entity")) == corp);
     let ub = super::ub_presides(game, corp);
     let peir_bought = corp == crate::g1871::PEIR && game.or71().bought_trains.iter().any(|c| c == crate::g1871::PEIR);
+    let any_train = !trains.is_empty() || !others.is_empty();
     let buy = json!({"corp": corp, "cash": cash, "mustBuy": must, "presidentMayContribute": must && !can_issue,
                      "president": pres.map(|p| player_json(g, p)), "unionBankPresides": ub,
                      "unionBankCash": if ub { json!(ub_cash(game)) } else { Value::Null },
@@ -955,8 +966,65 @@ fn train_parts(g: &mut SiteGame, corp: &str, mine: &[Offer]) -> (Value, Value) {
                      "words": if must {
                          if ub { format!("{corp} must buy a train: its cash first, then the Union Bank's and your money (pooled)") }
                          else { format!("{corp} must buy a train: its treasury shares are sold first, then the president pays") }
+                     } else if any_train {
+                         format!("{corp} needn't buy a train ({}): it may buy one with its own cash, or pass", needless_why(game, corp))
                      } else { String::new() }});
     (json!(trains), buy)
+}
+
+/// Why a company at its BuyTrain step needn't buy a train (Ruby `must_buy_train?` false): the PEIR never must; a
+/// company with a train; one without a route a train could run (MUST_BUY_TRAIN `:route`).
+fn needless_why(game: &BaseGame, corp: &str) -> &'static str {
+    if corp == crate::g1871::PEIR {
+        "the PEIR never has to"
+    } else if game.corp_idx.get(corp).is_some_and(|&ci| !game.corporations[ci].trains.is_empty()) {
+        "it has a train"
+    } else if game.g1871_depot_trains().is_empty() {
+        "the depot has no train"
+    } else {
+        "it has no route a train could run"
+    }
+}
+
+/// The sales Ruby's BuyTrain offers where the company needn't buy a train but can't pay the cheapest one
+/// (EBUY_CAN_SELL_SHARES with no must-buy check): the president's own shares, the Union Bank's for its owner where it
+/// presides. They fund nothing: the president may add money only to a train the company must buy
+/// (`president_may_contribute?` = `must_buy_train?`), so after any such sale the company still can't buy the cheapest
+/// train (Ruby's `buy_train` refuses it: "X has N and cannot spend P"). Each sale's consequences, on a copy: the money
+/// is the seller's, the price moves, and where the company could buy a train from its president's other companies,
+/// that is gone after the sale (G1871's `buyable_trains`: none from another company once the president has sold while
+/// the company can't pay the cheapest). Marks each sale `fundsTrain: false` with its `words`.
+fn free_sale_fact(g: &SiteGame, corp: &str, mine: &[Offer], sells: &mut [Value], owed: i32) -> Value {
+    let game = &g.game;
+    let cheapest = game.g1871_min_depot_train();
+    let cash = corp_cash(game, corp);
+    let others_now = game.g1871_buyable_trains(corp).iter().any(|(o, _)| o.is_some());
+    let mut blocks_any = false;
+    for x in sells.iter_mut() {
+        let Some(o) = of(mine, "sell_shares").find(|o| o.action == x["action"]) else { continue };
+        let a = after(g, o);
+        let blocks = others_now && a.as_ref().is_some_and(|a| !a.g1871_buyable_trains(corp).iter().any(|(o, _)| o.is_some()));
+        blocks_any |= blocks;
+        let to = if x["unionBank"] == json!(true) { "the Union Bank's" } else { "yours" };
+        let mut w = format!("This sale doesn't fund a train: the ${} is {to}, and {corp} still can't buy one", x["price"].as_i64().unwrap_or(0));
+        if blocks {
+            w.push_str(&format!("; after it {corp} may no longer buy a train from your other companies this turn"));
+        }
+        x["fundsTrain"] = json!(false);
+        x["blocksOtherTrains"] = json!(blocks);
+        x["words"] = json!(w);
+    }
+    let ub = super::ub_presides(game, corp);
+    let seller = if ub { "you (your shares) or the Union Bank (its shares, posted by you)" } else { "you, its president," };
+    let train = cheapest.as_ref().map(|t| format!("the cheapest train ({}, ${})", t.name, t.price)).unwrap_or_else(|| "the cheapest train".into());
+    let words = format!(
+        "{corp} needn't buy a train ({}), and it can't pay {train} with its ${cash}. 18xx.games' code lets {seller} sell shares here all the same, but the money stays with the seller: only a company that must buy a train may take its president's money, so no sale lets {corp} buy one. Each sale moves that company's share price down{}",
+        needless_why(game, corp),
+        if blocks_any { format!(", and once you have sold {corp} may no longer buy a train from your other companies this turn") } else { String::new() }
+    );
+    json!({"corp": corp, "cash": cash, "owed": owed, "cheapest": cheapest.map(|t| json!({"name": t.name, "price": t.price})),
+           "reason": needless_why(game, corp), "fundsTrain": false, "blocksOtherTrains": blocks_any, "unionBankPresides": ub,
+           "words": words})
 }
 
 /// Bankruptcy (offered while BuyTrain blocks and the money can't reach the cheapest train): what it does, on a copy --

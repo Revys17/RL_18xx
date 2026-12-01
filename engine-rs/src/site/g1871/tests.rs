@@ -413,6 +413,70 @@ fn a_flipped_default_offers_the_code_reading_under_its_own_name() {
     }
 }
 
+/// The train step's sales: where the company must buy a train they fund it (`mustSell`, `trainBuy.mustBuy`); where it
+/// needn't (it has a train, the PEIR, no route) Ruby still offers them while it can't pay the cheapest train, and the
+/// menu says so truthfully (`freeSell`, each sale `fundsTrain: false`): after any such sale no train the president's
+/// money would pay is offered, in the engine's Ruby set (the verification of 2026-12-01: live game 27 @642).
+#[test]
+fn a_train_steps_sales_say_whether_they_fund_a_train() {
+    let (mut forced, mut free, mut free_sales) = (0, 0, 0);
+    for (name, data) in fixtures().into_iter().chain(generated()) {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        loop {
+            if !g.finished() {
+                if let Some((_, crate::g1871::Step::BuyTrain, _)) = super::active(&g.game) {
+                    let corp = g.game.g1871_or_entity().unwrap();
+                    for p in super::menu_players(&g) {
+                        let m = super::menu::menu(&mut g, p);
+                        let sells = m["sell"].as_array().cloned().unwrap_or_default();
+                        if sells.is_empty() {
+                            assert!(m.get("mustSell").is_none() && m.get("freeSell").is_none(), "{name} @{}", g.current_action_id);
+                            continue;
+                        }
+                        let must = g.game.g1871_must_buy_train(&corp);
+                        assert_eq!(m["trainBuy"]["mustBuy"], json!(must), "{name} @{}", g.current_action_id);
+                        if must {
+                            forced += 1;
+                            assert!(m["mustSell"]["forced"] == json!(true) && m.get("freeSell").is_none(), "{name} @{}: {m}", g.current_action_id);
+                            continue;
+                        }
+                        free += 1;
+                        assert!(m.get("mustSell").is_none(), "{name} @{}: {m}", g.current_action_id);
+                        let fs = &m["freeSell"];
+                        assert_eq!(fs["fundsTrain"], json!(false), "{fs}");
+                        assert!(fs["words"].as_str().unwrap().contains("no sale lets"), "{fs}");
+                        assert_eq!(m["trainBuy"]["presidentMayContribute"], json!(false));
+                        let (offers, _) = super::menu::offers(&mut g);
+                        for x in &sells {
+                            assert_eq!(x["fundsTrain"], json!(false), "{x}");
+                            let o = offers.iter().find(|o| o.action == x["action"]).unwrap();
+                            let mut c = g.game.clone_for_search_without_log();
+                            c.g1871_apply_move(&o.m).unwrap();
+                            free_sales += 1;
+                            let cash = c.corporations[c.corp_idx[&corp]].cash;
+                            for mv in c.g1871_legal_moves_with(crate::title::CrossPlayerPolicy::RULES) {
+                                if let crate::actions::Action::BuyTrain { price, from, .. } = &mv.action {
+                                    assert!(*price <= cash || from != "depot", "{name} @{}: {x} then {:?}", g.current_action_id, mv.action);
+                                }
+                            }
+                            if x["blocksOtherTrains"] == json!(true) {
+                                assert!(!c.g1871_buyable_trains(&corp).iter().any(|(o, _)| o.is_some()));
+                            }
+                        }
+                    }
+                }
+            }
+            if g.done() {
+                break;
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+    }
+    eprintln!("forced {forced}, free {free} ({free_sales} sales)");
+    assert!(forced > 0 && free > 0, "forced {forced}, free {free}");
+}
+
 /// The P companies (the PEIR's, made at the setup) and the item up are named in the menus (the bankrupt fixture @3 had
 /// `{sym: "P2", name: ""}` and a forced buy reading "must buy  at its face value"); another company's train carries its
 /// face value; StaticInfo says what RA, RF, ML and SL come with (the drawn Mainline's and Shortline's shares).
