@@ -133,11 +133,21 @@ impl BaseGame {
         // = !bought?; fit_in_bank? (the pool's certificates + the bundle
         // within MARKET_SHARE_LIMIT); can_dump?
         let pool_pct = self.g1846_percent_of(&EntityId::market(), &b.corp);
+        // (Ruby's `can_sell?` takes a receivership corporation's bundle, so its `actions` list a sale: kept, the
+        // key's `actions` are Ruby's; the sale itself is refused by rules 7.13 in `g1846_sr_sell`)
         timing
             && self.g1846_sold_flag(pid, &b.corp) != Some(Sold::Now)
             && !self.g1846_bought()
             && b.percent + pool_pct <= self.fam46().market_share_limit
             && self.g1846_can_dump(&me, b)
+    }
+
+    /// The refusal of a player's sale of a receivership corporation's shares (rules 7.13).
+    pub(crate) fn g1846_receivership_sale_words(corp: &str) -> String {
+        format!(
+            "A player may not sell shares of {corp}: it is in receivership (1846 rules 7.13: while a corporation's \
+             President certificate is in the Stock Market, no player may sell its stock)"
+        )
     }
 
     pub(crate) fn g1846_can_sell_any_bundles(&self, pid: u32, corp: &str) -> bool {
@@ -391,8 +401,12 @@ impl BaseGame {
         Ok(())
     }
 
-    /// Engine BuySellParShares#process_sell_shares.
+    /// Engine BuySellParShares#process_sell_shares, and rules 7.13: no player may sell shares of a corporation in
+    /// receivership (Ruby's menu leaves them out, its processing takes them).
     fn g1846_sr_sell(&mut self, pid: u32, b: &Bundle) -> Result<(), GameError> {
+        if self.g1846_receivership(&b.corp) {
+            return err(Self::g1846_receivership_sale_words(&b.corp));
+        }
         if !self.g1846_can_sell(pid, b) {
             return err(format!("Cannot sell shares of {}", b.corp));
         }

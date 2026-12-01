@@ -123,3 +123,31 @@ fn rules_6_2_issue_or_redeem_only_as_step_a() {
     assert!(offered_late > 0, "the variant never offered an issue after a lay");
 }
 
+/// Rules 7.13: "If a corporation's President certificate is in the Stock Market, modify the normal stock rules: A
+/// player may not sell stock in this corporation." Refused by the engine, never generated (Ruby's menu leaves it out,
+/// its processing takes it).
+#[test]
+fn rules_7_13_no_player_sells_a_receivership_corporations_stock() {
+    let mut g = new_game(3, 713, &[]);
+    to_stock_round(&mut g);
+    let corp = a_corp(&g);
+    give_cash(&mut g, 1, 600);
+    give_cash(&mut g, 2, 600);
+    par(&mut g, 1, &corp, 100);
+    turn_of(&mut g, 2);
+    buy(&mut g, 2, &corp, 1, 10).unwrap();
+    receivership(&mut g, &corp);
+    turn_of(&mut g, 2);
+    let moves = g.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
+    assert!(!moves.iter().any(|m| matches!(&m.action, Action::SellShares { corporation_sym, .. } if corporation_sym == &corp)));
+    let sale = Action::SellShares {
+        entity_id: "2".into(),
+        corporation_sym: corp.clone(),
+        shares: Vec::new(),
+        percent: 10,
+        share_indices: vec![1],
+    };
+    let e = g.g1846_process_action(&sale).unwrap_err();
+    assert!(e.message.contains("1846 rules 7.13"), "{}", e.message);
+}
+

@@ -738,6 +738,9 @@ impl BaseGame {
             return err("President may not sell shares while corporation can issues shares.");
         }
         let b = self.g1846_action_bundle_raw(corp, idx)?;
+        if self.g1846_receivership(corp) {
+            return err(Self::g1846_receivership_sale_words(corp));
+        }
         let is_current = false;
         if !is_current {
             self.or46m().last_share_sold_price = Some(self.g1846_bundle_price_per_share(&b));
