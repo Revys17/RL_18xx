@@ -298,3 +298,53 @@ def test_a_closed_peirs_train_is_a_noted_leniency_never_generated():
     )
     lens = list(g.g1871_leniencies())
     assert len(lens) == 1 and "2+-0, a train of the closed PEIR" in lens[0], lens
+
+
+# -- fix round 2 (docs/RUST_PORT_1817_1871_1846.md §13.39) -------------------------------------------------------------
+
+EMR_ORDER = HERE / "fixtures" / "1871_games" / "emr_order_267157.json.gz"
+
+
+def test_pdf_emr_treasury_first_the_company_sells_its_treasury_first():
+    """Scraped game 267157, its last two file actions: C must buy the $500 7 with $0 and three treasury shares; its
+    president (Player 3) sells CB_4 (474) and declares C bankrupt (475), the treasury unsold. Ruby takes both: G1871's
+    ``BuyTrain#can_sell?`` never calls the base ``Train#can_sell?``, whose guard (``must_issue_before_ebuy?``, which
+    G1871's MUST_EMERGENCY_ISSUE_BEFORE_EBUY switches on) makes the president wait for the company's issue, and Ruby's
+    money test counts the unsold treasury. The printed rules (7.6.4: "the company must first sell all of its own
+    shares held in its treasury ... If the company still does not have the necessary cash, responsibility for funding
+    the train purchase moves to the president") are ``pdf_emr_treasury_first``: the only move is the company's issue
+    of its whole treasury (the site's "Emergency Issue" button), the president's sale and the bankruptcy wait for it.
+    28 of the scrape's games have such a sale (§13.39); the code's reading replays them all."""
+    from tests.title_replay_harness import ReplayError, replay_game
+
+    game = json.loads(gzip.open(EMR_ORDER, "rt").read())
+    assert replay_game(game).finished
+    pdf = dict(game, settings=dict(game.get("settings") or {}))
+    pdf["settings"]["optional_rules"] = ["pdf_emr_treasury_first"]
+    with pytest.raises(ReplayError, match="Cannot sell shares of CB"):
+        replay_game(pdf)
+
+    def at(a):
+        return a.get("type") == "sell_shares" and a.get("shares") == ["CB_4"]
+
+    def sale(entity, entity_type, shares):
+        return {"type": "sell_shares", "entity": entity, "entity_type": entity_type, "shares": shares,
+                "percent": 10 * len(shares)}  # fmt: skip
+
+    issue = sale("C", "corporation", ["C_2", "C_3", "C_6"])
+    code = _wires(_engine_before(game, at), "rules")
+    assert issue in code and sale("C", "corporation", ["C_2"]) in code
+    assert any(m["type"] == "sell_shares" and m["entity"] == 3 for m in code)
+    g = _engine_before(pdf, at)
+    for policy in (None, "rules", "restricted"):
+        assert _wires(g, policy) == [issue], policy
+    with pytest.raises(Exception, match="must first sell its treasury"):
+        g.process_action({"type": "bankrupt", "entity": "C", "entity_type": "corporation"})
+    with pytest.raises(Exception, match="Cannot sell shares of CB"):
+        g.process_action(sale(3, "player", ["CB_4"]))
+    g.process_action(dict(issue))
+    after = _wires(g)
+    assert after and all(m["type"] == "sell_shares" and m["entity"] == 3 for m in after)
+    assert sale(3, "player", ["CB_4"]) in after
+    snap = json.loads(g.g1871_snapshot(False))
+    assert snap["corps"]["C"]["cash"] == 180 and snap["ruby_dead_ends"] == [] and snap["leniencies"] == []
