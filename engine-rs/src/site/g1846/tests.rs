@@ -442,3 +442,101 @@ fn a_bought_minor_is_closed_in_the_snapshot() {
     }
     assert!(positions > 3000, "{positions}");
 }
+
+/// The lays the rules allow but the treasury can't pay for (`menu::dear_lays`, greyed in the tile picker with the
+/// words why, as the 1822 family's; package C's parity: hexes Opal's tile selector rings whose lay the treasury can't
+/// pay with a terrain's or border's cost, which Ruby refuses when laid, e.g. 10264 @35: "MS has 40 and cannot spend
+/// 60"). At every operating position of the fixtures where the operator may lay: each dear lay is not offered, costs
+/// more than the treasury, and is refused when applied now for that reason alone ("... cannot spend ..."); the menu's
+/// `tileDear` hexes are never ringed and say why; `dearTileOptions` gives a ringed hex's dear rotations with no
+/// action; and the offers are unchanged by asking.
+#[test]
+fn dear_lays_are_the_rules_lays_the_treasury_cant_pay() {
+    use crate::actions::Action;
+    use crate::g1846::legal::Move;
+    use std::collections::BTreeSet;
+    let (mut positions, mut dear_n, mut menus_dear, mut picker_dear) = (0, 0, 0, 0);
+    let (mut total_ms, mut worst_ms) = (0.0f64, 0.0f64);
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let ids: Vec<i64> = data["actions"].as_array().unwrap().iter().filter_map(|a| a["id"].as_i64()).collect();
+        for id in ids {
+            g.run_to(Some(id));
+            if g.done() || g.stopped.is_some() {
+                break;
+            }
+            let Some(corp) = g.game.g1846_or_entity() else { continue };
+            if !g.game.g1846_tt_actions(&crate::g1846::Ent::Corp(corp.clone())).contains(&"lay_tile") {
+                continue;
+            }
+            positions += 1;
+            let cash = g.game.corporations[g.game.corp_idx[corp.as_str()]].cash;
+            let lay = |a: &Value| (a["hex"].as_str().unwrap_or("").to_string(), a["tile"].as_str().unwrap_or("").to_string(), a["rotation"].as_u64().unwrap_or(9));
+            let own = |a: &Value| a["type"] == "lay_tile" && a["entity"].as_str() == Some(corp.as_str());
+            let offered: BTreeSet<_> = super::menu::offers(&mut g).0.iter().filter(|o| own(&o.action)).map(|o| lay(&o.action)).collect();
+            let t0 = std::time::Instant::now();
+            let dear = super::menu::dear_lays(&mut g);
+            let ms = t0.elapsed().as_secs_f64() * 1e3;
+            (total_ms, worst_ms) = (total_ms + ms, worst_ms.max(ms));
+            for d in &dear {
+                dear_n += 1;
+                let (hex, tile, rot) = lay(d);
+                assert!(d["cost"].as_i64().unwrap() > cash as i64, "{name} @{id}: {d}");
+                assert!(!offered.contains(&(hex.clone(), tile.clone(), rot)), "{name} @{id}: offered and dear: {d}");
+                assert!(d["why"].as_str().is_some_and(|w| w.contains(" has $")), "{name} @{id}: {d}");
+                let m = Move::plain(Action::LayTile { entity_id: corp.clone(), hex_id: hex, tile_id: tile, rotation: rot as u8 });
+                let mut c = g.game.clone_for_search_without_log();
+                let err = c.g1846_apply_move(&m).expect_err("a dear lay applied now");
+                assert!(format!("{err:?}").contains("cannot spend"), "{name} @{id}: {d}: {err:?}");
+            }
+            if let Some(pid) = super::menu_player(&g) {
+                let m = super::super::menu::menu(&mut g, pid);
+                let ringed: BTreeSet<String> = m["tileHexes"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                for d in m["tileDear"].as_array().into_iter().flatten() {
+                    menus_dear += 1;
+                    assert!(!ringed.contains(d["hex"].as_str().unwrap()), "{name} @{id}: {d} ringed");
+                    assert!(d["why"].as_str().is_some_and(|w| w.contains(" has $")), "{name} @{id}: {d}");
+                }
+                // (two ringed hexes with dear rotations a position: each call finds the dear lays again)
+                for hex in ringed.iter().filter(|h| dear.iter().any(|d| d["hex"] == json!(h))).take(2) {
+                    let opts = super::super::menu::dear_tile_options(&mut g, hex, None);
+                    for o in opts.as_array().unwrap() {
+                        picker_dear += 1;
+                        assert!(o["action"].is_null() && o["dear"]["why"].is_string(), "{name} @{id}: {o}");
+                        assert!(dear.iter().any(|d| d["hex"] == json!(hex) && d["tile"] == o["tile"] && d["rotation"] == o["rotation"]), "{name} @{id}: {o}");
+                    }
+                }
+            }
+            let again: BTreeSet<_> = super::menu::offers(&mut g).0.iter().filter(|o| own(&o.action)).map(|o| lay(&o.action)).collect();
+            assert_eq!(offered, again, "{name} @{id}: the offers moved");
+        }
+    }
+    eprintln!("dear lays: {positions} positions, {dear_n} dear lays, {menus_dear} tileDear hexes, {picker_dear} greyed in the picker; dear_lays {:.1} ms a call on average, {worst_ms:.1} ms at worst", total_ms / positions.max(1) as f64);
+    assert!(positions > 100 && dear_n > 0 && picker_dear > 0, "{positions} positions, {dear_n} dear lays, {picker_dear} greyed");
+}
+
+/// The tile picker's options name each tile's colour (the shared `tile_options` shape).
+#[test]
+fn tile_options_name_the_tiles_colour() {
+    let mut n = 0;
+    for (_, data) in fixtures().into_iter().take(4) {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if g.process_next().is_none() {
+                continue;
+            }
+            let Some(pid) = super::menu_player(&g) else { continue };
+            let m = super::super::menu::menu(&mut g, pid);
+            for hex in m["tileHexes"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).take(2).collect::<Vec<_>>() {
+                let opts = super::super::menu::tile_options(&mut g, &hex, None).unwrap();
+                for o in opts.as_array().unwrap() {
+                    n += 1;
+                    assert!(["yellow", "green", "brown", "gray"].contains(&o["color"].as_str().unwrap_or("")), "{o}");
+                }
+            }
+        }
+    }
+    assert!(n > 100, "{n}");
+}
