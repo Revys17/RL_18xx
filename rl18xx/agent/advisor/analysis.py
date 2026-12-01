@@ -615,6 +615,15 @@ def _r(x, digits: int = 4):
     return None if math.isnan(x) else round(x, digits)
 
 
+def _rank(probs, j: int) -> int:
+    """Move ``j``'s place in the policy's order as ``best`` lists the top moves (``np.argsort(-probs,
+    kind="stable")``: by probability, a tie by legal-move order), so a played move tied with moves above it
+    (often all at 0) ranks below them, as it is listed."""
+    probs = np.asarray(probs)
+    p = probs[j]
+    return 1 + int(np.sum(probs > p)) + int(np.sum(probs[:j] == p))
+
+
 # ----------------------------------------------------------------- analyser
 @dataclass
 class _Candidate:
@@ -1182,9 +1191,9 @@ class Analyser:
             fixed = _fixed_price(rs, row.index)
             played["description"] = _describe(state, row.index, price, ctx, fixed)
             if row.decision and row.probs is not None:
-                p = float(row.probs[row.legal.index(row.index)])
-                played["probability"] = _r(p)
-                played["rank"] = 1 + int(np.sum(row.probs > p + 1e-12))
+                j = row.legal.index(row.index)
+                played["probability"] = _r(float(row.probs[j]))
+                played["rank"] = _rank(row.probs, j)
                 c = next((c for c in row.candidates if c.played), None)
                 played["value"] = _r(c.value) if c is not None else None
                 if price is not None and not fixed:

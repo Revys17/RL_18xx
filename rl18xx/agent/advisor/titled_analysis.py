@@ -62,6 +62,7 @@ from rl18xx.agent.advisor.analysis import (
     _ordered,
     _pp,
     _r,
+    _rank,
     _summary,
     check_game_shape,
     label_cursors,
@@ -1113,9 +1114,8 @@ class TitledAnalyser:
         if row.row is not None:
             played["description"] = describe_titled(action, ctx, row.played_price if open_played else None)
             if row.decision and row.probs is not None:
-                p = float(row.probs[row.row])
-                played["probability"] = _r(p)
-                played["rank"] = 1 + int(np.sum(row.probs > p + 1e-12))
+                played["probability"] = _r(float(row.probs[row.row]))
+                played["rank"] = _rank(row.probs, row.row)
                 c = next((c for c in row.candidates if c.played), None)
                 played["value"] = _r(c.value) if c is not None else None
                 if open_played and row.played_price is not None:

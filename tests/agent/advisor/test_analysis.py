@@ -26,6 +26,8 @@ from rl18xx.agent.advisor.analysis import (
 from rl18xx.agent.advisor.live_game import UnsupportedGame
 from rl18xx.agent.alphazero.pretraining import filter_actions
 
+from .conftest import assert_rank_matches_best
+
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 GAMES = {
     # 18xx.games export (4p): 19 programmed actions, undos, a redo, ended with "end game"; result by name.
@@ -341,6 +343,7 @@ def test_result_shape(standard, advisor_models):
             assert 0 <= p["played"]["probability"] <= 1 and p["played"]["rank"] >= 1
             if p["played"]["rank"] > 3 or "model_price" in p["played"]:
                 assert any(b.get("played") for b in p["best"]), "the move played has a row of its own"
+    assert_rank_matches_best(positions)
     assert [p["round"] for p in positions][:1] == ["Auction"]
     assert any(p["round"] == "Stock Round 1" for p in positions)
     autos = [p for p in positions if p.get("auto_index") is not None]

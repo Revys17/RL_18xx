@@ -18,7 +18,7 @@ from rl18xx.agent.advisor.app import create_app, parse_title_search
 from rl18xx.agent.advisor.describe_titled import TitledContext, describe_titled
 from tests.title_replay_harness import ruby_filtered_actions
 
-from .conftest import GENERIC_SMALL, truncated
+from .conftest import GENERIC_SMALL, assert_rank_matches_best, truncated
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 G1867 = FIXTURES / "1867" / "hs_ahjzadkh_19792.json"  # 4 players, finished (221 actions)
@@ -162,9 +162,23 @@ def test_result_shape_1867(result_1867):
         if p["verdict"] is not None:
             assert p["verdict"]["class"] == TA.verdict_class(p["verdict"]["loss"] / 100.0)
             assert p["search"]["loss"] == p["verdict"]["loss"]
+    assert_rank_matches_best(positions)
     assert r["stats"]["decisions"] > 50 and r["stats"]["screened"] > 0 and r["stats"]["searched"] > 0
     assert [row["seat"] for row in r["summary"]] == list(range(1, n + 1))
     json.dumps(r)  # serialisable as it is
+
+
+def test_rank_breaks_ties_as_best_lists_them():
+    from rl18xx.agent.advisor.analysis import _rank
+
+    probs = np.array([0.5, 0.0, 0.3, 0.0, 0.2, 0.0])
+    # best: 0.5, 0.3, 0.2, then the zeros in legal-move order
+    assert [_rank(probs, j) for j in range(len(probs))] == [1, 4, 2, 5, 3, 6]
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        probs = rng.choice([0.0, 0.1, 0.25, 0.4], size=int(rng.integers(1, 12)))
+        order = list(np.argsort(-probs, kind="stable"))
+        assert [_rank(probs, j) for j in range(len(probs))] == [order.index(j) + 1 for j in range(len(probs))]
 
 
 def test_cross_player_mergers_are_shown_not_judged(result_1867):
@@ -230,6 +244,7 @@ def test_1822_analysis_and_pounds(advisor, generic_run):
     assert any(t.startswith("Bid £") for t in texts) and not any("$" in t for t in texts)
     rounds = {p["round"] for p in r["positions"]}
     assert "Stock Round 1" in rounds and any(x.startswith("Operating Round") for x in rounds)
+    assert_rank_matches_best(r["positions"])
 
 
 def test_policy_only_results(advisor, generic_run):
