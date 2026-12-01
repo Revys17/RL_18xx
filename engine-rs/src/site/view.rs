@@ -163,6 +163,9 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
     if g.game.g1846.is_some() {
         return super::g1846::view::snapshot(g, action_id);
     }
+    if g.game.g1871.is_some() {
+        return super::g1871::view::snapshot(g, action_id);
+    }
     if g.game.g1822.is_some() {
         return super::g1822::view::snapshot(g, action_id);
     }
@@ -708,6 +711,9 @@ pub fn static_info(g: &SiteGame) -> Value {
     if g.game.g1846.is_some() {
         return super::g1846::view::static_info(g);
     }
+    if g.game.g1871.is_some() {
+        return super::g1871::view::static_info(g);
+    }
     if g.game.g1822.is_some() {
         return super::g1822::view::static_info(g);
     }
@@ -803,6 +809,8 @@ pub fn step_json(g: &SiteGame, s: &super::game::StepOut) -> Value {
         super::g1817::view::action_lite(g, &s.action)
     } else if g.game.g1846.is_some() {
         super::g1846::view::action_lite(g, &s.action)
+    } else if g.game.g1871.is_some() {
+        super::g1871::view::action_lite(g, &s.action)
     } else {
         action_lite(g, &s.action)
     };

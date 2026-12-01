@@ -16,6 +16,8 @@ pub fn restart_info(g: &SiteGame) -> Value {
             g.game.r17().kind == crate::g1817::RoundKind::Auction
         } else if g.game.g1846.is_some() {
             g.game.r46().kind == crate::g1846::RoundKind::Draft
+        } else if g.game.g1871.is_some() {
+            g.game.r71().kind == crate::g1871::RoundKind::Auction
         } else {
             matches!(g.game.round, Round::Auction(_))
         },
@@ -39,6 +41,8 @@ pub fn meta(g: &SiteGame) -> Value {
             super::g1817::active_players(g)
         } else if g.game.g1846.is_some() {
             super::g1846::site_active_players(g)
+        } else if g.game.g1871.is_some() {
+            super::g1871::site_active_players(g)
         } else if g.game.title == "1867" {
             super::g1867::active_players(&mut g.game.clone_for_search())
         } else {
@@ -60,6 +64,9 @@ pub fn last_run_info(g: &SiteGame, sym: Option<&str>) -> Value {
     }
     if g.game.g1846.is_some() {
         return super::g1846::view::last_run_info(g, sym);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::view::last_run_info(g, sym);
     }
     let offered = !matches!(&g.game.round, Round::Operating(s) if s.crowded_corps.is_empty() && matches!(s.step, S::RunRoutes | S::Dividend));
     let mut operators = Vec::new();
@@ -118,6 +125,8 @@ pub fn details(g: &mut SiteGame, parts: &Value) -> Result<Value, String> {
         out.insert("tiles".into(), super::g1846::view::tiles(g));
     } else if want("tiles") && g.game.g1817.is_some() {
         out.insert("tiles".into(), super::g1817::view::tiles(g));
+    } else if want("tiles") && g.game.g1871.is_some() {
+        out.insert("tiles".into(), super::g1871::view::tiles(g));
     } else if want("tiles") && g.game.g1822.is_some() {
         // the 1822 engine's supply: what is left of each tile (an unlimited one: Ruby's supply holds one at a time)
         let title = g.game.title_def();
@@ -191,6 +200,9 @@ pub fn liquidity(g: &SiteGame, pid: u32) -> i32 {
     if game.g1846.is_some() {
         return super::g1846::view::liquidity(g, pid);
     }
+    if game.g1871.is_some() {
+        return super::g1871::view::liquidity(g, pid);
+    }
     let Some(p) = game.players.iter().find(|x| x.id == pid) else { return 0 };
     let is_1867 = game.title == "1867";
     let family = game.g1822.is_some();
@@ -259,6 +271,9 @@ pub fn program_info(g: &SiteGame, pid: u32) -> Value {
     }
     if g.game.g1846.is_some() {
         return super::g1846::view::program_info(g, pid);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::view::program_info(g, pid);
     }
     let pe = EntityId::player(g.seat(pid));
     let mut buyable = Vec::new();

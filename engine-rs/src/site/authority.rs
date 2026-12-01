@@ -99,6 +99,10 @@ pub fn entity_player(g: &SiteGame, a: &Value) -> Option<Option<u32>> {
             // (1846: a corporation's president, a minor's owner; none in receivership)
             return super::g1846::corp_owner(game, sym).map(|p| g.site_id(p));
         }
+        if game.g1871.is_some() {
+            // (1871: the player acting for it, `acting_for_entity`: the Union Bank's owner for a company it presides)
+            return super::g1871::corp_player(game, sym).map(|p| g.site_id(p));
+        }
         if game.g1822.is_some() {
             // (a minor's owner or a major's president, as a site id)
             return game.g1822_corp_president(sym).map(|p| g.site_id(p));
@@ -114,6 +118,13 @@ pub fn entity_player(g: &SiteGame, a: &Value) -> Option<Option<u32>> {
             let e = game.g1846_entity(&ent);
             super::g1846::acting_for(game, &e).map(|p| Some(g.site_id(p)))
         }
+        "company" if game.g1871.is_some() => {
+            // (1871: a company's owner, or its corporation's acting player)
+            let e = game.g1871_entity_typed(&ent, Some("company"));
+            super::g1871::acting_for(game, &e).map(|p| Some(g.site_id(p)))
+        }
+        // (1871: the Union Bank, player -1: its owner acts for it, Ruby's `acting_for_player`)
+        "player" if game.g1871.is_some() && ent == "-1" => super::g1871::ub_owner(game).map(|p| Some(g.site_id(p))),
         "company" => {
             let &mi = game.company_idx.get(ent.as_str())?;
             let owner = &game.companies[mi].owner;
@@ -142,6 +153,10 @@ pub fn ruby_active_players(g: &mut SiteGame) -> Vec<u32> {
             return acting;
         }
         return g.game.players.iter().filter(|p| !p.bankrupt).map(|p| g.site_id(p.id)).collect();
+    }
+    if g.game.g1871.is_some() {
+        // (Ruby's own: empty at the turn of a corporation the Union Bank presides, G1871#active_players)
+        return super::g1871::active_players(g);
     }
     if g.game.g1822.is_some() {
         let acting = super::g1822::active_players(g);
@@ -181,6 +196,9 @@ pub fn state(g: &mut SiteGame, key: &Value) -> Value {
     } else if g.game.g1846.is_some() && !g.game.finished {
         // (1846: a corporation in receivership at its Route step asks nobody: the site runs it, `g1846::site_acting`)
         super::g1846::site_acting(g)
+    } else if g.game.g1871.is_some() && !g.game.finished {
+        // (1871: a corporation the Union Bank presides: Ruby names nobody, the site its owner, `g1871::site_acting`)
+        super::g1871::site_acting(g)
     } else {
         None
     };
@@ -222,6 +240,9 @@ pub fn ruby_shape(g: &SiteGame, posted: &Value, id: i64, user: Option<u64>, crea
     m.insert("id".into(), json!(id));
     if let Some(u) = user {
         let keep = match entity_player(g, posted) {
+            // (1871: Ruby's `entity.player` is the Union Bank, -1, for the Union Bank and a company it presides: the
+            // user is kept, `Action::Base.from_h`)
+            _ if g.game.g1871.is_some() && super::g1871::ruby_player_is_ub(&g.game, posted) => true,
             Some(Some(p)) => p as u64 != u,
             Some(None) => true,
             None => false,
@@ -314,6 +335,10 @@ pub fn check(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
         // the generator decides (Ruby's set and the held-back moves the printed rules allow); a run must be the
         // router's (docs/SITE_ENGINE_RS_1846.md)
         return if t == "run_routes" { super::g1846::act::checked_run(g, a) } else { super::g1846::act::check_move(g, a) };
+    }
+    if g.game.g1871.is_some() {
+        // the generator decides (Ruby's set); a run must be the router's (docs/SITE_ENGINE_RS_1871.md)
+        return if t == "run_routes" { super::g1871::act::checked_run(g, a) } else { super::g1871::act::check_move(g, a) };
     }
     if g.game.g1822.is_some() {
         // the generator decides (Ruby's set); a run must be the router's (docs/SITE_ENGINE_RS_1822.md §4.2)
@@ -536,6 +561,9 @@ pub fn bot_view(g: &mut SiteGame) -> Value {
     if g.game.g1846.is_some() {
         return super::g1846::bot_view(g, out);
     }
+    if g.game.g1871.is_some() {
+        return super::g1871::bot_view(g, out);
+    }
     let is_1867 = g.game.title == "1867";
     // the step's entity, and whether it is a player (1867's step says so: its private "3" and a player whose id is 3
     // are both "3" as strings; 1830's privates have letters)
@@ -607,6 +635,9 @@ fn finished_acting(g: &SiteGame) -> Vec<u32> {
     }
     if g.game.g1846.is_some() {
         return super::g1846::finished_acting(g);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::finished_acting(g);
     }
     if let Some(a) = &g.acting_at_end {
         if !a.is_empty() {

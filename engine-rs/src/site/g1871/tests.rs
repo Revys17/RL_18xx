@@ -1,0 +1,168 @@
+//! 1871's site layer on the site's fixtures (rl18xx-next `public/fixtures/1871`, vendored in `site/fixtures/g1871`).
+
+use super::super::game::SiteGame;
+use serde_json::{json, Value};
+
+fn fixtures() -> Vec<(String, Value)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1871");
+    let mut out: Vec<(String, Value)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap()))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn fixture(name: &str) -> Value {
+    fixtures().into_iter().find(|(n, _)| n == name).unwrap().1
+}
+
+/// A fixture cut just before action `at` (the stored game the server holds there), replayed.
+fn cut(name: &str, at: i64) -> SiteGame {
+    let mut data = fixture(name);
+    let acts: Vec<Value> = data["actions"].as_array().unwrap().iter().filter(|a| a["id"].as_i64().unwrap() < at).cloned().collect();
+    data["actions"] = json!(acts);
+    let mut g = SiteGame::load(&data).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert!(g.stopped.is_none(), "{:?}", g.stopped);
+    g
+}
+
+fn title() -> &'static str {
+    crate::title::g1871_data::TITLE
+}
+
+#[test]
+fn fixtures_replay_to_their_results() {
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
+        g.run_to(None);
+        assert!(g.stopped.is_none(), "{name}: stopped {:?}", g.stopped);
+        assert!(g.finished(), "{name}: not finished");
+        let want: std::collections::BTreeMap<String, i64> =
+            data["result"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_i64().unwrap())).collect();
+        let got: std::collections::BTreeMap<String, i64> = g.result().into_iter().map(|(k, v)| (k.to_string(), v as i64)).collect();
+        assert_eq!(got, want, "{name}: result");
+        assert_eq!(g.end_reason().unwrap_or(""), data["game_end_reason"].as_str().unwrap_or(""), "{name}: end reason");
+        assert!(!g.log.is_empty(), "{name}: a log");
+    }
+}
+
+#[test]
+fn the_site_takes_three_or_four_players_and_the_printed_rules_switches() {
+    let game = |n: usize, rules: Value| {
+        json!({"id": 1, "title": title(), "players": (1..=n).map(|i| json!({"id": i, "name": format!("P{i}")})).collect::<Vec<_>>(),
+               "settings": {"optional_rules": rules, "seed": 7}, "actions": []})
+    };
+    for n in 3..=4 {
+        for rules in [json!([]), json!(["pdf_km_revenue"]), json!(["pdf_vr_owner_only", "pdf_emr_treasury_first"]), json!(["code_km_revenue"])] {
+            assert!(SiteGame::load(&game(n, rules.clone())).is_ok(), "{n} {rules}");
+        }
+    }
+    for (n, rules) in [(2, json!([])), (5, json!([])), (4, json!(["no_such_rule"])), (4, json!(["pdf_km_revenue", "code_km_revenue"]))] {
+        let e = SiteGame::load(&game(n, rules.clone())).err().unwrap();
+        assert!(e.starts_with("unsupported:"), "{n} {rules}: {e}");
+    }
+    // the lobby's options: one per switch, the reading that is not the default (today: the PDF's)
+    let opts = super::rule_options();
+    assert_eq!(opts.len(), crate::g1871::rules::PDF_RULES.len());
+    for o in &opts {
+        let sym = o["sym"].as_str().unwrap();
+        let suffix = o["switch"].as_str().unwrap();
+        let pdf_default = crate::g1871::rules::PDF_RULES.iter().find(|r| r.0 == suffix).unwrap().1;
+        assert_eq!(sym, if pdf_default { format!("code_{suffix}") } else { format!("pdf_{suffix}") });
+        assert!(!o["desc"].as_str().unwrap().is_empty() && !o["short_name"].as_str().unwrap().is_empty(), "{o}");
+    }
+}
+
+#[test]
+fn menus_equal_the_restricted_set_at_every_fixture_position() {
+    let mut r = super::check::Report::default();
+    for (name, data) in fixtures() {
+        super::check::check_game(&name, &data, &mut r).unwrap();
+    }
+    let j = r.json();
+    eprintln!("{}", serde_json::to_string_pretty(&j).unwrap());
+    assert!(r.menu_only.is_empty() && r.engine_only.is_empty(), "{j}");
+    assert_eq!(r.equal + r.fallback, r.positions, "{j}");
+    assert!(r.foreign.is_empty(), "{j}");
+    assert!(r.uncovered.is_empty(), "{j}");
+    assert_eq!(r.cross_named, r.cross_positions, "{j}");
+    assert!(r.ub_leaks.is_empty(), "{j}");
+    assert!(r.positions > 1000, "{j}");
+}
+
+#[test]
+fn every_recorded_move_is_decided_as_the_authority_decides_it() {
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let out = super::super::authority::corpus_check(&mut g);
+        eprintln!("{name}: {}", serde_json::to_string(&json!({"moves": out["moves"], "accepted": out["accepted"], "autos": out["autos"]["checked"],
+            "autosEqual": out["autos"]["equal"], "runs": out["runs"]["checked"], "runsEqual": out["runs"]["equal"],
+            "refused": out["refused"].as_array().map(|v| v.iter().take(4).cloned().collect::<Vec<_>>())})).unwrap());
+        assert!(out["stopped"].is_null(), "{name}: {}", out["stopped"]);
+        // every refused move is a run other than the router's (the site takes only the router's run)
+        for r in out["refused"].as_array().unwrap() {
+            assert_eq!(r["action"]["type"], "run_routes", "{name}: {r}");
+        }
+        // the auto actions are Ruby's: the one class apart is a program's reason naming a player by the name stored when
+        // the game was played (the fixtures' players were renamed "Player n" since)
+        let strip = |r: &Value| -> String {
+            let s = r.as_str().unwrap_or("");
+            [" bought on corporation", " has bought,", " must sell shares"].iter().find_map(|k| s.find(k).map(|i| s[i..].to_string())).unwrap_or(s.to_string())
+        };
+        for d in out["autos"]["differ"].as_array().unwrap() {
+            let (rec, rust) = (d["recorded"].as_array().unwrap(), d["rust"].as_array().unwrap());
+            assert_eq!(rec.len(), rust.len(), "{name}: {d}");
+            for (a, b) in rec.iter().zip(rust.iter()) {
+                assert_eq!((&a["type"], &a["entity"], strip(&a["reason"])), (&b["type"], &b["entity"], strip(&b["reason"])), "{name}: {d}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_union_bank_is_a_pseudo_seat_never_a_player() {
+    // the fixtures' Union Bank purchases: its shares and owner in the snapshot's g1871.unionBank, nowhere a player
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let mut seen_shares = false;
+        while !g.done() {
+            g.process_next();
+            if g.finished() {
+                break;
+            }
+            let s = super::view::snapshot(&g, g.current_action_id);
+            let ub = &s["g1871"]["unionBank"];
+            assert_eq!(ub["id"], json!(-1));
+            seen_shares |= ub["certs"].as_object().is_some_and(|m| !m.is_empty());
+            assert!(s["players"].as_array().unwrap().iter().all(|p| p["id"] != json!(-1)), "{name}");
+            let k = super::key::key(&mut g, None);
+            assert!(k["players"].as_array().unwrap().iter().all(|p| p["id"] != json!(-1)), "{name}");
+        }
+        assert!(seen_shares, "{name}: the Union Bank held shares");
+    }
+}
+
+#[test]
+fn the_key_and_views_build_everywhere_and_the_cli_answers() {
+    let data = fixture("1871_game_end_final_phase.json");
+    let (code, out) = super::super::cli::keys(&json!({"game": data}));
+    assert_eq!(code, 0);
+    let n = out["positions"].as_array().unwrap().len();
+    assert!(n > 500, "{n}");
+    let (code, v) = super::super::cli::run("version", "");
+    assert_eq!(code, 0);
+    assert!(v["titles"].as_array().unwrap().contains(&json!(title())), "{v}");
+    let mut g = cut("1871_game_end_final_phase.json", 200);
+    let _ = super::super::view::static_info(&g);
+    let p = super::menu_player(&g).unwrap();
+    let m = super::menu::menu(&mut g, p);
+    assert!(m.is_object(), "{m}");
+}
