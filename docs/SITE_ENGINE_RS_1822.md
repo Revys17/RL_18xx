@@ -814,8 +814,11 @@ removed only when its tile already runs there, so the far side pays its own £40
 **What changed (src/site only, no rules change)**: the page shows those lays too, greyed with the words why.
 - `src/site/g1822/menu.rs` `dear_lays`: the generator's own lays of the operating company (Track step) on a copy with a
   deep treasury, less the lays offered now; each with its cost (the copy's spend), its terrain (`g1822_upgrade_cost`),
-  the water borders it runs into (the live `borders`, the neighbour across) and the words ("runs into the water
-  border N37→O38: £40, London Tilbury & Southend Railway has £10"; "M38: £20 to upgrade, ..."). A lay the copy can't
+  the water borders it leads up to (the live `borders`, the neighbour across) and the words, the rulebook's ("Track
+  leading up to the estuary crossing N37/O38 costs £40 (each side pays, £80 in all); Minor 15 has £10"; 1822CA "the
+  water crossing ..., each side pays its own"; "Upgrading M38 costs £20; Minor 15 has £10": 091f95e). The 1822
+  rulebook: "to place a track tile that has a track segment leading up to [an estuary] costs £40 (thus to build an
+  estuary crossing costs a total of £80)". A lay the copy can't
   make, or one that costs no more than the treasury, isn't one. `dear_tile_options` (one hex, `tile_options`' shape
   with `dear` and no action); the menu's `tileDear` (the hexes with no affordable lay, the cheapest's words; `tileHexes`
   then `[]` when nothing else is ringed).
@@ -835,3 +838,6 @@ key and the legal actions equal to the pinned 669c551727cb's.
 ignored, every neutrality pin ok and unchanged (1830, 1867, 1822 walks and their determinism tests; 1817's three; 1846's
 three); wasm32 `--features wasm,site-titles` and `--features wasm` clean; default `cargo check` clean. Nothing outside
 `src/site`: nothing new for the training session.
+
+After the words (091f95e, src/site only): `--features site` again 401 passed, 0 failed, 14 ignored; wasm32 checks and
+default `cargo check` clean; `--features python` doesn't build `src/site`'s menus (`#[cfg(feature = "site")]`).

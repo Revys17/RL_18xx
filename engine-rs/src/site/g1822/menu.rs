@@ -796,9 +796,12 @@ pub fn tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Result<Va
 /// them in its tile selector and refuses them when laid: "15 has 10 and cannot spend 40"): each with the hex, its
 /// action as the site would post it, the lay's cost and the words why. Found as the generator's own lays with the
 /// treasury made deep (`legal_moves` on a copy), less the lays offered now; the cost is the copy's spend on the lay,
-/// its parts the hex's terrain (`g1822_upgrade_cost`) and the water borders the new track runs into (Ruby
+/// its parts the hex's terrain (`g1822_upgrade_cost`) and the water borders the new track leads up to (Ruby
 /// `G1822::Tracker#remove_border_calculate_cost!`: a border is paid when the laid tile's track points into it,
-/// whatever lies across it). The company's own lays only (a private's lay keeps its own rules). Nothing is changed.
+/// whatever lies across it; the 1822 rulebook: "to place a track tile that has a track segment leading up to [an
+/// estuary] costs £40 (thus to build an estuary crossing costs a total of £80)"). The words: "Track leading up to the
+/// estuary crossing N37/O38 costs £40 (each side pays, £80 in all); Minor 15 has £10". The company's own lays only (a
+/// private's lay keeps its own rules). Nothing is changed.
 pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
     let Some((_, Step::Track, Ent::Corp(corp))) = super::active(&g.game) else { return Vec::new() };
     let Some(&ci) = g.game.corp_idx.get(corp.as_str()) else { return Vec::new() };
@@ -822,8 +825,10 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
         return Vec::new();
     }
     let nbrs = g.game.g1822_neighbors();
-    let name = super::view::corp_name(g, &corp);
-    let cur = if super::is_ca(&g.game) { "$" } else { "£" };
+    // (the company as the page names it: "Minor 15", a major by its symbol)
+    let name = if corp.chars().all(|ch| ch.is_ascii_digit()) { format!("Minor {corp}") } else { corp.clone() };
+    let ca = super::is_ca(&g.game);
+    let cur = if ca { "$" } else { "£" };
     let mut out = Vec::new();
     for m in more {
         let Some((hex, tile, rotation)) = key(&m) else { continue };
@@ -843,9 +848,8 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
         let mut sum = 0;
         let terrain = g.game.g1822_upgrade_cost(hi, &corp);
         if terrain > 0 {
-            let place = hex.clone();
-            let what = if g.game.hexes[hi].tile.color == crate::tiles::TileColor::White { "to lay" } else { "to upgrade" };
-            parts.push(format!("{place}: {cur}{terrain} {what}"));
+            let what = if g.game.hexes[hi].tile.color == crate::tiles::TileColor::White { "Laying on" } else { "Upgrading" };
+            parts.push(format!("{what} {hex} costs {cur}{terrain}"));
             sum += terrain;
         }
         let mut crossed = Vec::new();
@@ -855,14 +859,20 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
                 continue;
             }
             let nb_id = g.game.hexes[nb].id.clone();
-            parts.push(format!("runs into the water border {hex}\u{2192}{nb_id}: {cur}{bcost}"));
+            // (the rulebook's words: 1822's estuaries, "to place a track tile that has a track segment leading up to
+            // it costs £40 (thus to build an estuary crossing costs a total of £80)"; 1822CA's water crossings alike)
+            parts.push(if ca {
+                format!("Track leading up to the water crossing {hex}/{nb_id} costs {cur}{bcost} (each side pays its own)")
+            } else {
+                format!("Track leading up to the estuary crossing {hex}/{nb_id} costs {cur}{bcost} (each side pays, {cur}{} in all)", 2 * bcost)
+            });
             crossed.push(json!({"edge": edge, "hex": nb_id, "cost": bcost}));
             sum += bcost;
         }
         if parts.is_empty() || sum != cost {
-            parts.push(format!("costs {cur}{cost}"));
+            parts.push(format!("The lay costs {cur}{cost}"));
         }
-        let why = format!("{}, {name} has {cur}{cash}", parts.join("; "));
+        let why = format!("{}; {name} has {cur}{cash}", parts.join("; "));
         let name_t = base.clone();
         let w = g.game.g1822_move_wire(&m);
         let action = super::to_site(g, &w);
