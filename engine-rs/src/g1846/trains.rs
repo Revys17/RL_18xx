@@ -688,6 +688,9 @@ impl BaseGame {
         };
         self.g1846_spend(&EntityId::corporation(corp), price, &to)?;
         self.g1846_remove_train(&train.id);
+        if at == TrainAt::Upcoming {
+            self.g1846_restock_unlimited(&train);
+        }
         train.owner = EntityId::corporation(corp);
         let ci = self.g1846_ci(corp);
         self.corporations[ci].trains.push(train.clone());
@@ -696,6 +699,31 @@ impl BaseGame {
             self.g1846_step_pass(i);
         }
         Ok(())
+    }
+
+    /// Rules 6.84 (Caleb's decision, 2026-12-01): "The number of trains available for purchase in each game phase
+    /// is also limited, except for Phase IV trains, which are unlimited" (NOTE: "If Phase IV train certificates ever
+    /// do run out, use Phase I train certificates to represent the extra needed trains"). When a phase IV train (the
+    /// last train type, "6") leaves the depot's upcoming list and none is left there, another is added
+    /// (`<name>-<n>`, the next index). Ruby's depot has `num_trains('6')` = 9 and then none.
+    pub(crate) fn g1846_restock_unlimited(&mut self, bought: &Train) {
+        let defs = (self.fam46().trains)();
+        let Some(last) = defs.last() else { return };
+        let sym = train_sym(bought);
+        if sym != last.name || self.depot.trains.iter().any(|t| train_sym(t) == sym) {
+            return;
+        }
+        let n = self
+            .g1846_all_trains()
+            .iter()
+            .filter(|(_, t)| train_sym(t) == sym)
+            .filter_map(|(_, t)| t.id.rsplit_once('-').and_then(|(_, i)| i.parse::<u32>().ok()))
+            .max()
+            .map_or(0, |m| m + 1)
+            .max(bought.id.rsplit_once('-').and_then(|(_, i)| i.parse::<u32>().ok()).map_or(0, |i| i + 1));
+        let mut t = Train::new(last.name.to_string(), last.distance, last.price);
+        t.id = format!("{}-{n}", last.name);
+        self.depot.trains.push(t);
     }
 
     /// Game#buy_train(entity, train, :free) (a minor's train to its buyer).
@@ -738,6 +766,9 @@ impl BaseGame {
             return err("President may not sell shares while corporation can issues shares.");
         }
         let b = self.g1846_action_bundle_raw(corp, idx)?;
+        if self.g1846_receivership(corp) {
+            return err(Self::g1846_receivership_sale_words(corp));
+        }
         let is_current = false;
         if !is_current {
             self.or46m().last_share_sold_price = Some(self.g1846_bundle_price_per_share(&b));

@@ -168,6 +168,12 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
     if g.game.g1817.is_some() {
         return super::g1817::menu::menu(g, pid);
     }
+    if g.game.g1846.is_some() {
+        return super::g1846::menu::menu(g, pid);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::menu::menu(g, pid);
+    }
     if g.game.title == "1867" {
         return super::g1867::menu::menu(g, pid);
     }
@@ -1072,11 +1078,17 @@ pub(super) fn exchange_offers(g: &SiteGame, pid: u32) -> Vec<Value> {
 
 /// The lays the rules allow on a hex that the company can't pay for now, each greyed in the tile picker with the words
 /// why: [{tile, name, rotation, cost, terrain, combo, action: null, dear: {cost, cash, why, borders, terrain}}]. The
-/// 1822 family's (`g1822::menu::dear_tile_options`); the other titles none (their terrain-only `tileDear` stays the
-/// menu's).
+/// 1822 family's (`g1822::menu::dear_tile_options`) and 1846's (`g1846::menu::dear_tile_options`); the other titles none
+/// (their terrain-only `tileDear` stays the menu's).
 pub fn dear_tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Value {
     if g.game.g1822.is_some() {
         return super::g1822::menu::dear_tile_options(g, hex, via);
+    }
+    if g.game.g1846.is_some() {
+        return super::g1846::menu::dear_tile_options(g, hex, via);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::menu::dear_tile_options(g, hex, via);
     }
     json!([])
 }
@@ -1088,6 +1100,12 @@ pub fn tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Result<Va
     }
     if g.game.g1817.is_some() {
         return super::g1817::menu::tile_options(g, hex, via);
+    }
+    if g.game.g1846.is_some() {
+        return super::g1846::menu::tile_options(g, hex, via);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::menu::tile_options(g, hex, via);
     }
     if g.game.title == "1867" {
         return super::g1867::menu::tile_options(g, hex);
@@ -1148,6 +1166,12 @@ pub fn auto_route(g: &mut SiteGame) -> Value {
     if g.game.g1817.is_some() {
         return super::g1817::menu::auto_route(g);
     }
+    if g.game.g1846.is_some() {
+        return super::g1846::menu::auto_route(g);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::menu::auto_route(g);
+    }
     if g.game.title == "1867" {
         return super::g1867::menu::auto_route(g);
     }
@@ -1199,6 +1223,12 @@ pub fn legal_actions(g: &mut SiteGame) -> Value {
     }
     if g.game.g1817.is_some() {
         return super::g1817::menu::legal_actions(g);
+    }
+    if g.game.g1846.is_some() {
+        return super::g1846::menu::legal_actions(g);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::menu::legal_actions(g);
     }
     let pids = super::view::active_players(g);
     let mut out = Vec::new();

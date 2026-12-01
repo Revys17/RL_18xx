@@ -9,6 +9,8 @@ pub mod g1822pnw;
 pub mod g1822pnw_data;
 pub mod g1846;
 pub mod g1846_data;
+pub mod g1871;
+pub mod g1871_data;
 pub mod g1830;
 pub mod g1867;
 #[cfg(test)]
@@ -659,12 +661,13 @@ pub fn all_titles() -> &'static [&'static dyn GameTitle] {
 /// RULES titles: titles the engine plays and replays that are NOT in the RL
 /// registry `all_titles()` (no RL layout, encoder or vocabulary iterates
 /// them, so registering one leaves the training's per-title tables and pins
-/// untouched by construction). 1817 and 1846 (docs/RUST_PORT_1817_1871_1846.md:
-/// bots later, at Caleb's discretion). The site's trimmed wasm package
-/// (`site-titles`) has them too: the site layer offers 1817
-/// (docs/SITE_ENGINE_RS_1817.md); 1846's site layer is on its own branch.
+/// untouched by construction). 1817, 1846 and 1871
+/// (docs/RUST_PORT_1817_1871_1846.md: bots later, at Caleb's discretion). The
+/// site's trimmed wasm package (`site-titles`) has them too: the site layer
+/// offers 1817, 1846 and 1871 (docs/SITE_ENGINE_RS_1817.md,
+/// docs/SITE_ENGINE_RS_1846.md, docs/SITE_ENGINE_RS_1871.md).
 pub fn rules_titles() -> &'static [&'static dyn GameTitle] {
-    static TITLES: [&'static dyn GameTitle; 2] = [&g1817::G1817, &g1846::G1846];
+    static TITLES: [&'static dyn GameTitle; 3] = [&g1817::G1817, &g1846::G1846, &g1871::G1871];
     &TITLES
 }
 

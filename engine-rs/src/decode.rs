@@ -427,6 +427,16 @@ impl BaseGame {
             Action::Short { corporation_sym, .. } => {
                 m.insert("corporation".to_string(), json!(corporation_sym));
             }
+            // 1871's initial auction (no 1871 decode exists; serialized for
+            // completeness).
+            Action::Offer { company_sym, .. } => {
+                m.insert("company".to_string(), json!(company_sym));
+            }
+            // 1871's split and the Hunslet's train purchase (likewise).
+            Action::Split { corporation_sym, .. } => {
+                m.insert("corporation".to_string(), json!(corporation_sym));
+            }
+            Action::PurchaseTrain { .. } => {}
         }
         serde_json::Value::Object(m)
     }

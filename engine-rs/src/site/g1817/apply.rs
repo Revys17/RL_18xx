@@ -81,6 +81,11 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     let b = before(g);
     let log_before = g.site_log.then(|| super::log::before(g, a));
     let tr_before = (g.game.turn, g.game.r17().round_num);
+    // (the corporation a lay is made for, on the position before: a private that closes on use has no owner after)
+    let lay_corp = match &action {
+        Action::LayTile { entity_id, .. } => Some(g.operator_of(entity_id)),
+        _ => None,
+    };
     g.game.process_action_internal(&action)?;
     g.engine_count += 1;
     records(g, &b, a, &action);
@@ -116,7 +121,7 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     super::super::programs::observe(g, b.stock_turn.clone(), a, hist_player, won, advanced, false);
     match &action {
         Action::LayTile { hex_id, entity_id, .. } => {
-            let corp = g.operator_of(entity_id);
+            let corp = lay_corp.clone().unwrap_or_else(|| g.operator_of(entity_id));
             let (lt, lr) = tr_before;
             let list = g.laid_hexes.entry(corp).or_default();
             if list.last().is_none_or(|e| (e.0, e.1) != (lt, lr)) {

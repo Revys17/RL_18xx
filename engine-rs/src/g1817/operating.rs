@@ -140,7 +140,8 @@ impl BaseGame {
         for sym in order {
             let Some(i) = self.g1817_co_idx(&sym) else { continue };
             let c = &self.companies[i];
-            if c.closed || c.owner.is_none() || c.revenue <= 0 {
+            // (a bankrupt player's private in the open market pays nobody: rules 7.4)
+            if c.closed || c.owner.is_none() || c.owner.is_market() || c.revenue <= 0 {
                 continue;
             }
             let (owner, rev) = (c.owner.clone(), c.revenue);

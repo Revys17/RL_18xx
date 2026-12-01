@@ -220,7 +220,7 @@ pub fn dead_end(g: &mut SiteGame) -> Option<String> {
 /// per stop; G1822 adds the destination bonus "(£20)"; 1822CA its sawmill and grain / port bonuses).
 fn revenue_str(g: &SiteGame, corp: &str, hexes: &[String], dest_bonus: i32, sawmill: i32, grain: &str) -> String {
     let mut s = hexes.join("-");
-    let cur = if super::is_ca(&g.game) { "$" } else { "£" };
+    let cur = super::currency(&g.game);
     if dest_bonus > 0 {
         s.push_str(&format!(" ({cur}{dest_bonus})"));
     }
@@ -481,7 +481,7 @@ pub fn checked_run(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
         let total: i32 = routes.iter().map(|r| r.revenue.unwrap_or(0)).sum();
         refused(format!(
             "Only the best run can be posted for {corp} in this title on this site (the auto-router's, {}{total})",
-            if super::is_ca(&g.game) { "$" } else { "£" }
+            super::currency(&g.game)
         ))
     };
     let Ok(crate::actions::Action::RunRoutes { routes: posted_routes, .. }) = super::super::json::action_from_json(a) else {

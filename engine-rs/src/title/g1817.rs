@@ -93,7 +93,7 @@ impl GameTitle for G1817 {
         data::phases()
     }
     fn optional_rules(&self) -> &'static [&'static str] {
-        data::OPTIONAL_RULES
+        OPTIONAL_RULES
     }
     fn hex_definitions(&self) -> Vec<HexDef> {
         hex_definitions()
@@ -256,6 +256,11 @@ pub fn hex_definitions() -> Vec<HexDef> {
 // The family table (Ruby G1817::Game's `self.class::` constants)
 // ---------------------------------------------------------------------------
 
+/// The optional rules the engine plays: Ruby meta's OPTIONAL_RULES (`data::OPTIONAL_RULES`) and the engine's own,
+/// which Ruby doesn't have (Caleb's decision, 2026-12-01): `capped_private_bids`, the printed rule 4.2 as an option
+/// (no bid for a private above its face value; Ruby's no cap, the 18xx.games way, is the default).
+pub const OPTIONAL_RULES: &[&str] = &["short_squeeze", "five_shorts", "modern_trains", "volatility", "capped_private_bids"];
+
 pub static FAMILY: Family = Family {
     variant: Variant::G1817,
     title: TITLE,
@@ -264,7 +269,7 @@ pub static FAMILY: Family = Family {
     starting_cash: data::starting_cash,
     bank_unlimited: data::BANK_UNLIMITED,
     bank_cash: data::BANK_CASH,
-    optional_rules: data::OPTIONAL_RULES,
+    optional_rules: OPTIONAL_RULES,
 
     seed_money: data::SEED_MONEY,
     min_bid_increment: data::MIN_BID_INCREMENT,

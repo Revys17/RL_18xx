@@ -115,6 +115,11 @@ impl BaseGame {
                     }
                 }
                 Step::IssueShares => {
+                    // rules 6.2 (the default): only as step A, before the corporation's own lay, station, track
+                    // pass or run; `issue_until_dividends`: Ruby's timing, until Dividend
+                    if !self.g1846_issue_window_open() {
+                        continue;
+                    }
                     if acts.contains(&"sell_shares") {
                         for b in self.g1846_issuable_shares(&eid) {
                             out.push(self.g1846_share_move(&eid, &b, true));

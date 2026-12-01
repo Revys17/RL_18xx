@@ -315,7 +315,6 @@ impl BaseGame {
     fn g1817_gen_selection_auction(&self, ent: &Ent, out: &mut Vec<Move>) {
         let Ent::Player(pid) = *ent else { return };
         let actions = self.g1817_auction_actions(ent);
-        let cash = self.g1817_auction_max_bid(pid);
         let inc = self.fam17().min_bid_increment;
         let a = &self.r17().auction;
         let lots: Vec<String> = match a.auctioning_with_bids() {
@@ -325,6 +324,7 @@ impl BaseGame {
         if actions.contains(&"bid") {
             for c in lots {
                 let min = self.g1817_auction_min_bid(&c);
+                let cash = self.g1817_auction_max_bid(pid, &c);
                 if let Some((lo, hi)) = grid(min, cash, min, inc) {
                     out.push(Move {
                         action: Action::Bid { entity_id: pid.to_string(), company_sym: c, price: lo },

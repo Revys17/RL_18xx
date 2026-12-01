@@ -181,6 +181,12 @@ pub fn key(g: &mut SiteGame, last: Option<&Value>) -> Value {
     if g.game.g1817.is_some() {
         return super::g1817::key::key(g, last);
     }
+    if g.game.g1846.is_some() {
+        return super::g1846::key::key(g, last);
+    }
+    if g.game.g1871.is_some() {
+        return super::g1871::key::key(g, last);
+    }
     if g.game.g1822.is_some() {
         return super::g1822::key::key(g, last);
     }

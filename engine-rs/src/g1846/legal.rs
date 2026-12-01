@@ -32,11 +32,17 @@
 //! or any stock-round move — after which the engine records a Ruby dead end
 //! (it goes on by the printed rules where Ruby's game stops: the stock
 //! round's close cell, the operating round's stale memoized step or closed
-//! last operator, the emergency sale's `must_spend`), an emergency sale
-//! after which Ruby leaves the corporation no way on, and a player's sale of
-//! a receivership corporation's shares (G1846#sellable_bundles lists none)
-//! are offered only where no other move is left. Replay takes every such
-//! move Ruby takes.
+//! last operator, the emergency sale's `must_spend`) and an emergency sale
+//! after which Ruby leaves the corporation no way on are offered only where
+//! no other move is left. Replay takes every such move Ruby takes. A
+//! player's sale of a receivership corporation's shares, which Ruby's menu
+//! leaves out and its processing takes, is refused by the engine (rules
+//! 7.13; Caleb's decision, 2026-12-01).
+//!
+//! **Rules 6.2** (Caleb's decision, 2026-12-01): a corporation's issue or
+//! redemption is offered only as step A of its turn, before its own lay,
+//! station, track-step pass or run (`issue_until_dividends`: Ruby's timing,
+//! until Dividend). Replay takes a recorded later one, as Ruby did.
 //!
 //! **The cross-player policy** (`GameTitle::generator_cross_player`,
 //! RESTRICTED by default, `policy="rules"` for Ruby's set) is taken and kept
@@ -158,11 +164,36 @@ impl BaseGame {
 
     /// The legal moves under `policy` (see the module docs).
     pub fn g1846_legal_moves_with(&mut self, policy: CrossPlayerPolicy) -> Vec<Move> {
-        if self.finished || self.g1846.is_none() {
-            return Vec::new();
+        let (out, held_back) = self.g1846_legal_moves_split(policy);
+        if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.g1846.is_some() && self.r46().kind == RoundKind::Operating {
+            // the cross-player fallback (g1822's and g1867's CROSS_FALLBACK):
+            // where the policy leaves nothing, the moves it dropped (a train
+            // from another player's corporation, another player's private or
+            // minor) are the corporation's only way on — e.g. after a
+            // president's emergency sale the depot's variants can fall below
+            // `must_spend` while the other corporations' trains stay buyable
+            return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
         }
-        let Some(bi) = self.g1846_active_step() else { return Vec::new() };
-        let Some(ent) = self.g1846_step_current_entity(bi) else { return Vec::new() };
+        if out.is_empty() {
+            // (only the held-back moves are left: moves into a Ruby dead end,
+            // where the engine goes on by the printed rules)
+            return held_back;
+        }
+        out
+    }
+
+    /// The generator's moves under `policy` before its two fallbacks: (the
+    /// moves offered, the held-back moves). `g1846_legal_moves_with` offers
+    /// the first list, else (the operating round, a policy other than
+    /// RULES) Ruby's set, else the second list. The site layer reads both
+    /// lists (its menus have no cross-player fallback, and a posted
+    /// held-back move is one the printed rules allow).
+    pub(crate) fn g1846_legal_moves_split(&mut self, policy: CrossPlayerPolicy) -> (Vec<Move>, Vec<Move>) {
+        if self.finished || self.g1846.is_none() {
+            return (Vec::new(), Vec::new());
+        }
+        let Some(bi) = self.g1846_active_step() else { return (Vec::new(), Vec::new()) };
+        let Some(ent) = self.g1846_step_current_entity(bi) else { return (Vec::new(), Vec::new()) };
         let mut cands: Vec<Move> = Vec::new();
         match self.r46().steps[bi] {
             Step::DraftDistribution => self.g1846_gen_draft(&ent, &mut cands),
@@ -204,28 +235,12 @@ impl BaseGame {
                 out.push(m);
             }
         }
-        if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
-            // the cross-player fallback (g1822's and g1867's CROSS_FALLBACK):
-            // where the policy leaves nothing, the moves it dropped (a train
-            // from another player's corporation, another player's private or
-            // minor) are the corporation's only way on — e.g. after a
-            // president's emergency sale the depot's variants can fall below
-            // `must_spend` while the other corporations' trains stay buyable
-            return self.g1846_legal_moves_with(CrossPlayerPolicy::RULES);
-        }
-        if out.is_empty() {
-            // (only the held-back moves are left: sales off Ruby's menu, or
-            // moves into a Ruby dead end, where the engine goes on by the
-            // printed rules)
-            out = held_back;
-        }
-        out
+        (out, held_back)
     }
 
     /// Whether the move applies (a ranged move at both ends: `None` if
-    /// not), and whether the generator holds it back: a sale off Ruby's menu
-    /// ([`Self::g1846_sale_off_rubys_menu`]) or into a Ruby dead end
-    /// ([`Self::g1846_sale_dead_ends`]), or another stock-round move after
+    /// not), and whether the generator holds it back: a sale into a Ruby
+    /// dead end ([`Self::g1846_sale_dead_ends`]), or another stock-round move after
     /// which the engine records a Ruby dead end (a buy of a share of a
     /// corporation a bankruptcy left on the close cell: Ruby closes it at the
     /// stock round's next action, whatever it is, and a buy leaves Ruby's
@@ -243,7 +258,7 @@ impl BaseGame {
                 return None;
             }
             if matches!(e.action, Action::SellShares { .. }) {
-                if self.g1846_sale_off_rubys_menu(e) || self.g1846_sale_dead_ends(&g, memo) {
+                if self.g1846_sale_dead_ends(&g, memo) {
                     held = true;
                 }
             } else if self.r46().kind == RoundKind::Stock && g.g46().ruby_dead_ends > self.g46().ruby_dead_ends {
@@ -253,20 +268,8 @@ impl BaseGame {
         Some(held)
     }
 
-    /// A player's sale of a receivership corporation's shares. Ruby's
-    /// `process_sell_shares` takes it (the stock round's `can_sell?`, the
-    /// emergency's), but G1846#sellable_bundles lists none of them — Ruby's
-    /// menu, and the liquidity its emergency counts (`can_go_bankrupt?`,
-    /// the bankruptcy's sales) — so the generator, like Ruby's menu, offers
-    /// one only where no other move is left (a player who must sell and
-    /// holds nothing else). Replay takes it.
-    fn g1846_sale_off_rubys_menu(&self, m: &Move) -> bool {
-        let Action::SellShares { entity_id, corporation_sym, .. } = &m.action else { return false };
-        matches!(self.g1846_entity(entity_id), Ent::Player(_)) && self.g1846_receivership(corporation_sym)
-    }
-
     /// Whether the generator holds the move back (it applies and is a sale
-    /// off Ruby's menu or into a Ruby dead end, or another stock-round move
+    /// into a Ruby dead end, or another stock-round move
     /// into a Ruby dead end): offered only where no other move is left.
     #[cfg(test)]
     pub(crate) fn g1846_held_back(&self, m: &Move) -> bool {
@@ -320,7 +323,51 @@ impl BaseGame {
         if g.or46().st_company.as_deref() != Some(entity_id.as_str()) {
             return true;
         }
-        !g.g1846_legal_moves_with(policy).is_empty()
+        g.g1846_has_legal_move(policy)
+    }
+
+    /// Whether `g1846_legal_moves_with(policy)` would offer anything: the
+    /// same candidates, checks and fallback, stopping at the first move that
+    /// passes (a pair's pass usually). `g1846_pair_completes` asks this of
+    /// every first lay of a pair; building the whole list there made a
+    /// corporation holding several pair companies (Michigan Central, Ohio &
+    /// Indiana, Little Miami) cost minutes a position (the scrape's 258074
+    /// @120). The answer is the list's emptiness exactly: a move offered
+    /// under the policy, held back or not, makes the list non-empty (held
+    /// moves are offered when nothing else is; in the operating round a
+    /// policy other than RULES falls back to Ruby's set, whose candidates
+    /// include the policy's).
+    pub(crate) fn g1846_has_legal_move(&mut self, policy: CrossPlayerPolicy) -> bool {
+        if self.finished || self.g1846.is_none() {
+            return false;
+        }
+        let Some(bi) = self.g1846_active_step() else { return false };
+        let Some(ent) = self.g1846_step_current_entity(bi) else { return false };
+        let mut cands: Vec<Move> = Vec::new();
+        match self.r46().steps[bi] {
+            Step::DraftDistribution => self.g1846_gen_draft(&ent, &mut cands),
+            Step::BuySellParShares => self.g1846_gen_bsps(&ent, &mut cands),
+            Step::DiscardTrain | Step::Assign if self.r46().kind != RoundKind::Operating => {}
+            _ => {
+                let (t, r, g) = (self.g46().rb_tokens.snapshot(), self.g46().rb_routes.snapshot(), self.g46().rb_graphs.snapshot());
+                let memo = self.r46().memo.clone();
+                self.g1846_gen_or(bi, &ent, policy, &mut cands);
+                self.g46().rb_tokens.restore(t);
+                self.g46().rb_routes.restore(r);
+                self.g46().rb_graphs.restore(g);
+                self.r46m().memo = memo;
+            }
+        }
+        let mut memo = HashMap::new();
+        for m in &cands {
+            if self.g1846_move_check(m, &mut memo).is_some() && self.g1846_pair_completes(m, policy) {
+                return true;
+            }
+        }
+        if policy != CrossPlayerPolicy::RULES && self.r46().kind == RoundKind::Operating {
+            return self.g1846_has_legal_move(CrossPlayerPolicy::RULES);
+        }
+        false
     }
 
     /// Apply a move (its raw `share_price` / `percent` set first, as the

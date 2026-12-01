@@ -75,6 +75,18 @@ def test_the_fixtures_reach_every_round_and_both_ends():
     assert {"final_phase", "bankrupt"} <= ends
 
 
+# Caleb's rules decisions (2026-12-01; docs/RUST_PORT_1817_1871_1846.md §11.48): where the printed rules differ from
+# Ruby, the engine follows them, so these walks are Ruby's only up to the first such rule: file -> the file action.
+# There (rules 7.4) a bankrupt player's private companies are placed in the open market, where Ruby leaves them with
+# the player (who is still paid their revenue), and its leftover shares raise no cash; and (rules 8) privates count
+# nothing in the final scores. After it the walk must still replay as Ruby's does (the same refusal, if any).
+RAW_1817 = {
+    "dnf_after_bankruptcies_5p.json": 51,
+    "ghost_trains_3p.json": 59,
+    "bankruptcy_chain_acquisition_10p.json": 204,
+}
+
+
 @pytest.mark.parametrize("entry", REG_GAMES, ids=[g["file"] for g in REG_GAMES])
 def test_regression_walk_matches_ruby(entry):
     from scripts.ruby_diff import diffs, rust_dump, split
@@ -87,9 +99,17 @@ def test_regression_walk_matches_ruby(entry):
     if rb_exc:
         ours = exc["exception"].split(" (entity")[0]
         assert ours == rb_exc["exception"].split(" at ")[0].replace("Buy Trains", "BuyTrain")
+    raw = RAW_1817.get(entry["file"])
     for fid, rb in rb_states.items():
         assert fid in states, f"the engine stopped before file action {fid}"
+        if raw is not None and fid >= raw:
+            if fid == raw:
+                d = diffs(states[fid], rb, "1817")
+                assert d and all(x.startswith("companies ") for x in d) and "'market'" in d[0], d
+            continue
         assert diffs(states[fid], rb, "1817") == [], f"file action {fid}"
+    if raw is not None:
+        return
     if rb_final and not rb_exc:
         assert final["result"] == {str(k): v for k, v in rb_final["result"].items()}
         import engine_rs

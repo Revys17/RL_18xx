@@ -214,6 +214,11 @@ pub fn action_from_json(a: &Value) -> Result<Action, GameError> {
         "take_loan" => Action::TakeLoan { entity_id, loan: opt_i(a, "loan")?.map(|l| l as u32) },
         "payoff_loan" => Action::PayoffLoan { entity_id, loan: opt_i(a, "loan")?.map(|l| l as u32) },
         "short" => Action::Short { entity_id, corporation_sym: s(a, "corporation")? },
+        // 1871's (docs/SITE_ENGINE_RS_1871.md), as `Action::from_py_dict` reads them: the auction's offer, the stock
+        // round's split, the Hunslet's train
+        "offer" => Action::Offer { entity_id, company_sym: s(a, "company")? },
+        "split" => Action::Split { entity_id, corporation_sym: s(a, "corporation")? },
+        "purchase_train" => Action::PurchaseTrain { entity_id },
         other => return Err(GameError::new(format!("unsupported action type: {other}"))),
     })
 }

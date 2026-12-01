@@ -14,18 +14,18 @@
 //! back. At the round's end a sold-out corporation moves right and one with
 //! shares in the pool moves left once (POOL_SHARE_DROP :down_block).
 //!
-//! **R17, the receivership certificate buy** (G1846's override, kept as
-//! Ruby has it): a receivership corporation's president's certificate in
-//! the pool can be bought only by a player already holding a share, and is
-//! bought as a 10% bundle — priced as one share, counted against the cap at
-//! its 20%. `SharePool#transfer_shares` then moves `share_holders` by 10%
-//! while the 20% certificate moves, and the presidency swap that follows
-//! takes the new president's first two certificates to the pool: with one
-//! share held before, the buyer ends with the president's certificate
-//! alone and the hash agrees (+10%); with two or more, the buyer's hash
-//! entry is 10% above the certificates held. The engine reproduces the
-//! certificates and the hash both, and every later read of the hash
-//! (presidency, `sold_out?`, the pool count) reads it as Ruby does.
+//! **R17, the receivership certificate buy** (rules 7.13 NOTE, the
+//! "virtual 10%"; Caleb's decision, 2026-12-01): a receivership
+//! corporation's president's certificate in the pool can be bought only by
+//! a player already holding a share (Ruby's G1846 `can_buy?`: priced as one
+//! share, counted against the cap and the certificate limit at its 20%, as
+//! Ruby does), and the buyer swaps one of their 10% certificates into the
+//! pool for it: +10% net, and the certificates and `share_holders` agree
+//! ([`BaseGame::g1846_virtual_10_buy`]). Ruby moves the hash by 10% while
+//! the 20% certificate moves, and its presidency swap takes the new
+//! president's first two certificates to the pool: with one share held
+//! the outcome is the same; with two or more, Ruby's buyer keeps one
+//! certificate fewer and a hash 10% above the certificates held.
 //!
 //! The operating round that follows starts as Ruby's does: the privates
 //! pay their owners (`payout_companies`), the operating order is the
@@ -133,11 +133,21 @@ impl BaseGame {
         // = !bought?; fit_in_bank? (the pool's certificates + the bundle
         // within MARKET_SHARE_LIMIT); can_dump?
         let pool_pct = self.g1846_percent_of(&EntityId::market(), &b.corp);
+        // (Ruby's `can_sell?` takes a receivership corporation's bundle, so its `actions` list a sale: kept, the
+        // key's `actions` are Ruby's; the sale itself is refused by rules 7.13 in `g1846_sr_sell`)
         timing
             && self.g1846_sold_flag(pid, &b.corp) != Some(Sold::Now)
             && !self.g1846_bought()
             && b.percent + pool_pct <= self.fam46().market_share_limit
             && self.g1846_can_dump(&me, b)
+    }
+
+    /// The refusal of a player's sale of a receivership corporation's shares (rules 7.13).
+    pub(crate) fn g1846_receivership_sale_words(corp: &str) -> String {
+        format!(
+            "A player may not sell shares of {corp}: it is in receivership (1846 rules 7.13: while a corporation's \
+             President certificate is in the Stock Market, no player may sell its stock)"
+        )
     }
 
     pub(crate) fn g1846_can_sell_any_bundles(&self, pid: u32, corp: &str) -> bool {
@@ -367,6 +377,14 @@ impl BaseGame {
         }
         if self.g1846_receivership(&b.corp) && self.g1846_bundle_presidents_share(&b).is_some() {
             b.percent = 10;
+            // rules 7.13 NOTE: the virtual 10% (Ruby's checks, the printed swap)
+            if !self.g1846_can_buy(pid, &b) {
+                return err(format!("Cannot buy a share of {}", b.corp));
+            }
+            *self.sr46m().players_bought.entry(pid).or_default().entry(b.corp.clone()).or_default() += b.percent;
+            self.g1846_virtual_10_buy(pid, &b)?;
+            self.g1846_track_action(pid, Cur::BuyShares);
+            return Ok(());
         }
         *self.sr46m().players_bought.entry(pid).or_default().entry(b.corp.clone()).or_default() += b.percent;
         if self.g1846_bundle_owner(&b).is_corporation() {
@@ -391,8 +409,12 @@ impl BaseGame {
         Ok(())
     }
 
-    /// Engine BuySellParShares#process_sell_shares.
+    /// Engine BuySellParShares#process_sell_shares, and rules 7.13: no player may sell shares of a corporation in
+    /// receivership (Ruby's menu leaves them out, its processing takes them).
     fn g1846_sr_sell(&mut self, pid: u32, b: &Bundle) -> Result<(), GameError> {
+        if self.g1846_receivership(&b.corp) {
+            return err(Self::g1846_receivership_sale_words(&b.corp));
+        }
         if !self.g1846_can_sell(pid, b) {
             return err(format!("Cannot sell shares of {}", b.corp));
         }
@@ -620,7 +642,8 @@ impl BaseGame {
                 let c = &self.companies[i];
                 (c.owner.clone(), c.revenue, c.closed)
             };
-            if closed || owner.is_none() || revenue <= 0 {
+            // (a bankrupt player's private, the bank's: inert, it pays nothing)
+            if closed || owner.is_none() || owner == EntityId::bank() || revenue <= 0 {
                 continue;
             }
             let _ = self.g1846_spend(&EntityId::bank(), revenue, &owner);

@@ -26,8 +26,12 @@ pub fn version() -> Value {
     // step 3a (docs/SITE_ENGINE_RS_STEP3.md §10, K1'): `act` makes the programs' auto actions and accepts any valid
     // run; the CLI has `move`, `start`, `view` (K3')
     features.extend(["programs", "route_check", "authority"]);
+    // the optional rules engine-rs offers where Ruby's meta has none (1871's printed-rules switches: the lobby's list,
+    // docs/SITE_ENGINE_RS_1871.md §4.1)
+    let rule_options = json!({crate::title::g1871_data::TITLE: super::g1871::rule_options()});
     json!({"engine": "engine-rs", "commit": super::COMMIT, "api": super::API_VERSION, "key": super::KEY_VERSION,
-           "titles": super::TITLES, "features": features})
+           "titles": super::TITLES, "features": features, "ruleOptions": rule_options,
+           "playerRanges": {crate::title::g1871_data::TITLE: [super::g1871::PLAYERS.0, super::g1871::PLAYERS.1]}})
 }
 
 pub fn fail(code: i32, msg: impl Into<String>) -> (i32, Value) {

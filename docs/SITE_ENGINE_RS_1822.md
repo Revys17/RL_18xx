@@ -841,3 +841,127 @@ three); wasm32 `--features wasm,site-titles` and `--features wasm` clean; defaul
 
 After the words (091f95e, src/site only): `--features site` again 401 passed, 0 failed, 14 ignored; wasm32 checks and
 default `cargo check` clean; `--features python` doesn't build `src/site`'s menus (`#[cfg(feature = "site")]`).
+
+### 8.12 Game 41, P2 (2026-12-01, branch `site/fix-1822-borders` a033a24): a private's lay is `extra` only when it is one more
+
+**The report** (Caleb, production game 41 @1094, minor 23 with P2-MtonR): "I'm trying to use P2 in 23 to remove a town
+and it won't let me". **What it was**: not a rules bug and not an engine gap. Ruby (`G1822::Step::SpecialTrack`, P2
+usable once the acquisition step is passed) and engine-rs both offer P2 the same 34 lays on 8 hexes (E40 G32 G34 G42
+I40 K36 M36 O42; O42: #82@2, #83@5); right after the acquisition (@1091) neither does. The page hid them behind a chip
+that had to be clicked before a hex was picked (living-board `fix-p2`). One engine fact was wrong: the menu's
+`abilities` said `extra: true` for every private's lay, so the page called P2's lay "one more, beside 23's own". Ruby
+lays a private's tile as one more only for `company_ability_extra_track?` (1822's P12 L&SR; 1822CA's
+`COMPANIES_EXTRA_TRACK_LAYS`); any other goes through `lay_tile_action` and is the company's lay this turn (Ruby after
+P2's #82 on O42: "23 skips lay track").
+
+**What changed (src/site only)**: `src/site/g1822/menu.rs` `menu`, the track facts: `extra` =
+`g1822_company_ability_extra_track(company)` (the rules' own predicate, read only). The offers, `tile_options`, `act` /
+`move` and the key are unchanged.
+
+**Checked**: game 41 (1,140 actions) on the new package against b76bdd0: every step's snapshot and log, the key and the
+legal actions equal; the menu equal but `extra` (P2's now false); @1094 P2's lays equal Ruby's (34 / 34, legal actions
+and `tileOptions(hex, "P2")` alike). `authority_replay.rb --files` on game 41 with the new binary and production's:
+1,140 / 1,140 accepted, every field of the report equal; on the 1822 / 1822CA fixtures and dev games 1305-1312 (18
+games, 18,699 accepted) every report equal to the earlier runs on production's engine. **Gate** (a033a24): `--features
+site` 401 passed, 0 failed, 14 ignored; `--features python` 336 passed, 0 failed, 11 ignored; every neutrality pin ok
+and unchanged (1830, 1867, 1822 walks and their determinism tests; 1817's and 1846's); wasm32 `--features
+wasm,site-titles` and `--features wasm` clean; default `cargo check` clean. Landed through `site/fix-p2` eefc4d8
+(site/engine-rs-1846 71bd2e6 with a033a24 merged, so the server's pin keeps 1846): `--features site` 417 passed, 0
+failed, 14 ignored, every pin ok. **Gap (not fixed)**: `src/site/g1822/log.rs` names a private's lay by
+`g.operator_of(company)` *after* the action, so a private that closes on use (P2) logs "P2 (P2) lays tile #82 ..." where
+Ruby says "23 (P2) lays tile #82 ..." (and a terrain cost would be left out of "spends"): the operator should come
+from the position before (`b.game`'s company owner).
+
+### 8.13 Polish round 1 (2026-12-01, branch `site/site-polish-1` from `site/fix-p2` 84dab36): the key's stations, a private's log lines, the dear lays' action, the money by title, each company's revenue
+
+Five `src/site` follow-ups from game 41 and the training session's review of b76bdd0 (§8.11-§8.12). No rule, offer,
+`act` / `move` or menu changes; nothing outside `src/site`; the client's part is living-board `site-polish-1`.
+
+| # | Commit | Files | What |
+|---|---|---|---|
+| 1 | 4ccc973 | `g1822/stations.rs` (new), `key.rs`, `apply.rs`, `mod.rs`, `tests.rs` | the key's `corps.<sym>.tokens` by each station's recorded city |
+| 2 | 8b7c46e, 618c7b5 | `g1822/log.rs`, `log.rs`, `game.rs`, `g1822` / `g1846` / `g1817` / shared `apply` | a lay's and a private's station's corporation from the position before; a station's line names the private and the hex |
+| 3 | 0c973b6 | `g1822/menu.rs`, `g1846/menu.rs` | `dear_lays` without the `action` nobody read |
+| 4 | fd9acd9 | `g1822/mod.rs`, `menu.rs`, `view.rs`, `log.rs`, `act.rs`, `tests.rs` | the family's money and a costed border's name by the title and the border's type |
+| 5 | daa902d | `g1822/view.rs`, `tests.rs` | each snapshot company's `revenue` (Ruby's `company.revenue`) |
+
+**1. The stations' cities.** The key named each used token's city by a guess from its hex (engine-rs's `Token` keeps
+only `city_hex_id`): "the next city of its hex holding one of its tokens". Two stations of one company on one hex --
+London M38 after a London minor's `replace` acquisition (`acquire_entity_minor`: the minor's token becomes the major's
+last used one) -- were swapped: production game 41 from 1030, Ruby `[M38-5, P43-0, P41-0, O40-0, M38-4]`, the key
+`[M38-4, ..., M38-5]` (470 Ruby-check rows). `src/site/g1822/stations.rs` records each station's city around every
+engine action (`SiteGame::apply_engine`), as 1867's `TokenCities` do: a station still standing keeps its city (through
+a tile laid on its hex: the engine's own `g1822_city_map`, Ruby's `Hex#city_map_for`, by which the engine moved it); a
+station newly placed takes the city of its hex that newly holds one of the company's tokens; a token list rebuilt (the
+`replace` path: the used tokens in their order, the new one, the unused by price) or grown or shrunk is followed by the
+used tokens in their order, hex by hex. `key.rs` `token_places` renders from the records (the old guess only for a token
+without one: the opening position). Test `every_station_has_its_recorded_city` (every fixture position: each used token
+has a recorded city that holds it).
+
+**2. A private's lines.** `g1822/log.rs` named a private's lay by `g.operator_of(company)` after the action, so a private
+that closes on use logged "P2 (P2) lays tile #82 with rotation 2 on O42 (Folkstone)" (game 41 @1321) where Ruby says
+"LNWR (P2) lays tile ...", and read the cost off P2. Every lay and station path checked:
+- `g1822/log.rs` LayTile and PlaceToken: the owner on `b.game` (`game::operator_in`);
+- `log.rs` (1830 / 1867) `lay_tile` / `place_token`: the same (no 1830 / 1867 private closes with a lay: no line moves);
+- the per-corporation laid hexes (Ruby's `OperatingInfo#laid_hexes`, the history's details) in the `g1822`, `g1846`,
+  `g1817` and shared `apply` paths: the operator read before the engine processes the lay (1822's P2 / P8 / P10 / P11 /
+  P12 / P21 and 1817's closing tile privates were recorded under the company's own symbol);
+- `g1817/log.rs` and `g1846/log.rs` already read the position before.
+The station line (618c7b5) had two more gaps of the same path: every 1822-family station read "CR places a token on
+__tile:619-0 for £100" (the action's city id), and a private's ability went unnamed ("P5 places a token on
+__tile:P43-0"). Now Ruby's `Tokener#place_token` words: "CR places a token on J29 (Derby) for £100", "SWR (P5) places a
+token on P43 (English Channel)", "GWR (P10) places a token on N16 (Winnipeg)" (the hex by `g1822_resolve_hex`).
+
+**3. `dear_lays` without the action.** Both families' `dear_lays` built each dear lay's `action` (`g18xx_move_wire` +
+`to_site`) at every Track position the menu is asked for; nothing read it (`tileDear` and `dearTileOptions` carry no
+action, the tests read the top-level hex / tile / rotation). Dropped. The menu's wasm latency at the slowest positions (the before run: every acting menu of 1822 33845 and
+game_end_stock_market, 1822CA_1 and game_end_stock_market, production's game 41 and the twelve 1846 fixtures timed once on
+eefc4d8's package: 1822 p50 1.5 / p99 94 / max 284 ms, game 41 @1480; 1822CA max 137 ms; 1846 max 237 ms, 3099 @387;
+then the ten slowest of each title timed on both packages in turn, best of 15, the shared cores at load ~70 from other
+sessions): 1822 mean 379.4 -> 379.1 ms (game 41 @1120 465 -> 455), 1822CA 211.1 -> 195.1, 1846 167.3 -> 163.9 --
+within the noise. Those menus are Track turns of 300-660 offered lays; a dear lay's `to_site` was a small part of
+`dear_lays` (the deep copy's generator and each lay applied on a copy are the rest). Every menu byte-identical at all
+75 of the slowest positions.
+
+**4. The money and the borders by title.** Every family word chose its money by `is_ca` and the dear lays named any
+non-CA water border an "estuary crossing" (the border's own type, `_ty`, ignored): 1822PNW / 1822MX would have said
+pounds and estuaries. `g1822/mod.rs` `currency(game)` is Ruby's `CURRENCY_FORMAT_STR` (1822 "£"; 1822CA, 1822PNW,
+1822MX "$"), used by the view's `currency` (the title pack's "£%s" / "$%s": the page's money, the river tooltips'
+included, which take their kind from the title: 1822 "Estuary crossing", the rest of the family "Water crossing", base
+titles such as 1867 and 1846 "Water border"), the log, the run strings, the best-run refusal and the dear words;
+`border_name(game, ty)`: 1822's water borders "estuary crossing" (the rulebook's "(each side pays, £80 in all)" kept),
+the family's other water borders "water crossing" ("(each side pays its own)", 1822CA's as before), another type "<ty>
+border". 1822 and 1822CA say exactly what they said. Test `money_and_border_words_by_title` (1822 / 1822CA / 1822PNW /
+1822MX built: "£" / "$" / "$" / "$"; the fixtures' dear words).
+
+**5. Each company's revenue.** The engine keeps Ruby's `company.revenue` as Ruby does (`G1822#set_private_revenues` at
+each payout: P15 / P20 £10 / £5 x the phase, P9 held by a company its phase's £20 / £40 / £60; `on_acquired_*`: 0 for
+`PRIVATE_REMOVE_REVENUE`, P9's at once; 1822CA's P8 / P9 / P7 alike); `g1822/view.rs` puts it on each snapshot company
+(`revenue`). A phase begun since the last payout shows at the next one, as Ruby shows it. Checked against Ruby's
+`company.revenue` after every action (the scratch stack's Ruby, rl18xx-next fd236a9): production game 41 (1,271
+positions, 52,954 values: P15 0 / 30 / 40 / 50, P9 10 / 40 / 60), 39 and 40, the eleven 1822 / 1822CA fixtures and dev
+games 1305-1312 -- every company equal at every position. Test `snapshot_says_each_company_revenue`. The page reads it
+(living-board `companyPay.ts`: the engine's revenue, "£10 × phase 4" from it; its own working-out only where the field
+is absent, Opal).
+
+**Checked.**
+- The wasm package against production's eefc4d8 (every step of 105 games, 65,203 steps: production's 36, the 1822 /
+  1822CA / 1846 / 1817 fixtures and generated games, :9301's 32 dev games of those titles, the site fixtures): every
+  snapshot equal but the new `companies[].revenue`; the log lines that changed are only these fixes: 152 stations (the
+  hex named), 33 private lays (the corporation named), 11 private stations ("(P5)", "(P10)"); the key equal but game
+  41's SECR tokens (from 1030, 407 positions); at the 75 slowest acting menus of 1822 / 1822CA / 1846, every menu equal.
+- `authority_replay.rb --files` in a scratch stack (`18xx-sp1check`, :9346, rl18xx-next fd236a9, its queue stopped),
+  each binary in turn (`ENGINE_RS_BIN`): production's 36 games (a fresh read-only export of :9292's bot API, mode 600,
+  deleted after): 24,299 moves, every one accepted on both; the only difference: game 41's 470 `key` rows
+  (`corps.SECR.tokens`) are 0 now -- its key equals Ruby's at every position, 1030-1499 included; 1830's 62 `run_format`
+  (old records' run strings) as before. The 1822 / 1822CA / 1846 / 1817 fixtures and generated games (32: 4 / 8 / 13 / 7; 23,408 moves, the fixtures' own
+refusals and format rows as before) and :9301's dev games of those titles (32: 1822 1292-1323's 13, 1822CA 1293 / 1294 / 1300,
+1846 1322 and 1328-1335, 1817 1302 and 1316-1321; 22,375 moves, every one accepted): every report equal between the two binaries, field by field.
+
+**Gate** (618c7b5; `taskset -c 24-31,56-63 nice -n 19`, no GPU): `--features site` **420 passed, 0 failed, 14 ignored**
+(§8.12's 417 + the three tests above); `--features python` (PYO3_PYTHON uv's cpython 3.11.15, a separate target dir)
+**336 passed, 0 failed, 11 ignored**; every neutrality pin ok and unchanged (1830, 1867, 1822 walks and their
+determinism tests; 1817's walks, full walks, legal-move walks and determinism; 1846's alike) and G1's
+`the_flat_walk_equals_the_reference_on_generated_1867_games`; wasm32 `--features wasm,site-titles` and `--features wasm`
+clean; default `cargo check` clean. Nothing outside `src/site` (and this doc): nothing new for the training session's
+shared code.

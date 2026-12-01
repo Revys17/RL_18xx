@@ -491,11 +491,16 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
         }
         m.insert("tileHexes".into(), json!(hexes));
         if !by_company.is_empty() {
+            // `extra`: the private's lay is one more beside the company's own (Ruby's company_ability_extra_track?: 1822's
+            // P12 L&SR, 1822CA's COMPANIES_EXTRA_TRACK_LAYS); any other private's lay is the company's lay this turn
+            // (G1822::Step::SpecialTrack#process_lay_tile's lay_tile_action: P2 MtonR "counts as the company's normal
+            // track laying step")
             let ab: Vec<Value> = by_company
                 .into_iter()
                 .map(|(co, hexes, combos)| {
+                    let extra = g.game.g1822_company_ability_extra_track(&co);
                     json!({"company": co, "name": company_name(g, &co), "owner": corp, "hexes": hexes, "teleport": false,
-                           "extra": true, "desc": "", "combos": combos})
+                           "extra": extra, "desc": "", "combos": combos})
                 })
                 .collect();
             m.insert("abilities".into(), json!(ab));
@@ -793,8 +798,8 @@ pub fn tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Result<Va
 }
 
 /// The lays the rules allow the operating company in its Track step but its treasury can't pay for now (Ruby offers
-/// them in its tile selector and refuses them when laid: "15 has 10 and cannot spend 40"): each with the hex, its
-/// action as the site would post it, the lay's cost and the words why. Found as the generator's own lays with the
+/// them in its tile selector and refuses them when laid: "15 has 10 and cannot spend 40"): each with the hex, the
+/// tile and rotation, the lay's cost and the words why (no action: the page can't post one). Found as the generator's own lays with the
 /// treasury made deep (`legal_moves` on a copy), less the lays offered now; the cost is the copy's spend on the lay,
 /// its parts the hex's terrain (`g1822_upgrade_cost`) and the water borders the new track leads up to (Ruby
 /// `G1822::Tracker#remove_border_calculate_cost!`: a border is paid when the laid tile's track points into it,
@@ -827,8 +832,8 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
     let nbrs = g.game.g1822_neighbors();
     // (the company as the page names it: "Minor 15", a major by its symbol)
     let name = if corp.chars().all(|ch| ch.is_ascii_digit()) { format!("Minor {corp}") } else { corp.clone() };
-    let ca = super::is_ca(&g.game);
-    let cur = if ca { "$" } else { "£" };
+    let cur = super::currency(&g.game);
+    let estuaries = g.game.fam().variant == crate::g1822::family::Variant::G1822;
     let mut out = Vec::new();
     for m in more {
         let Some((hex, tile, rotation)) = key(&m) else { continue };
@@ -853,18 +858,20 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
             sum += terrain;
         }
         let mut crossed = Vec::new();
-        for (edge, bcost, _ty) in g.game.g().borders.get(&hex).cloned().unwrap_or_default() {
+        for (edge, bcost, ty) in g.game.g().borders.get(&hex).cloned().unwrap_or_default() {
             let Some(&nb) = nbrs.get(&hi).and_then(|x| x.get(&edge)) else { continue };
             if !exits.contains(&edge) {
                 continue;
             }
             let nb_id = g.game.hexes[nb].id.clone();
             // (the rulebook's words: 1822's estuaries, "to place a track tile that has a track segment leading up to
-            // it costs £40 (thus to build an estuary crossing costs a total of £80)"; 1822CA's water crossings alike)
-            parts.push(if ca {
-                format!("Track leading up to the water crossing {hex}/{nb_id} costs {cur}{bcost} (each side pays its own)")
+            // it costs £40 (thus to build an estuary crossing costs a total of £80)"; the other titles' borders alike,
+            // named by their type, in the title's money)
+            let what = super::border_name(&g.game, &ty);
+            parts.push(if estuaries && ty == "water" {
+                format!("Track leading up to the {what} {hex}/{nb_id} costs {cur}{bcost} (each side pays, {cur}{} in all)", 2 * bcost)
             } else {
-                format!("Track leading up to the estuary crossing {hex}/{nb_id} costs {cur}{bcost} (each side pays, {cur}{} in all)", 2 * bcost)
+                format!("Track leading up to the {what} {hex}/{nb_id} costs {cur}{bcost} (each side pays its own)")
             });
             crossed.push(json!({"edge": edge, "hex": nb_id, "cost": bcost}));
             sum += bcost;
@@ -873,11 +880,8 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
             parts.push(format!("The lay costs {cur}{cost}"));
         }
         let why = format!("{}; {name} has {cur}{cash}", parts.join("; "));
-        let name_t = base.clone();
-        let w = g.game.g1822_move_wire(&m);
-        let action = super::to_site(g, &w);
-        out.push(json!({"hex": hex, "tile": tile, "name": name_t, "rotation": rotation, "cost": cost, "cash": cash,
-                        "terrain": terrain, "borders": crossed, "why": why, "action": action}));
+        out.push(json!({"hex": hex, "tile": tile, "name": base, "rotation": rotation, "cost": cost, "cash": cash,
+                        "terrain": terrain, "borders": crossed, "why": why}));
     }
     out
 }

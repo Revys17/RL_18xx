@@ -82,6 +82,17 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     let b = before(g);
     let log_before = g.site_log.then(|| super::log::before(g, a));
     let tr_before = (g.game.turn, g.game.rnd().round_num);
+    // (the stations' cities: the tile a lay replaces, for the engine's city map)
+    let laid_hex = match &action {
+        Action::LayTile { hex_id, .. } => g.game.g1822_resolve_hex(hex_id).ok(),
+        _ => None,
+    };
+    let stations_before = super::stations::before(&g.game, laid_hex.as_deref());
+    // (the corporation a lay is made for, on the position before: a private that closes on use, P2, has no owner after)
+    let lay_corp = match &action {
+        Action::LayTile { entity_id, .. } => Some(g.operator_of(entity_id)),
+        _ => None,
+    };
     g.game.gm().pending_combo = combo;
     g.game.gm().pending_share_price = sp;
     let r = g.game.process_action_internal(&action);
@@ -91,6 +102,7 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     }
     r?;
     g.engine_count += 1;
+    g.g1822.stations.update(&stations_before, &g.game);
     records(g, &b, a, &action);
     // the turn in progress (Ruby's round.current_actions), move by move, auto actions included
     let advanced = turn_key(g) != b.key;
@@ -114,7 +126,7 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     }
     match &action {
         Action::LayTile { hex_id, entity_id, .. } => {
-            let corp = g.operator_of(entity_id);
+            let corp = lay_corp.clone().unwrap_or_else(|| g.operator_of(entity_id));
             let (lt, lr) = tr_before;
             let list = g.laid_hexes.entry(corp).or_default();
             if list.last().is_none_or(|e| (e.0, e.1) != (lt, lr)) {

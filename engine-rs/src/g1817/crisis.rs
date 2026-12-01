@@ -13,9 +13,13 @@
 //! the debt is forgiven, the cert limit follows the players left.
 //!
 //! Ruby quirks kept: `process_bankrupt` does not check `can_go_bankrupt?`
-//! (a player may go bankrupt with shares to sell), and its transfer of the
-//! player's cash to the interest-defaulting corporation reads a step ivar
-//! nothing sets (a dead branch: never paid).
+//! (a recorded bankruptcy with shares to sell replays; the generator offers
+//! it only once no sale can cover the debt: rules 7.4, Caleb's decision,
+//! 2026-12-01), and its transfer of the player's cash to the
+//! interest-defaulting corporation reads a step ivar nothing sets (a dead
+//! branch: never paid). Rules 7.4 (the same decision): the player's
+//! leftover shares, short shares and privates are placed in the open market
+//! without raising cash for anyone.
 
 use crate::actions::{Action, GameError};
 use crate::entities::EntityId;
@@ -64,6 +68,30 @@ impl BaseGame {
         }
         let need = -self.g1817_player_cash(pid);
         self.g1817_emr_can_sell(pid, b, need, false)
+    }
+
+    /// Rules 7.4: whether the player's cash and every sale the crisis allows (each corporation's largest sellable
+    /// bundle at its price now: no shares of a corporation in either zone, none that moves a presidency) together
+    /// cover the debt -- then the player must sell and may not go bankrupt ("If the player has sold all the shares
+    /// possible, and still can't make payment, he is bankrupt").
+    pub(crate) fn g1817_crisis_sales_cover(&self, pid: u32) -> bool {
+        let me = EntityId::player(pid);
+        let mut money = self.g1817_player_cash(pid) as i64;
+        let corps: Vec<String> = self.corporations.iter().map(|c| c.sym.clone()).collect();
+        for corp in corps {
+            if self.g1817_in_zone(&corp) {
+                continue;
+            }
+            let best = self
+                .g1817_bundles_for_corporation(&me, &corp)
+                .into_iter()
+                .filter(|b| self.g1817_emr_can_sell(pid, b, i32::MAX, false))
+                .map(|b| self.g1817_bundle_price(&corp, b.percent))
+                .max()
+                .unwrap_or(0);
+            money += best as i64;
+        }
+        money >= 0
     }
 
     /// CashCrisis#process_sell_shares.
@@ -152,7 +180,10 @@ impl BaseGame {
             }
         }
         // everything left to the pool, no presidency change; the player's
-        // corporations liquidate and the pool presides
+        // corporations liquidate and the pool presides. Rules 7.4 (Caleb's
+        // decision, 2026-12-01): "Place all the player's stock shares, short
+        // shares, and private companies in the open market" -- placed, no
+        // cash raised for anyone (Ruby sells the long shares for cash)
         for corp in self.g1817_holdings_sorted(pid) {
             let shares = self.g1817_shares_of(&me, &corp);
             if shares.is_empty() {
@@ -160,7 +191,8 @@ impl BaseGame {
             }
             let percent: i32 = shares.iter().filter_map(|&i| self.g1817_share(&corp, i)).map(|s| s.percent).sum();
             let b = Bundle { corp: corp.clone(), shares, percent };
-            self.g1817_sell_shares_and_change_price(&b, false);
+            self.g1817_transfer_shares(&b, &EntityId::market(), None, false, false);
+            self.g1817_close_market_shorts();
             if self.g1817_corp_owner(&corp) != me {
                 continue;
             }
@@ -168,6 +200,15 @@ impl BaseGame {
             if let Some(c) = self.g17m().corps.get_mut(&corp) {
                 c.owner = EntityId::market();
             }
+        }
+        // the player's private companies into the open market (7.4): the
+        // market's, inert -- they pay nothing (Ruby leaves them with the
+        // bankrupt player, still paid each operating round) and count for
+        // nobody
+        let comps: Vec<usize> =
+            (0..self.companies.len()).filter(|&i| !self.companies[i].closed && self.companies[i].owner == me).collect();
+        for i in comps {
+            self.companies[i].owner = EntityId::market();
         }
         self.g1817_recalculate_order();
         // the debt forgiven, any cash to the bank

@@ -574,3 +574,124 @@ fn dear_lays_are_the_rules_lays_the_treasury_cant_pay() {
     assert!(positions > 100 && dear_n > 0, "{positions} positions, {dear_n} dear lays");
 }
 
+
+/// The stations' cities (`stations.rs`): at every position of every fixture each company's token in use has a recorded
+/// city on its hex, the city holds as many of the company's tokens as records name it, and the key's places are the
+/// records' (no guess left).
+#[test]
+fn every_station_has_its_recorded_city() {
+    let mut checked = 0usize;
+    for name in FIXTURES {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if g.process_next().is_none() {
+                continue;
+            }
+            let game = &g.game;
+            for c in &game.corporations {
+                let mut named: std::collections::BTreeMap<(String, usize), usize> = Default::default();
+                for (i, t) in c.tokens.iter().enumerate().filter(|(_, t)| t.used) {
+                    let ci = g.g1822.stations.city(&c.sym, i, &t.city_hex_id).unwrap_or_else(|| panic!("{name}: {} token {i} on {} has no city", c.sym, t.city_hex_id));
+                    *named.entry((t.city_hex_id.clone(), ci)).or_default() += 1;
+                    checked += 1;
+                }
+                for ((hex, ci), n) in named {
+                    let city = &game.hex_ref(&hex).unwrap().tile.cities[ci];
+                    let held = city.tokens.iter().flatten().chain(city.extra_tokens.iter()).filter(|t| t.corporation_id == c.sym).count();
+                    assert!(held >= n, "{name}: {} names {hex}-{ci} {n} times, it holds {held}", c.sym);
+                }
+            }
+        }
+    }
+    assert!(checked > 10_000, "{checked}");
+}
+
+/// The family's money and its costed borders' names come from the title (Ruby's CURRENCY_FORMAT_STR; the map's border
+/// type): 1822's estuaries in pounds, 1822CA's water crossings in dollars, and 1822PNW / 1822MX in dollars, should they
+/// ever be offered; the dear lays' words say them (1822 and 1822CA's fixtures, every Track position).
+#[test]
+fn money_and_border_words_by_title() {
+    let mk = |title: &str| {
+        let ids: Vec<u32> = (1001..1005).collect();
+        let names = ids.iter().map(|&i| (i, format!("P{i}"))).collect();
+        crate::game::BaseGame::build_seeded(title, ids, names, Vec::new(), Some(1))
+    };
+    for (title, cur, water) in [("1822", "£", "estuary crossing"), ("1822CA", "$", "water crossing"), ("1822PNW", "$", "water crossing"), ("1822MX", "$", "water crossing")] {
+        let g = mk(title);
+        assert_eq!(super::currency(&g), cur, "{title}");
+        assert_eq!(super::border_name(&g, "water"), water, "{title}");
+        assert_eq!(super::border_name(&g, "mountain"), "mountain border", "{title}");
+    }
+    let mut seen = BTreeSet::new();
+    for (name, cur, what) in [("1822_33845", "£", "estuary crossing"), ("1822CA_1", "$", "water crossing")] {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let ids: Vec<i64> = data["actions"].as_array().unwrap().iter().filter_map(|a| a["id"].as_i64()).collect();
+        for id in ids {
+            g.run_to(Some(id));
+            if g.done() || g.stopped.is_some() {
+                break;
+            }
+            for d in super::menu::dear_lays(&mut g) {
+                let why = d["why"].as_str().unwrap();
+                assert!(why.contains(&format!(" has {cur}")), "{name} @{id}: {why}");
+                if why.contains("crossing") {
+                    assert!(why.contains(what), "{name} @{id}: {why}");
+                    seen.insert(name);
+                }
+            }
+        }
+    }
+    assert!(seen.contains("1822_33845"), "no estuary words met: {seen:?}");
+}
+
+/// The snapshot's companies say what each pays now (Ruby's company.revenue): every 1822 fixture, at the start of each
+/// operating round (G1822#set_private_revenues has just run), a phase-revenue private a player holds (1822's P15 £10 /
+/// P20 £5, 1822CA's P8 $10 / P9 $5) says its rate x the phase number, and the double-cash private held by a company
+/// (1822's P9, 1822CA's P7) its phase's amount; every company's revenue is the engine's.
+#[test]
+fn snapshot_says_each_company_revenue() {
+    use crate::g1822::RoundKind;
+    let mut checked = 0;
+    for name in FIXTURES {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let ca = name.starts_with("1822CA");
+        let (p10, p5, dc) = if ca { ("P8", "P9", "P7") } else { ("P15", "P20", "P9") };
+        let mut was_or = false;
+        while !g.done() {
+            let Some(step) = g.process_next() else { continue };
+            let is_or = !g.game.finished && g.game.rnd().kind == RoundKind::Operating;
+            let snap = super::view::snapshot(&g, step.action_id);
+            let rev = |sym: &str| snap["companies"].as_array().unwrap().iter().find(|c| c["sym"] == sym).map(|c| (c["revenue"].as_i64().unwrap(), c["owner"].as_str().map(str::to_string)));
+            for c in snap["companies"].as_array().unwrap() {
+                let sym = c["sym"].as_str().unwrap();
+                let i = g.game.company_idx[sym];
+                assert_eq!(c["revenue"].as_i64(), Some(g.game.companies[i].revenue as i64), "{name} @{}: {sym}", step.action_id);
+            }
+            if is_or && !was_or {
+                let phase: i64 = g.game.phase.name.parse().unwrap_or(0);
+                for (sym, rate) in [(p10, 10), (p5, 5)] {
+                    if let Some((r, Some(owner))) = rev(sym) {
+                        if owner.starts_with("p:") {
+                            assert_eq!(r, rate * phase, "{name} @{}: {sym} in phase {phase}", step.action_id);
+                            checked += 1;
+                        }
+                    }
+                }
+                if let Some((r, Some(owner))) = rev(dc) {
+                    if owner.starts_with("c:") {
+                        assert_eq!(r, [0, 0, 0, 20, 20, 40, 40, 60][phase as usize] as i64, "{name} @{}: {dc} in phase {phase}", step.action_id);
+                        checked += 1;
+                    }
+                }
+            }
+            was_or = is_or;
+        }
+    }
+    assert!(checked > 20, "{checked}");
+}
