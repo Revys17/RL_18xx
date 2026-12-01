@@ -324,7 +324,11 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
     for ci in super::listed(game) {
         let c = &game.corporations[ci];
         let minor = super::is_minor(game, &c.sym);
-        let president = if minor && drafting(game) { None } else { super::corp_owner(game, &c.sym).map(|p| g.site_id(p)) };
+        // a minor a corporation bought (Ruby's BuyCompany: `@game.minors.delete(minor)`, its cash, train and station
+        // the buyer's) is gone from the game: closed here, with no president, as `g1846.minors` drops it
+        let gone = minor && !st.minors.iter().any(|m| m == &c.sym);
+        let president =
+            if minor && (drafting(game) || gone) { None } else { super::corp_owner(game, &c.sym).map(|p| g.site_id(p)) };
         if let Some(pid) = president {
             if let Some(pm) = players.iter_mut().find(|m| m["id"] == json!(pid)) {
                 pm.get_mut("president").unwrap().as_array_mut().unwrap().push(json!(c.sym));
@@ -349,7 +353,7 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
         cm.insert("ipoed".into(), json!(cs.ipoed || (minor && c.floated)));
         cm.insert("floated".into(), json!(c.floated));
         cm.insert("toFloat".into(), json!(if cs.ipoed || minor { 0 } else { 20 }));
-        cm.insert("closed".into(), json!(c.closed));
+        cm.insert("closed".into(), json!(c.closed || gone));
         cm.insert("ipoPct".into(), json!(if minor { 0 } else { treasury }));
         cm.insert("poolPct".into(), json!(pool));
         cm.insert("president".into(), json!(president));

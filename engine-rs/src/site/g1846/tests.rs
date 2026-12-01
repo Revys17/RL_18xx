@@ -393,3 +393,52 @@ fn the_bot_view_names_a_minor_other_as_ruby_does() {
     }
     assert!(types.contains("corporation") && types.contains("other") && !types.contains("minor"), "{types:?}");
 }
+
+/// A minor a corporation bought (Ruby's BuyCompany: `@game.minors.delete(minor)`, its cash, train and station the
+/// buyer's) is gone from the snapshot: `corps[]` has it closed with no president, its former owner's `president` list
+/// drops it, as `g1846.minors` does (10264: IC buys BIG4 at 179). At every fixture position after the draft, a minor
+/// open in `corps[]` is one `g1846.minors` lists, and a player's `president` list names only open corporations.
+#[test]
+fn a_bought_minor_is_closed_in_the_snapshot() {
+    let before = cut("10264.json", 179);
+    let snap = super::view::snapshot(&before, before.current_action_id);
+    let big4 = snap["corps"].as_array().unwrap().iter().find(|c| c["sym"] == "BIG4").unwrap().clone();
+    assert_eq!(big4["closed"], json!(false), "{big4}");
+    assert!(!big4["president"].is_null(), "{big4}");
+    let after = cut("10264.json", 180);
+    let snap = super::view::snapshot(&after, after.current_action_id);
+    let big4 = snap["corps"].as_array().unwrap().iter().find(|c| c["sym"] == "BIG4").unwrap().clone();
+    assert_eq!(big4["closed"], json!(true), "{big4}");
+    assert!(big4["president"].is_null(), "{big4}");
+    assert!(snap["g1846"]["minors"].get("BIG4").is_none(), "{}", snap["g1846"]["minors"]);
+    for p in snap["players"].as_array().unwrap() {
+        assert!(!p["president"].as_array().unwrap().contains(&json!("BIG4")), "{p}");
+    }
+    let mut positions = 0;
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if g.process_next().is_none() {
+                continue;
+            }
+            if super::view::drafting(&g.game) {
+                continue;
+            }
+            positions += 1;
+            let snap = super::view::snapshot(&g, g.current_action_id);
+            let minors = snap["g1846"]["minors"].as_object().cloned().unwrap_or_default();
+            let corps = snap["corps"].as_array().unwrap();
+            for c in corps.iter().filter(|c| c["type"] == "minor" && c["closed"] == json!(false)) {
+                assert!(minors.contains_key(c["sym"].as_str().unwrap()), "{name} @{}: {c}", g.current_action_id);
+            }
+            for p in snap["players"].as_array().unwrap() {
+                for s in p["president"].as_array().unwrap() {
+                    let c = corps.iter().find(|c| &c["sym"] == s).unwrap();
+                    assert_eq!(c["closed"], json!(false), "{name} @{}: {p}", g.current_action_id);
+                }
+            }
+        }
+    }
+    assert!(positions > 3000, "{positions}");
+}
