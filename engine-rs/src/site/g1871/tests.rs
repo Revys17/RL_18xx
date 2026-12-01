@@ -279,3 +279,43 @@ fn the_vernon_river_bridge_needs_consent_or_its_owner() {
     }
     assert!(seen > 0, "a consent position in the generated games");
 }
+
+/// A stored run's `revenue_str` is the site's Ruby's (Game::Base#revenue_str over `Route#visited_hexes`, rl18xx-next
+/// c57803b): the stops in the order the train reaches them, whatever order the route's `hexes` list them in. Found by
+/// rl18xx-next's Ruby check of a live re-post (a scrape game's runs: "F14-D14" and "V12-U13-T12" / "T12-V12" in Ruby,
+/// the hexes joined "D14-F14" and "V12-T12" before).
+#[test]
+fn a_stored_runs_revenue_str_follows_the_stops() {
+    use crate::actions::RouteData;
+    let route = |hexes: &[&str], conns: &[&[&str]]| RouteData {
+        train_name: "2H-0".into(),
+        hexes: hexes.iter().map(|h| h.to_string()).collect(),
+        revenue: Some(0),
+        connections: conns.iter().map(|c| c.iter().map(|h| h.to_string()).collect()).collect(),
+        nodes: Vec::new(),
+    };
+    assert_eq!(super::act::revenue_str_of(&route(&["D14", "F14"], &[&["F14", "E15", "D14"]])), "F14-D14");
+    assert_eq!(super::act::revenue_str_of(&route(&["V12", "T12"], &[&["T12", "T10", "U11", "V12"]])), "T12-V12");
+    assert_eq!(super::act::revenue_str_of(&route(&["V12", "U13", "T12"], &[&["U13", "V12"], &["T12", "U13"]])), "V12-U13-T12");
+    // every run the authority stores in the fixtures and generated games: its revenue_str is its stops in turn
+    let mut runs = 0;
+    for (name, data) in fixtures().into_iter().chain(generated()) {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if let Some((_, crate::g1871::Step::Route, crate::g1871::Ent::Corp(c))) = super::active(&g.game) {
+                if super::act::runs_now(&g, &c) {
+                    let a = super::act::router_action(&mut g, &c);
+                    for r in a["routes"].as_array().into_iter().flatten() {
+                        let rd: RouteData = serde_json::from_value(json!({"train_name": r["train"], "hexes": r["hexes"], "revenue": r["revenue"],
+                                                                          "connections": r["connections"]})).unwrap();
+                        assert_eq!(r["revenue_str"], json!(super::act::revenue_str_of(&rd)), "{name} @{}", g.current_action_id);
+                        runs += 1;
+                    }
+                }
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+    }
+    assert!(runs > 100, "{runs}");
+}

@@ -6,7 +6,8 @@
 //! choice, hex / tile / rotation, city, train and its seller, kind), a ranged move (a bid, another corporation's train,
 //! the Hunslet's sale, the split's money) by its range and step; stored as the generator's wire with the posted price
 //! (or amount). A run must be the router's (the same trains over the same stops), stored in a form Ruby rebuilds as
-//! the router's run with Ruby's `revenue_str` (Game::Base's: the route's hexes joined by "-").
+//! the router's run with the site's Ruby's `revenue_str` (Game::Base's over `Route#visited_hexes`, rl18xx-next
+//! c57803b: the stops' hexes in the order the train reaches them; `revenue_str_of`).
 
 use super::super::game::{refused, SiteGame};
 use crate::actions::{Action, RouteData};
@@ -297,6 +298,14 @@ pub fn router_run(g: &mut SiteGame, corp: &str) -> Vec<RouteData> {
     run
 }
 
+/// The site's Ruby's `revenue_str` of a route (G1871 keeps Game::Base's, which rl18xx-next's fork reads over
+/// `Route#visited_hexes` since c57803b: the stops' hexes in the order the train reaches them, the connections' nodes in
+/// turn), as the 1822 family's (`g1822::act::visited`). Not the route's `hexes` joined: a route stored with its hexes
+/// the other way round (["D14", "F14"] over the chain F14-E15-D14) reads "F14-D14" in Ruby.
+pub(crate) fn revenue_str_of(r: &RouteData) -> String {
+    super::super::g1822::act::visited(r).join("-")
+}
+
 /// The router's run for `corp` in the form `act` stores it: each route with Ruby's fields (`hexes`, `revenue`,
 /// `revenue_str`, `nodes`, `connections`), `extra_revenue` 0.
 pub fn router_action(g: &mut SiteGame, corp: &str) -> Value {
@@ -389,7 +398,7 @@ pub fn checked_run(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
     let rs: Vec<Value> = run
         .iter()
         .zip(prices.iter())
-        .map(|(r, p)| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "revenue": p, "revenue_str": r.hexes.join("-"), "nodes": r.nodes}))
+        .map(|(r, p)| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "revenue": p, "revenue_str": revenue_str_of(r), "nodes": r.nodes}))
         .collect();
     let mut out = Map::new();
     for k in ["type", "entity", "entity_type", "user", "created_at"] {
