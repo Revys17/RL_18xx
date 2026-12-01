@@ -840,8 +840,12 @@ impl BaseGame {
         if cash > 0 {
             self.g1846_spend(&EntityId::corporation(&minor), cash, &EntityId::corporation(&entity))?;
         }
-        if let Some(t) = self.corporations[mi].trains.first().cloned() {
+        if let Some(mut t) = self.corporations[mi].trains.first().cloned() {
             self.g46m().unbuyable_trains.retain(|x| x != &t.id);
+            // rules 6.93 (Caleb's decision, 2026-12-01): "An Independent Railroad's train cannot be run by its owning
+            // corporation in the round it is purchased" -- it counts as run this round (Ruby keeps the minor's own
+            // flag: a train the minor did not run could run again)
+            t.operated = true;
             self.g1846_buy_train_free(&entity, &t);
         }
         self.g1846_minor_token_to(&minor, &entity);

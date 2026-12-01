@@ -603,7 +603,7 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
                 let ran = ci.is_some_and(|ci| game.corporations[ci].trains.iter().any(|t| t.operated));
                 json!({"cash": cash, "train": "2", "trainRan": ran, "token": if has_token_there { Value::Null } else { json!(home) },
                        "words": format!("{} brings its ${cash}, its 2-train{} and {}", company_name(g, company_sym),
-                                        if ran { " (already run this round)" } else { "" },
+                                        if ran { " (already run this round)".to_string() } else { format!(" (it runs for {corp} from the next operating round: 1846 rules 6.93)") },
                                         if has_token_there { "no station (the corporation is there already: the minor's is removed)".to_string() } else { format!("its station on {home}") }),
                        "trainRoom": room,
                        "roomWords": if room { Value::Null } else { json!("No room for the minor's train: the purchase is refused (Cannot buy minor because train tight)") }})

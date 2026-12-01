@@ -313,3 +313,32 @@ fn rules_6_84_phase_iv_trains_are_unlimited() {
     assert_eq!(g.depot.trains.iter().filter(|t| t.name == "4").count(), fours - 1);
 }
 
+/// Rules 6.93: "An Independent Railroad's train cannot be run by its owning corporation in the round it is
+/// purchased."
+#[test]
+fn rules_6_93_a_bought_minors_train_does_not_run_that_round() {
+    let mut checked = 0usize;
+    for seed in 0..20u64 {
+        let mut found: Option<(BaseGame, Move)> = None;
+        walk(4, 6_930 + seed, &[], 800, 0.0, |g, moves| {
+            if found.is_some() {
+                return;
+            }
+            if let Some(m) = moves.iter().find(|m| matches!(&m.action, Action::BuyCompany { company_sym, .. } if g.g46().minors.iter().any(|x| x == company_sym))) {
+                found = Some((g.clone_for_search_without_log(), m.clone()));
+            }
+        });
+        let Some((mut g, m)) = found else { continue };
+        let Action::BuyCompany { entity_id: corp, company_sym: minor, .. } = m.action.clone() else { unreachable!() };
+        let Some(train) = g.corporations[g.g1846_ci(&minor)].trains.first().map(|t| t.id.clone()) else { continue };
+        g.g1846_apply_move(&m).unwrap();
+        assert!(g.corporations[g.g1846_ci(&corp)].trains.iter().any(|t| t.id == train));
+        assert!(!g.g1846_route_trains(&corp).iter().any(|t| t.id == train), "{minor}'s train runs for {corp} this round");
+        checked += 1;
+        if checked >= 3 {
+            break;
+        }
+    }
+    assert!(checked > 0, "no corporation bought a minor in the walks");
+}
+
