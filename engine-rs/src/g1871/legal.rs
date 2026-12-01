@@ -13,9 +13,10 @@
 //! whose president's certificate the player can pay, and for the Union Bank
 //! with its owner's help; `buy_shares` of a market share and of a treasury
 //! share of each ipoed company, for the player and for the Union Bank;
-//! the exchanges of MC / VR / SB / IB, a company's `buy_shares`; `pass`). No
-//! stock-round move has a free price. The split (`split`, `choose`) and the
-//! operating round are later stages.
+//! the exchanges of MC / VR / SB / IB, a company's `buy_shares`, which Ruby's
+//! Exchange step takes during the split too; `pass`). No stock-round move has
+//! a free price. The split (`split`, `choose`) and the operating round are in
+//! `legal_or.rs`.
 //!
 //! **Soundness**: each candidate is applied to a clone (with its extra fields,
 //! [`Pending`]) and offered only if the engine takes it without noting a Ruby
@@ -127,7 +128,12 @@ impl BaseGame {
         match self.r71().steps[bi] {
             Step::Auction => self.g1871_gen_auction(&ent, &mut cands),
             Step::BuySellParSplitShares => self.g1871_gen_stock(&ent, &mut cands),
-            Step::SplitCorporation => self.g1871_gen_split(&mut cands),
+            Step::SplitCorporation => {
+                self.g1871_gen_split(&mut cands);
+                // Ruby's Exchange step (not blocking, ahead of the split)
+                // still lists the splitting player's companies' exchanges
+                self.g1871_gen_exchanges(&mut cands);
+            }
             _ if self.r71().kind == RoundKind::Operating => self.g1871_gen_or(policy, &mut cands),
             _ => {}
         }
@@ -308,25 +314,41 @@ impl BaseGame {
                     }
                 }
             }
-            // the exchanges: the player's companies' buy_shares
-            for co in self.g71().player_companies.get(&pid).cloned().unwrap_or_default() {
-                if !self.g1871_can_exchange(&co) {
-                    continue;
-                }
-                for i in self.g1871_exchange_candidates(&co) {
-                    let pct = self.g71().shares.all[i].percent;
-                    let b = Bundle { corp: self.g71().shares.all[i].corp.clone(), shares: vec![i], percent: pct };
-                    let mut p = Pending::default();
-                    p.entity_type = Some("company".to_string());
-                    out.push(self.g1871_share_move(&co, &b, false, p));
-                }
-            }
         }
+        // the exchanges: the player's companies' buy_shares (Ruby's Exchange
+        // step lists them whatever BuySellParSplitShares lists, a must-sell
+        // turn too)
+        self.g1871_gen_exchanges(out);
         if actions.contains(&"split") {
             self.g1871_gen_splits(pid, out);
         }
         if actions.contains(&"pass") {
             out.push(Move::plain(Action::Pass { entity_id: me }));
+        }
+    }
+
+    /// G1871::Step::Exchange's moves (the stock round's first step, not
+    /// blocking, so Ruby's `actions_for(company)` lists them while the split
+    /// or BuySellParSplitShares blocks): `buy_shares` of each certificate the
+    /// round's player's MC / VR / SB / IB may take (`can_exchange?`:
+    /// `owning_player_sr_turn`).
+    fn g1871_gen_exchanges(&self, out: &mut Vec<Move>) {
+        let Some(Ent::Player(pid)) = self.g1871_round_entity() else { return };
+        let Some(ei) = self.r71().steps.iter().position(|s| *s == Step::Exchange) else { return };
+        if !self.g1871_step_active(ei) {
+            return;
+        }
+        for co in self.g71().player_companies.get(&pid).cloned().unwrap_or_default() {
+            if self.g1871_exchange_actions(&Ent::Company(co.clone())).is_empty() {
+                continue;
+            }
+            for i in self.g1871_exchange_candidates(&co) {
+                let pct = self.g71().shares.all[i].percent;
+                let b = Bundle { corp: self.g71().shares.all[i].corp.clone(), shares: vec![i], percent: pct };
+                let mut p = Pending::default();
+                p.entity_type = Some("company".to_string());
+                out.push(self.g1871_share_move(&co, &b, false, p));
+            }
         }
     }
 

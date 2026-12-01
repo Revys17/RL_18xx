@@ -369,8 +369,17 @@ fn over_the_cert_limit_only_sales() {
     g.g71m().cert_limit = Some(1);
     turn_of(&mut g, p);
     assert_eq!(g.g1871_bsps_actions(&Ent::Player(p)), vec!["sell_shares"]);
+    // the player's moves are sales; Ruby's Exchange step (not blocking) still
+    // lists the player's companies' exchanges
     let moves = g.g1871_legal_moves();
-    assert!(!moves.is_empty() && moves.iter().all(|m| m.action.action_type() == "sell_shares"));
+    assert!(moves.iter().any(|m| m.action.action_type() == "sell_shares"));
+    for m in &moves {
+        let exchange = m.action.action_type() == "buy_shares" && m.pending.entity_type.as_deref() == Some("company");
+        assert!(m.action.action_type() == "sell_shares" || exchange, "{:?}", m.action);
+        if exchange {
+            assert!(!g.g1871_exchange_actions(&Ent::Company(m.action.entity_id().to_string())).is_empty());
+        }
+    }
 }
 
 #[test]
