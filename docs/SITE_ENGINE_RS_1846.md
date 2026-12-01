@@ -1,6 +1,6 @@
 # The site on engine-rs: 1846 (package A, the engine site layer)
 
-Status: **package A built, 2026-11-30** (branch `site/engine-rs-1846`, RL_18xx worktree
+Status: **package A built, 2026-11-30; the verification's findings fixed, 2026-12-01 (§14)** (branch `site/engine-rs-1846`, RL_18xx worktree
 `.claude/worktrees/site-engine-1846`, from `site/engine-rs-1817` 669c551 with `port/g1846` efc59a2 merged; nothing
 pushed, nothing merged into master). Base 1846 joins 1830, 1867, 1822, 1822CA and 1817 on the site's Rust engine:
 human play only (no bot seat; `BOT_TITLES` unchanged), 3-5 players, `first_ed` or `second_ed_co` (not both). This is
@@ -344,7 +344,8 @@ The browser runs the engine in its worker. **Move timeout**: the default `ENGINE
    an assignment's "is unassigned from" line, the privates' revenue at the operating round's start; not yet compared
    with Opal (C's goldens).
 3. **The receivership run against Ruby's check**: `autos_differ` until B handles it (§6).
-4. **`tileDear`** (hexes whose lays the treasury can't pay) is not given; the generator leaves those lays out.
+4. ~~**`tileDear`** (hexes whose lays the treasury can't pay) is not given; the generator leaves those lays out.~~
+   Given since 52f962b (§14 V2): `tileDear`, `dearTileOptions`, as the 1822 family's.
 5. **Colours** (for C, living-board `src/titles/palette.ts`): Ruby's 1846 colours don't clash (CIE76 ΔE: C&O
    #ADD8E6 / BIG4 cyan 38.0, C&O / MS pink 38.0, PRR #FF0000 / GT #f58121 43.2; the rest ≥ 58), but four are pale
    against a light map or card (contrast vs white: ERIE #FFF500 1.15, BIG4 cyan 1.25, C&O 1.53, MS pink 1.54): their
@@ -448,3 +449,46 @@ cleanly; take this branch's comment, which names 1846).
 **For the training session**: B1-B3 (above), nothing outside `src/site`; package A's E1-E4 (§2) unchanged. Not seen
 in their checks but worth knowing: 1830's, 1867's, 1822's and 1817's shenanigan checks have no "made in this move" rule
 for a program an auto action made (B2 is 1846's).
+
+## 14. The verification's findings (2026-12-01): the fixes, and the branches lined up
+
+The verification (scratch `…/site1846/v`) integrated the three branches and checked them live; its findings for this
+branch, and what came of each. **No edit outside `src/site`** in this round (the merges aside, below), **no rules
+change in `src/g1846`**; the pins unchanged.
+
+| # | Commit | File | Function(s) | Edit |
+|---|---|---|---|---|
+| V1 | faa3275 | `engine-rs/src/site/g1846/view.rs`, `tests.rs` | `snapshot` (the corporations' list) | a minor a corporation bought (Ruby's BuyCompany: `@game.minors.delete(minor)`) stayed in `corps[]` open (`closed: false`, the player its president, $0) while `g1846.minors` dropped it (live games 15, 16, 18; C's 10264 @179). Now closed, no president, so its former owner's `president` list drops it too. Test `a_bought_minor_is_closed_in_the_snapshot` (10264 at 179 / 180; every fixture position after the draft, 3,000+) |
+| V2 | 52f962b, a8e8c53 | `engine-rs/src/site/g1846/menu.rs`, `src/site/menu.rs`, `tests.rs` | `dear_lays` (new), `dear_lays_besides`, `dear_operator`, `dear_tile_options` (new), `tile_color` (new), `operating_parts` (the menu's `tileDear`), `tile_options` (`color`); shared `menu::dear_tile_options` (1846's arm) | §9 4 closed: the lays the rules allow but the treasury can't pay for, as the 1822 family's (b759f9d): the operator's own TrackAndToken lays found on a copy with a deep treasury (the generator's candidates `g1846_gen_or`, each applied on a fresh deep copy: its cost) less those offered now; the menu's `tileDear` (a hex with no affordable lay, the cheapest lay's words: "B16: $60 to upgrade, MS has $40"), `WasmGame#dearTileOptions` (a ringed hex's dear rotations, greyed with the words, no action); only while Ruby's step offers the operator a lay at all (its track buying power at least $20, a minor's cash it may bring included; a
+track buying power under $20 has no tile selector in Ruby either); a8e8c53: a treasury under the $20 every lay costs
+(Ruby lets it lay because a minor's cash may come in) gives every hex the same words, "every lay costs at least $20, IC
+has $10", which the page says once. `tile_options` names each tile's colour (the shared shape). Tests `dear_lays_are_the_rules_lays_the_treasury_cant_pay` (every operating position of the 12 fixtures where the operator may lay: 1,715; 964 dear lays, each not offered, dearer than the treasury and refused when applied now with "cannot spend"; 189 `tileDear` hexes, never ringed; the picker's greyed options are dear lays; the offers unchanged), `tile_options_name_the_tiles_colour` |
+| (merge) | f0b7ae0, 0211f63 | | | `site/fix-1822-borders` (6148592, then b76bdd0) merged, so the pin the server takes carries both lines: the 1822 family's dear lays and their words (b759f9d, 091f95e: `src/site/g1822`, `src/site/menu.rs`, `src/site/wasm.rs`) and `origin/master` 84866b8's lineage (the advisor's analysis, already on master). The one conflict, f0b7ae0's: `title/mod.rs`'s doc comment above `rules_titles` (this branch's, which names 1846; the body the same) |
+
+The other findings were not this branch's: the lounge's ticker and the Opal fallback naming the draft's picks, the
+"IPO" wording, the title pack (living-board `rust-1846`, `docs/RUST_ENGINE.md` §13.5); the branches' integration and
+the bot-view spec (rl18xx-next `next/rust-1846`, `docs/rl18xx-next/ENGINE_RS.md` "1846, package B": the spec's
+seedless fixture). C's other reports for this branch: the reservations "keeping a home slot after the station" were
+not seen (at every position of the 12 fixtures no reservation names a corporation whose station is in that city:
+`City#place_token`'s `remove_reservation!` is `g1846_consume_reservation`); a player's minors in their holdings and
+the minors' `toFloat` stay the client's (`with1846`, as Opal's adapter words them).
+
+**Speed**: `dear_lays` 8.8 ms a call on average and 102 ms at worst over the 1,715 positions (native, the test's
+timing, with the offers asked again inside it; the menu passes its own offers). In the browser (the wasm package in node, the
+verification's dense set: 258074, 253808, 230407 and 3099, every acting menu timed, load ~40-50): the slowest menu
+231 ms (3099 @388, a TrackAndToken turn) against 190 ms before (258074 @218, BuyTrain, unchanged now at 185); the
+other positions as before.
+
+**The gate** at the code head a8e8c53: `--features site` **417 passed, 0 failed, 14 ignored**, every pin ok and unchanged, G1's check ok; wasm32 `wasm,site-titles` and `wasm`, default `cargo
+check`: clean; the package `site/build-site.sh` built (a8e8c53 is `src/site` only: the python build, which doesn't compile `src/site`, is 0211f63's).
+At 0211f63 (taskset -c 24-31,56-63 nice -n 19, no GPU): `--features python` (PYO3_PYTHON the
+worktree venv's) **336 passed, 0 failed, 11 ignored**, every pin of §12 ok and unchanged (1830, 1867, 1822 in
+`src/neutrality.rs`; 1817's three; 1846's three; G1's `the_flat_walk_equals_the_reference_on_generated_1867_games`);
+`--features site` **417 passed, 0 failed, 14 ignored** (§13's 413 + 1822's dear-lays test + V1's + V2's two), the pins ok; wasm32 `wasm,site-titles` and `wasm`, default `cargo check`: clean; `uv sync` + `pytest
+tests/ -q -x` in the worktree's venv (the wheel rebuilt at 0211f63, `OMP_NUM_THREADS=4`): **2,124 passed, 7 skipped, 2 deselected,
+0 failed** (34:38, one run; the 121 more than §12's are `origin/master`'s advisor tests the merge brought). At 52f962b (before the second merge, 091f95e's words): site 417 passed, 0 failed,
+14 ignored, wasm and default checks clean.
+
+**For the training session**: V1 and V2 are `src/site` only; the merges bring nothing outside `src/site` that isn't
+already on `origin/master` or on `site/fix-1822-borders` (its own record, `SITE_ENGINE_RS_1822.md` §8.11). Package
+A's E1-E4 (§2) unchanged.
