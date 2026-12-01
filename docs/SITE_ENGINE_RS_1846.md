@@ -414,3 +414,37 @@ E4 returns the boolean the whole list gave (the same pin, unchanged at 90f464c),
 feature (the python build doesn't compile it) or test data. `src/neutrality.rs`,
 `src/map.rs`, `src/g1817/**`, `src/g1846/neutrality.rs`, `mcts*.rs` and the policy layouts are unchanged since the
 merge (`git diff d19b1a3 -- engine-rs/src` names `src/g1846/legal.rs`, `src/bin/site_replay.rs` and `src/site/**`).
+
+
+## 13. Package B (the server): what its checks found, and the three fixes
+
+Package B (rl18xx-next branch `next/rust-1846`, `docs/rl18xx-next/ENGINE_RS.md` "1846, package B") pinned this branch,
+wrote Ruby's side of §4.5's key (`lib/engine_shadow.rb` `fields_1846`: every 1846 field equal to `key.rs`'s at every
+fixture position) and §6's automatic receivership run in Ruby's check (`lib/ruby_check.rb` `receivership_runs`: after
+Ruby's own auto actions Ruby processes the stored run, priced by MRI; 111 / 111 moves with 128 runs equal on the
+generated games, and every one of the 49 in its live re-post), and ran every recorded action of 68 games through
+`site_engine move` (`authority_replay.rb`) and 33 games live through the server under Ruby's check, and compared the bot
+API's view with Ruby's at every fixture position (`bot_view_compare.rb`). Three site-layer defects came out; each is
+fixed here, `src/site` only, its own commit with a test. **No edit outside `src/site`
+(the test data aside), no rules change in `src/g1846`.**
+
+| # | Commit | File | Function(s) | Edit |
+|---|---|---|---|---|
+| B1 | b816db7 | `engine-rs/src/site/g1846/act.rs`, `tests.rs` | `shares_key`, `key` (the authority's match of a posted move) | a posted share bundle was matched on its certificates only, and a bundle with the president's certificate is offered whole and partial (Ruby's `partial_bundles_for_presidents_share`: `[NYC_0]` at 20 sells the certificate into the pool, at 10 swaps a share back), so **a whole sale of the president's certificate was stored as the partial bundle** (all 630 of the scrape's: the seller kept a swapped share and was paid for one less). The match now includes the bundle's percent: the action's, else the certificates' sum (Ruby's `ShareBundle.new(shares, percent)`). Test `a_presidents_certificate_sale_is_stored_with_its_percent` (a whole and a partial sale of the fixtures, the other bundle stored with its own percent, a percent left out = whole). After it the scrape's whole sales 40 / 40, partial 40 / 40 and president's-certificate buys 8 / 8 sampled are stored as posted |
+| B2 | 89ac867 | `engine-rs/src/site/game.rs`, `programs.rs`, `g1846/tests.rs`; test data `engine-rs/site/fixtures/g1846_cases/` | `SiteGame::program_made_in` (new field: its clone and default), `SiteGame::note_program`, `should_stop_1846` | Ruby's Programmer compares a program without an id (made by an auto action: a buy program's `auto_pass_after` makes a share-pass program) by `created_at` with the history's actions; 8485e52 counted such a program made at the move's second as later than the move's actions (Ruby's live `Time.now` in that move) also when an **earlier move of the same second** had made it, so the site passed where Ruby's check (which loads every time as a whole second, `action < program` false) disables the program ("... bought on corporation PRR and is unsecure"). `note_program` now keeps the current action id for a program without an id, and `should_stop_1846` counts the program as later only when the move being decided made it. Read by `should_stop_1846` only: 1830, 1867, 1822 and 1817 unchanged. Test `a_program_an_earlier_move_of_the_same_second_made_sees_this_moves_buy` (at both seconds), data `same_second_program.json` (players Player 1-4, from a re-posted record, no user data) |
+| B3 | a1683e2 | `engine-rs/src/site/g1846/mod.rs`, `tests.rs` | `bot_view` | the bot API's view named a minor's turn (MS, BIG4) `minor`; rl18xx-next `lib/bot_view.rb` names an entity `player`, `corporation`, `company`, else `other`, and Ruby's minors are `Engine::Minor`: now `other`, so the view is byte for byte Ruby's (`bot_view_compare.rb`: 4,072 / 4,074 positions of the 12 fixtures and the generated game, the 2 others the dnf fixture's close-cell sales, Ruby's dead end; before, every minor's turn differed). Test `the_bot_view_names_a_minor_other_as_ruby_does` |
+
+**The gate at a1683e2** (taskset -c 24-31,56-63 nice -n 19, no GPU): `--features python` 336 passed, 0 failed, 11 ignored
+(every pin of §12 and G1's check ok, unchanged); `--features site` **413 passed, 0 failed, 14 ignored** (§12's 410 + B1's, B2's and B3's tests); wasm32 `wasm,site-titles` and `wasm`, default
+`cargo check` clean (and at b816db7: 336 / 411 / clean; at 89ac867: 336 / 412 / clean);
+`uv sync` + `pytest tests/ -q -x` in the worktree's own venv: **2,003 passed, 7 skipped, 0 failed** (§12's counts) in three parts:
+tests 1-1,448 on 89ac867's wheel (1,447 passed, 3 skipped; `-x` stopped at `test_tree_reuse.py::test_trees_follow_the_servers_version_not_the_tasks`,
+a 4-second generation run in which no game finished at load ~50), that file alone at a1683e2 (11 passed) and the
+remaining 61 files at a1683e2 (554 passed, 4 skipped). B1-B3 are `src/site` only, which the python build
+doesn't compile (the wheel is 90f464c's). The branch merges into `origin/master` 56eb92e (which has `port/g1846`
+and `site/engine-rs-1817`) with one conflict, E1's doc comment above `title/mod.rs` `rules_titles` (the body merges
+cleanly; take this branch's comment, which names 1846).
+
+**For the training session**: B1-B3 (above), nothing outside `src/site`; package A's E1-E4 (§2) unchanged. Not seen
+in their checks but worth knowing: 1830's, 1867's, 1822's and 1817's shenanigan checks have no "made in this move" rule
+for a program an auto action made (B2 is 1846's).
