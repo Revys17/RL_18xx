@@ -164,3 +164,34 @@ fn rules_7_4_bankrupt_only_after_every_sale_and_the_leftovers_placed() {
     assert!(offered > 0, "no bankruptcy in the walks");
 }
 
+/// Rules 7.1: "The presidents of both companies in a merger must agree to the merger." The site has no consent step,
+/// so neither policy offers a merger with another president's corporation (Ruby merges any; a recorded one replays).
+#[test]
+fn rules_7_1_a_merger_needs_both_presidents() {
+    let (mut checked, mut other) = (0usize, 0usize);
+    for seed in 0..16u64 {
+        walk(3 + (seed % 4) as u32, 71_000 + seed, &[], 2500, |g, _| {
+            let Some(bi) = g.g1817_active_step() else { return };
+            if g.r17().steps[bi] != Step::Conversion {
+                return;
+            }
+            let Some(super::Ent::Corp(corp)) = g.g1817_step_current_entity(bi) else { return };
+            let pres = g.g1817_corp_owner(&corp);
+            let rules = g.g1817_legal_moves_with(CrossPlayerPolicy::RULES);
+            for m in &rules {
+                if let Action::Merge { corporation_sym, .. } = &m.action {
+                    assert_eq!(g.g1817_corp_owner(corporation_sym), pres, "a merger with another president's corporation");
+                }
+            }
+            checked += 1;
+            if let Some(t) = g.g1817_mergeable(&corp).into_iter().find(|t| g.g1817_corp_owner(t) != pres) {
+                let mut c = g.clone_for_search_without_log();
+                c.g1817_process_action(&Action::Merge { entity_id: corp.clone(), corporation_sym: t })
+                    .expect("a recorded merger with another president's corporation replays");
+                other += 1;
+            }
+        });
+    }
+    eprintln!("rules 7.1: {checked} conversion positions, {other} with another president's mergeable corporation");
+    assert!(checked > 0);
+}

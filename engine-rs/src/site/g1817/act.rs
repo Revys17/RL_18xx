@@ -201,6 +201,48 @@ pub fn check_move(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
 
 /// Why a posted move matches nothing: the engine's own words where it refuses it (Ruby's dead ends: the printed rules'
 /// refusals), else which part is not on offer.
+/// The printed rules' refusals the engine's processing doesn't make (Caleb's decisions, 2026-12-01; §14 of
+/// docs/SITE_ENGINE_RS_1817.md): a bankruptcy while selling shares could still cover the debt (rules 7.4), a merger
+/// with another president's corporation (rules 7.1: both presidents must agree; the site has no consent step). Ruby
+/// takes both; a recorded one replays.
+fn printed_rule_refusal(g: &SiteGame, posted: &Value) -> Option<String> {
+    let game = &g.game;
+    match atype(posted) {
+        // rules 4.2 under `capped_private_bids`: the engine's words (the menus' range stops at the face value)
+        "bid" => {
+            let company = sval(posted.get("company"));
+            let price = posted.get("price").and_then(Value::as_i64)?;
+            let face = game.g1817_private_bid_cap(&company)?;
+            if price <= face as i64 || game.r17().kind != crate::g1817::RoundKind::Auction {
+                return None;
+            }
+            let mut c = game.clone_for_search_without_log();
+            let a = super::super::json::action_from_json(posted).ok()?;
+            c.process_action_internal(&a).err().map(|e| e.message)
+        }
+        "bankrupt" => {
+            let pid = sval(posted.get("entity")).parse::<u32>().ok()? + g.seat_offset;
+            (game.g1817_crisis_player() == Some(pid) && game.g1817_crisis_sales_cover(pid))
+                .then(|| game.g1817_bankrupt_too_soon_words(pid))
+        }
+        "merge" => {
+            let corp = sval(posted.get("entity"));
+            let other = sval(posted.get("corporation"));
+            if other.is_empty() || !game.corp_idx.contains_key(other.as_str()) || !game.corp_idx.contains_key(corp.as_str()) {
+                return None;
+            }
+            (game.g1817_corp_owner(&other) != game.g1817_corp_owner(&corp)).then(|| {
+                format!(
+                    "{corp} may not merge with {other}: the presidents of both companies must agree to a merger (1817 \
+                     rules 7.1), and this site has no step for the other president's consent; only a merger of two of \
+                     your own corporations is taken"
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
 fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)], oot: &[(u32, Move, Value)]) -> String {
     let t = atype(posted);
     let ent = sval(posted.get("entity"));
@@ -210,6 +252,9 @@ fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)], oot: &[(u3
     };
     if super::active(&g.game).is_none() {
         return "Nobody may act now".into();
+    }
+    if let Some(words) = printed_rule_refusal(g, posted) {
+        return words;
     }
     // the engine's own refusal, where it refuses the move (on a copy)
     let engine_says = super::super::json::action_from_json(posted).ok().and_then(|action| {

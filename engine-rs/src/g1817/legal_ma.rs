@@ -1,9 +1,10 @@
 //! The merger and acquisition rounds' legal moves (the generic action-dict
 //! shape of `legal.rs`).
 //!
-//! * Conversion: convert, merge (each mergeable corporation; under the
-//!   RESTRICTED policy only one of the same president: the plan's D7, as
-//!   1867's mergers), pass.
+//! * Conversion: convert, merge (each mergeable corporation of the same
+//!   president, under every policy: rules 7.1, both presidents must agree,
+//!   and the site has no consent step -- Caleb's decision, 2026-12-01;
+//!   before, only RESTRICTED left the others out), pass.
 //! * PostConversion: buy the first treasury share, sell (the converted
 //!   corporation's bundles), pass. PostConversionLoans: take_loan, pass.
 //! * ReduceTokens: remove each token Ruby lets go.
@@ -91,7 +92,10 @@ impl BaseGame {
                     if acts.contains(&"merge") {
                         let pres = self.g1817_corp_owner(&eid);
                         for t in self.g1817_mergeable(&eid) {
-                            if !policy.minors && self.g1817_corp_owner(&t) != pres {
+                            // rules 7.1 (Caleb's decision, 2026-12-01): "The presidents of both companies in a
+                            // merger must agree to the merger" -- the site has no consent step, so under every
+                            // policy only a corporation of the same president (Ruby merges any; replay takes it)
+                            if self.g1817_corp_owner(&t) != pres {
                                 continue;
                             }
                             out.push(Move::plain(Action::Merge { entity_id: eid.clone(), corporation_sym: t }));
