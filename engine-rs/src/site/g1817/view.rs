@@ -542,7 +542,13 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
         .filter_map(|sym| game.company_idx.get(sym.as_str()).map(|&i| &game.companies[i]))
         .map(|m| {
             let owner = if m.closed { Value::Null } else { holder(g, &m.owner).map_or(Value::Null, Value::from) };
-            json!({"sym": m.sym, "owner": owner, "closed": m.closed})
+            let mut c = json!({"sym": m.sym, "owner": owner, "closed": m.closed});
+            // a bankrupt player's private, placed in the open market (rules 7.4)
+            if !m.closed && m.owner.is_market() {
+                c["market"] = json!(true);
+                c["inert"] = json!("A bankrupt player's private, placed in the open market (1817 rules 7.4): it pays nothing and counts for nobody");
+            }
+            c
         })
         .collect();
     let (result, end_reason) = if finished {

@@ -103,3 +103,64 @@ fn rules_8_privates_count_nothing_in_the_final_scores() {
     assert_eq!(scores[&1], g.g1817_player_value(1));
 }
 
+/// Walk whole games over the generator (RESTRICTED), `visit` at every position before the pick.
+fn walk(players: u32, seed: u64, rules: &[&str], max: usize, mut visit: impl FnMut(&mut BaseGame, &[Move])) {
+    let mut g = new_game(players, seed, rules);
+    let mut rng = StdRng::seed_from_u64(seed);
+    for _ in 0..max {
+        if g.finished {
+            break;
+        }
+        let moves = g.g1817_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+        assert!(!moves.is_empty(), "seed {seed}: no move");
+        visit(&mut g, &moves);
+        let m = pick_price(pick(&moves, &mut rng, 0.75), &mut rng);
+        g.g1817_process_action(&m.action).unwrap_or_else(|e| panic!("seed {seed}: generated {:?} refused: {}", m.action, e.message));
+    }
+}
+
+/// Rules 7.4: "A player in cash crisis must sell one share of stock at a time to the open market ... until he has
+/// enough cash to make the payment. ... If the player has sold all the shares possible, and still can't make payment,
+/// he is bankrupt ... Place all the player's stock shares, short shares, and private companies in the open market."
+/// The bankruptcy is offered only once no sale can cover the debt (Ruby offers it throughout the crisis; a recorded
+/// one replays); the leftovers are placed, no cash raised for anyone, and the privates pay nobody.
+#[test]
+fn rules_7_4_bankrupt_only_after_every_sale_and_the_leftovers_placed() {
+    let (mut withheld, mut offered, mut placed) = (0usize, 0usize, 0usize);
+    for seed in 0..24u64 {
+        walk(3 + (seed % 4) as u32, 74_000 + seed, &[], 2500, |g, moves| {
+            let Some(pid) = g.g1817_crisis_player() else { return };
+            let has = moves.iter().any(|m| m.action.action_type() == "bankrupt");
+            let cover = g.g1817_crisis_sales_cover(pid);
+            assert_eq!(has, !cover, "bankrupt offered {has} while sales cover the debt {cover}");
+            if cover {
+                // a recorded bankruptcy here still replays (Ruby took it)
+                let mut c = g.clone_for_search_without_log();
+                if c.g1817_process_action(&Action::Bankrupt { entity_id: pid.to_string() }).is_ok() {
+                    withheld += 1;
+                }
+                return;
+            }
+            offered += 1;
+            // the bankruptcy: the player's leftovers placed, no cash raised, the privates the market's
+            let me = EntityId::player(pid);
+            let held: Vec<usize> = (0..g.companies.len()).filter(|&i| !g.companies[i].closed && g.companies[i].owner == me).collect();
+            let mut c = g.clone_for_search_without_log();
+            c.g1817_process_action(&Action::Bankrupt { entity_id: pid.to_string() }).unwrap();
+            assert!(c.g17().shares.all.iter().all(|s| s.owner != me), "a share left with the bankrupt player");
+            assert_eq!(c.g1817_player_cash(pid), 0);
+            for i in held {
+                assert_eq!(c.companies[i].owner, EntityId::market(), "{}", c.companies[i].sym);
+                placed += 1;
+            }
+            // the market's privates pay nobody
+            let bank = c.bank.cash;
+            let paid: i32 = c.companies.iter().filter(|x| !x.closed && !x.owner.is_none() && !x.owner.is_market() && x.revenue > 0).map(|x| x.revenue).sum();
+            c.g1817_payout_companies();
+            assert_eq!(bank - c.bank.cash, paid);
+        });
+    }
+    eprintln!("rules 7.4: bankruptcy withheld while sales cover {withheld}, offered {offered}, privates placed {placed}");
+    assert!(offered > 0, "no bankruptcy in the walks");
+}
+
