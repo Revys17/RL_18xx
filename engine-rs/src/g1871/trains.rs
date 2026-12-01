@@ -668,7 +668,7 @@ impl BaseGame {
         }
         let ub_order = self.g1871_pdf("ub_emr_order");
         let sold = if ub_order && *seller == ub_id() { &self.or71().ub_corporations_sold } else { &self.or71().corporations_sold };
-        if sold.contains(&b.corp) {
+        if sold.contains(&b.corp) && !self.g1871_treasury_sale_relief(seller, b) {
             return false;
         }
         if *seller == EntityId::corporation(&b.corp) {
@@ -841,14 +841,64 @@ impl BaseGame {
     /// a $0 share skipped) and notes it in `ruby_dead_ends`; everywhere
     /// else it is Ruby's.
     pub(crate) fn g1871_emr_dead_end(&self) -> bool {
-        if self.g71().no_relief || !self.g1871_ub_presides_current() {
+        self.g1871_ruby_stuck(true)
+    }
+
+    /// Whether Ruby takes no move here (the generator's moves under Ruby's
+    /// whole set, `policy="rules"`, on a clone where no printed-rules way out
+    /// applies), a bankruptcy aside when `bankrupt_aside`. Never on that
+    /// clone itself.
+    pub(crate) fn g1871_ruby_stuck(&self, bankrupt_aside: bool) -> bool {
+        if self.g71().no_relief {
             return false;
         }
         let mut g = self.clone_for_search_without_log();
         g.g71m().no_relief = true;
         g.g1871_legal_moves_with(crate::title::CrossPlayerPolicy::RULES)
             .iter()
-            .all(|m| matches!(m.action, Action::Bankrupt { .. }))
+            .all(|m| bankrupt_aside && matches!(m.action, Action::Bankrupt { .. }))
+    }
+
+    /// Ruby's dead end at a forced train buy of a corporation a player (or
+    /// the Union Bank) presides, the treasury form: the corporation's own
+    /// treasury sale is refused only because it is in the turn's shared
+    /// `corporations_sold` (its president sold its shares first, which Ruby
+    /// allows), while Ruby's money test (`total_emr_buying_power`'s
+    /// `emergency_issuable_cash`) counts that sale, so Ruby refuses the
+    /// bankruptcy too and has no move at all. The printed rules (7.6.4: "the
+    /// company must first sell all of its own shares held in its treasury",
+    /// no once-a-turn limit) take the sale: allowed there, and only there
+    /// (noted in `ruby_dead_ends` when made).
+    pub(crate) fn g1871_treasury_sale_relief(&self, seller: &EntityId, b: &Bundle) -> bool {
+        *seller == EntityId::corporation(&b.corp)
+            && self.g1871_or_entity().as_deref() == Some(b.corp.as_str())
+            && !self.g71().no_relief
+            && self.g1871_must_buy_train(&b.corp)
+            && self.g1871_ruby_stuck(false)
+    }
+
+    /// The printed rules' money test at Ruby's dead end (8.1: bankrupt when
+    /// the president "fails to raise enough money"): what can be raised now
+    /// — the corporation's cash and its largest treasury bundle it may sell,
+    /// the acting player's cash and sellable shares, and the Union Bank's
+    /// when it presides — under the cheapest depot train. Ruby's
+    /// (`can_go_bankrupt?`) counts the emergency issue even where `can_sell?`
+    /// refuses it. Used only where Ruby takes no move.
+    pub(crate) fn g1871_bankrupt_raisable(&self, pid: u32, corp: &str) -> bool {
+        let me = EntityId::corporation(corp);
+        let treasury = self
+            .g1871_bundles_for_corporation(&me, corp)
+            .into_iter()
+            .filter(|b| self.g1871_ebuy_can_sell(&me, b))
+            .map(|b| self.g1871_bundle_price(&b))
+            .max()
+            .unwrap_or(0);
+        let owner = self.g71().corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
+        let ub = if owner == ub_id() { self.g1871_liquidity(&ub_id(), true) } else { 0 };
+        self.g1871_acting_for(&owner) == Some(pid)
+            && self.g1871_must_buy_train(corp)
+            && self.corporations[self.g1871_ci(corp)].cash + treasury + self.g1871_liquidity(&EntityId::player(pid), true) + ub
+                < self.g1871_min_depot_price()
     }
 
     /// BuyTrain#process_sell_shares (G1871's, Train's, EmergencyMoney's): the
@@ -878,6 +928,14 @@ impl BaseGame {
         }
         if !self.g1871_ebuy_can_sell(&seller, &b) {
             return err(format!("Cannot sell shares of {}", b.corp));
+        }
+        if seller == EntityId::corporation(&b.corp) && self.or71().corporations_sold.contains(&b.corp) {
+            let n = b.shares.len();
+            self.g71m().ruby_dead_ends.push(format!(
+                "{}: its treasury sells {n} share(s) after its president's sale (Ruby's money test counts them, its \
+                 can_sell? refuses them: no move), by the printed rules' 7.6.4",
+                b.corp
+            ));
         }
         self.g1871_sell_and_change_price(&b)?;
         self.g1871_or_recalculate_order();

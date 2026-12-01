@@ -439,6 +439,14 @@ impl BaseGame {
                     "{corp}: a forced train buy the Union Bank's owner can't pay, bankrupt by the printed rules' money \
                      test (Ruby's counts {corp}'s cash twice)"
                 ));
+            } else if self.g1871_bankrupt_raisable(pid, &corp) && self.g1871_ruby_stuck(true) {
+                // Ruby's dead end, the treasury form (`trains.rs`
+                // `g1871_treasury_sale_relief`) where even the treasury's
+                // sale can't be made: what can be raised is short
+                self.g71m().ruby_dead_ends.push(format!(
+                    "{corp}: a forced train buy that can't be paid, bankrupt by the printed rules' money test (what \
+                     can be raised; Ruby's counts an emergency issue its can_sell? refuses)"
+                ));
             } else {
                 return err(format!(
                 "Cannot go bankrupt. {corp}'s cash plus the player's cash and sellable shares total {}, and the \

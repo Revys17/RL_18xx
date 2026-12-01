@@ -303,7 +303,11 @@ impl BaseGame {
         // train and can't)
         if let Some(p) = me {
             // (and Ruby's dead end's printed-rules bankruptcy: the engine decides)
-            if self.g1871_must_buy_train(corp) && (self.g1871_can_go_bankrupt(p, corp) || self.g1871_ub_bankrupt_once(p, corp)) {
+            if self.g1871_must_buy_train(corp)
+                && (self.g1871_can_go_bankrupt(p, corp)
+                    || self.g1871_ub_bankrupt_once(p, corp)
+                    || self.g1871_bankrupt_raisable(p, corp))
+            {
                 out.push(Move::plain(Action::Bankrupt { entity_id: corp.to_string() }));
             }
         }
