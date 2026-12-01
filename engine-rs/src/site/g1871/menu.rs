@@ -648,8 +648,10 @@ fn split_parts(g: &SiteGame, mine: &[Offer], m: &mut Map<String, Value>) {
     m.insert("split".into(), json!({"start": [], "state": fact}));
 }
 
-/// The share exchange a par of the split makes (on a copy): each holder's parent shares given and branch shares got,
-/// the president's two for the branch's president's certificate, the parent's treasury, the branch's cash.
+/// The share exchange a par of the split makes (on a copy): each holder's percent of the parent before and after and
+/// of the branch after (the president's two plain shares for the branch's president's certificate; every holder,
+/// the Union Bank and the market half of their plain shares for branch shares), the parent's treasury after, the
+/// branch's cash (its par times the branch shares left in the market).
 fn split_exchange_preview(g: &SiteGame, parent: &str, branch: &str, mv: &Move) -> Value {
     let game = &g.game;
     let Some(a) = after_move(game, mv) else { return Value::Null };
@@ -658,9 +660,9 @@ fn split_exchange_preview(g: &SiteGame, parent: &str, branch: &str, mv: &Move) -
     holders.push(EntityId::market());
     let mut rows = Vec::new();
     for h in holders {
-        let gave = game.g71().shares.percent_of(&h, parent) - a.g71().shares.percent_of(&h, parent);
-        let got = a.g71().shares.percent_of(&h, branch) - game.g71().shares.percent_of(&h, branch);
-        if gave == 0 && got == 0 {
+        let (before, after_p) = (game.g71().shares.percent_of(&h, parent), a.g71().shares.percent_of(&h, parent));
+        let branch_after = a.g71().shares.percent_of(&h, branch);
+        if before == after_p && branch_after == game.g71().shares.percent_of(&h, branch) {
             continue;
         }
         let name = if h == ub_id() {
@@ -671,10 +673,16 @@ fn split_exchange_preview(g: &SiteGame, parent: &str, branch: &str, mv: &Move) -
             h.player_id().map(|p| pname(g, p)).unwrap_or_default()
         };
         let id = if h == ub_id() { json!(super::UB_ID) } else if h.is_market() { json!("market") } else { json!(h.player_id().map(|p| g.site_id(p))) };
-        rows.push(json!({"holder": id, "name": name, "givesPercent": gave, "getsPercent": got}));
+        let words = if h.is_market() {
+            format!("The market gives {}% of {parent}; {}% of {branch} stays in the market", before - after_p, branch_after)
+        } else {
+            format!("{name} gives {}% of {parent} for {}% of {branch}", before - after_p, branch_after)
+        };
+        rows.push(json!({"holder": id, "name": name, "parentBefore": before, "parentAfter": after_p, "branchAfter": branch_after, "words": words}));
     }
     let treasury = a.g71().shares.percent_of(&EntityId::corporation(parent), parent);
-    json!({"holders": rows, "parentTreasury": treasury, "branchCash": corp_cash(&a, branch), "branchPresident": super::corp_president(&a, branch)})
+    json!({"holders": rows, "parentTreasury": treasury, "parentCapitalization": "incremental", "branchCash": corp_cash(&a, branch),
+           "branchPresident": super::corp_president(&a, branch)})
 }
 
 // ------------------------------------------------------------------------------------------ the operating round
