@@ -377,6 +377,26 @@ impl BaseGame {
                 _ => self.g1871_spend(&owner, &to, remaining, None)?,
             }
         }
+        // Ruby's leniencies (taken as Ruby takes them, noted, never offered):
+        // a depot train at a price other than its own (`check_spend` bounds
+        // only another corporation's train; the printed rules, 7.6.4: "at its
+        // printed price"), and a train of the closed PEIR (`remove_train`
+        // keeps its owner, so `Depot#other_trains` still lists it; the
+        // printed rules, 7.7: "the trains/cash remaining in the PEIR are lost
+        // forever")
+        if from_depot && price != train.price {
+            self.g1871_record_leniency(format!(
+                "{corp} bought the depot's {} for ${price}, not its price ${}",
+                train.id, train.price
+            ));
+        }
+        if self.g71().trains.ghosts.iter().any(|(_, t)| t.id == train.id) {
+            self.g1871_record_leniency(format!(
+                "{corp} bought {}, a train of the closed {} (out of the game)",
+                train.id,
+                owner_corp.as_deref().unwrap_or("")
+            ));
+        }
         self.g1871_buy_train_from(&corp, &train.id, price, owner_corp.clone())?;
         if !self.g1871_can_buy_train(&corp) {
             self.g1871_step_pass(i);

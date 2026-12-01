@@ -326,7 +326,7 @@ fn cases_1871_full() -> Vec<(u32, u64, usize, bool)> {
 }
 
 /// 4 whole-game walks with the `long` pick (seeds whose games last to the D's end).
-const CASES_1871_LONG: [(u32, u64, usize, bool); 4] = [(3, 3874, 1, false), (3, 3906, 1, true), (4, 3873, 0, true), (4, 3879, 1, true)];
+const CASES_1871_LONG: [(u32, u64, usize, bool); 4] = [(3, 3874, 1, false), (3, 3930, 1, true), (4, 3873, 0, true), (4, 3879, 1, true)];
 
 /// (players, seed, rule set (RULES_1871_FULL), rules policy?, digest): pinned at mechanisms B (the operating round).
 const PINNED_1871_FULL: &[(u32, u64, usize, bool, u64)] = &[
@@ -337,14 +337,14 @@ const PINNED_1871_FULL: &[(u32, u64, usize, bool, u64)] = &[
     (4, 2875, 0, false, 0x2f1a858dd5cd2bd8), // 344 moves, finished (bankrupt)
     (4, 2876, 0, true, 0xfd47b10d009fcaa1),  // 377 moves, finished (bankrupt)
     (4, 2877, 1, false, 0x5a12013e31114c76), // 531 moves, finished (bankrupt)
-    (4, 2878, 1, true, 0xa5757be3b06b5e1b),  // 654 moves, finished (bankrupt)
+    (4, 2878, 1, true, 0xfec5651797684972),  // 639 moves, finished (bankrupt)
 ];
 /// The same for CASES_1871_LONG.
 const PINNED_1871_LONG: &[(u32, u64, usize, bool, u64)] = &[
     (3, 3874, 1, false, 0xcf8e3624ae9b8016), // 865 moves, finished (final_phase)
-    (3, 3906, 1, true, 0xc31e9792af8b17f7),  // 1151 moves, finished (final_phase)
-    (4, 3873, 0, true, 0x5f5c12acf1c421a2),  // 618 moves, finished (bankrupt)
-    (4, 3879, 1, true, 0x0db6b756cdf010fc),  // 941 moves, finished (bankrupt)
+    (3, 3930, 1, true, 0xe239d3d448f79afa),  // 1347 moves, finished (final_phase)
+    (4, 3873, 0, true, 0x39df962b3412b740),  // 655 moves, finished (bankrupt)
+    (4, 3879, 1, true, 0x8434586fb7331ba0),  // 854 moves, finished (bankrupt)
 ];
 
 #[test]
@@ -385,11 +385,13 @@ fn training_neutrality_1871_long_walks() {
     }
 }
 
-/// Finds seeds for CASES_1871_LONG (a re-pin's helper): the long pick's end for seeds 3871.. at each case's shape.
+/// Finds seeds for CASES_1871_LONG (a re-pin's helper): the long pick's end for seeds 3871..3911 (or
+/// `G1871_SCAN_FROM` .. `G1871_SCAN_TO`) at each case's shape.
 #[test]
 #[ignore]
 fn scan_1871_long_seeds() {
-    for seed in 3871..3911u64 {
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    for seed in env("G1871_SCAN_FROM", 3871)..env("G1871_SCAN_TO", 3911) {
         let (players, combo, rules) = (3 + (seed % 2) as u32, ((seed / 2) % 2) as usize, seed % 3 == 0);
         let policy = if rules { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED };
         let (_, n, end) = walk_1871_full(players, seed, RULES_1871_FULL[combo], policy, -1.0);
