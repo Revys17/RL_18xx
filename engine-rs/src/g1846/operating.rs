@@ -1333,6 +1333,10 @@ impl BaseGame {
         for c in closing {
             self.g1846_close_corporation(&c);
         }
+        // rules 4.31 / 6.88 NOTE: the bankruptcy's sales may alter the order of the corporations still to operate
+        // this round; the rest of the round is re-sorted (base Ruby's Step::Bankrupt `recalculate_order`; G1846's
+        // override doesn't)
+        self.g1846_or_recalculate_order();
         // declare_bankrupt
         if self.players.iter().any(|p| p.id == pid && p.bankrupt) {
             return err("already bankrupt");

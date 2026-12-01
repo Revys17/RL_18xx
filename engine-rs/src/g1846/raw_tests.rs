@@ -151,3 +151,54 @@ fn rules_7_13_no_player_sells_a_receivership_corporations_stock() {
     assert!(e.message.contains("1846 rules 7.13"), "{}", e.message);
 }
 
+/// Rules 4.31: "Do the action starting with the highest price corporation, followed by the others in descending
+/// price order, skipping any corporations already dealt with (whose stock price fell)", and 6.88's NOTE: "These sales
+/// may produce other Presidency changes or alter the order in which corporations still to go that round will
+/// operate." After a bankruptcy the rest of the round is re-sorted (base Ruby's Step::Bankrupt `recalculate_order`;
+/// G1846's override doesn't).
+#[test]
+fn rules_4_31_a_bankruptcy_resorts_the_rest_of_the_round() {
+    let mut checked = 0usize;
+    for seed in 0..40u64 {
+        let mut found: Option<BaseGame> = None;
+        walk(3 + (seed % 3) as u32, 4_310 + seed, &[], 1500, 0.0, |g, moves| {
+            if found.is_none() && moves.iter().any(|m| m.action.action_type() == "bankrupt") && g.r46().entities.len() > g.r46().entity_index + 2 {
+                found = Some(g.clone_for_search_without_log());
+            }
+        });
+        let Some(mut g) = found else { continue };
+        // the corporations still to operate, reversed on the market: their prices swapped so that the last one is
+        // now the dearest (as a bankruptcy's sales can leave them)
+        let idx = g.r46().entity_index;
+        let rest: Vec<String> = g.r46().entities[idx + 1..].iter().filter(|c| !g.g1846_is_minor(c)).cloned().collect();
+        if rest.len() < 2 || g.turn == 1 && g.r46().round_num == 1 {
+            continue;
+        }
+        let (a, b) = (rest[0].clone(), rest[rest.len() - 1].clone());
+        let (pa, pb) = (g.g1846_at(&a).unwrap(), g.g1846_at(&b).unwrap());
+        if g.g46().market.cell(pa).map(|c| c.price) == g.g46().market.cell(pb).map(|c| c.price) {
+            continue;
+        }
+        g.g1846_move_to(&a, pb);
+        g.g1846_move_to(&b, pa);
+        let corp = g.g1846_or_entity().unwrap();
+        g.g1846_process_action(&Action::Bankrupt { entity_id: corp }).expect("the offered bankruptcy");
+        if g.r46().kind != RoundKind::Operating {
+            continue;
+        }
+        let i = g.r46().entity_index;
+        let after: Vec<String> = g.r46().entities[i + 1..].to_vec();
+        let order: Vec<String> = g.g1846_operating_order_for(g.r46().round_num).into_iter().filter(|c| after.contains(c)).collect();
+        assert_eq!(after, order, "seed {seed}: the rest of the round is not in stock price order");
+        let pos = |c: &str| after.iter().position(|x| x == c);
+        if let (Some(x), Some(y)) = (pos(&a), pos(&b)) {
+            assert!(y < x, "seed {seed}: {b} (now the dearer) still after {a}");
+        }
+        checked += 1;
+        if checked >= 3 {
+            break;
+        }
+    }
+    assert!(checked > 0, "no bankruptcy with two corporations left to operate was found");
+}
+
