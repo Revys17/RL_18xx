@@ -77,6 +77,28 @@ def test_optional_rules_are_the_printed_rules_differences():
     assert km(engine_rs.BaseGame.new_titled(TITLE, players, ["pdf_km_revenue"], 7)) == 60
 
 
+def test_pdf_starting_cash_and_private_values():
+    """The PDF's setup chart (4 players: $460) and company cards (RF $140, SB $70, HSE $130, SBC $120, UB $160), the
+    values before the designer's own 2023 change (upstream e9dd351ea); the code's 480 and 120 / 90 / 110 / 100 / 120
+    by default."""
+    four = {1: "a", 2: "b", 3: "c", 4: "d"}
+
+    def snap(rules):
+        return json.loads(engine_rs.BaseGame.new_titled(TITLE, four, rules, 7).g1871_snapshot())
+
+    def values(s):
+        return {c["sym"]: c["value"] for c in s["companies"] if c["sym"] in ("RF", "SB", "HSE", "SBC", "UB", "RA")}
+
+    code = snap(None)
+    assert [p["cash"] for p in code["players"]] == [480] * 4
+    assert values(code) == {"RA": 110, "RF": 120, "SB": 90, "HSE": 110, "SBC": 100, "UB": 120}
+    pdf = snap(["pdf_starting_cash", "pdf_private_values"])
+    assert [p["cash"] for p in pdf["players"]] == [460] * 4
+    assert values(pdf) == {"RA": 110, "RF": 140, "SB": 70, "HSE": 130, "SBC": 120, "UB": 160}
+    three = json.loads(engine_rs.BaseGame.new_titled(TITLE, {1: "a", 2: "b", 3: "c"}, ["pdf_starting_cash"], 7).g1871_snapshot())
+    assert [p["cash"] for p in three["players"]] == [580] * 3
+
+
 def test_the_auction_starts_with_seat_one_offering():
     """The first auctioneer is the first seat; its legal types are `offer`; the Union Bank (-1) is no seat."""
     g = engine_rs.BaseGame.new_titled(TITLE, {1: "a", 2: "b", 3: "c", 4: "d"}, None, 1871)
