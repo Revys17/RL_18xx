@@ -21,8 +21,16 @@ refuses the stock round's last move: "no divergence before rust rejects" at that
     CUDA_VISIBLE_DEVICES="" uv run python scripts/g1871_fuzz.py --players 3 4 --seeds 1-50 --out logs/fuzz/1871
 
 Rule sets: ``base`` (the code's readings) and ``bid5`` (``pdf_bid_multiple_of_5``: its bids are a subset of the
-code's, so Ruby, which has no 1871 options, replays them as they are). The printed rules' tie-breaks change what Ruby
-does, so their walks are the in-crate fuzz's only.
+code's, so Ruby, which has no 1871 options, replays them as they are), the default; and ``emr``
+(``pdf_emr_treasury_first``, the printed rules' forced-buy order: the company's whole treasury, the site's
+"Emergency Issue", then the president's sales, contribution or bankruptcy -- a subset of what Ruby takes, so Ruby
+replays those walks as they are too). The printed rules' tie-breaks change what Ruby does, so their walks are the
+in-crate fuzz's only.
+
+Picks: ``random`` (non-pass moves favoured), ``shares`` (the stock round's Union Bank purchases and exchanges),
+``long`` (whole games that last), ``split`` (``long``, and a split whenever one may be made, and during a split the
+companies' exchanges: Ruby's acceptance of the exchanges the generator offers beside the split's choices) and
+``treasury`` (``long``, and a company's own emergency sale whenever it is offered).
 """
 
 from __future__ import annotations
@@ -38,7 +46,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import engine_rs  # noqa: E402
 
 TITLE = "The Old Prince 1871"
-RULE_SETS = {"base": [], "bid5": ["pdf_bid_multiple_of_5"]}
+RULE_SETS = {"base": [], "bid5": ["pdf_bid_multiple_of_5"], "emr": ["pdf_emr_treasury_first"]}
+DEFAULT_RULE_SETS = ["base", "bid5"]
 LONG_WEIGHTS = {"buy_train": 3.0, "sell_shares": 0.05, "bankrupt": 0.0, "par": 0.3, "split": 0.5, "pass": 0.4}
 
 
@@ -47,6 +56,21 @@ def pick(moves: list[dict], rng: random.Random, style: str) -> dict:
     for m in moves:
         key = m["wire"]["type"] + ("/ub" if m["wire"].get("purchase_for") == -1 else "")
         by.setdefault(key, []).append(m)
+    if style == "split":
+        # the split's exchanges: a split whenever one may be made, a company's exchange during one
+        splitting = by.get("choose")
+        exchanges = [m for m in by.get("buy_shares", []) if m["wire"].get("entity_type") == "company"]
+        if by.get("split") and rng.random() < 0.6:
+            return finish(rng.choice(by["split"]), rng)
+        if splitting and exchanges and rng.random() < 0.5:
+            return finish(rng.choice(exchanges), rng)
+        style = "long"
+    if style == "treasury":
+        # a company's own emergency sale (its treasury) whenever it is offered
+        own = [m for m in by.get("sell_shares", []) if m["wire"].get("entity_type") == "corporation"]
+        if own and rng.random() < 0.7:
+            return finish(rng.choice(own), rng)
+        style = "long"
     if style == "long":
         # whole games that last: trains and payouts favoured, sales rare, never a voluntary bankruptcy (a forced
         # one, the only move left, still happens) -- about one walk in four reaches the D's end
@@ -70,6 +94,11 @@ def pick(moves: list[dict], rng: random.Random, style: str) -> dict:
     else:
         non_pass = [m for m in moves if m["wire"]["type"] != "pass"]
         m = rng.choice(non_pass) if non_pass and rng.random() < 0.8 else rng.choice(moves)
+    return finish(m, rng)
+
+
+def finish(m: dict, rng: random.Random) -> dict:
+    """The move's wire, a ranged move at a price in its range."""
     wire = dict(m["wire"])
     if m["range"]:
         lo, hi, step = m["range"]
@@ -152,9 +181,9 @@ def main() -> int:
     ap.add_argument("--players", type=int, nargs="+", default=[3, 4])
     ap.add_argument("--seeds", default="1-4")
     ap.add_argument("--moves", type=int, default=3000)
-    ap.add_argument("--rules", nargs="+", choices=sorted(RULE_SETS), default=sorted(RULE_SETS))
+    ap.add_argument("--rules", nargs="+", choices=sorted(RULE_SETS), default=DEFAULT_RULE_SETS)
     ap.add_argument("--out", default=None, help="directory for the recorded games")
-    ap.add_argument("--pick", choices=["random", "shares", "long"], default="random")
+    ap.add_argument("--pick", choices=["random", "shares", "long", "split", "treasury"], default="random")
     ap.add_argument("--full", action="store_true",
                     help="whole games (every round, to the game's end or --moves), not parked at the operating round")
     ap.add_argument("--policy", choices=["title", "rules", "restricted", "both"], default="both",
