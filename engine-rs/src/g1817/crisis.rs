@@ -66,6 +66,40 @@ impl BaseGame {
         self.g1817_emr_can_sell(pid, b, need, false)
     }
 
+    /// Rules 7.4: whether the player's cash and every sale the crisis allows (each corporation's largest sellable
+    /// bundle at its price now: no shares of a corporation in either zone, none that moves a presidency) together
+    /// cover the debt -- then the player must sell and may not go bankrupt ("If the player has sold all the shares
+    /// possible, and still can't make payment, he is bankrupt").
+    pub(crate) fn g1817_crisis_sales_cover(&self, pid: u32) -> bool {
+        let me = EntityId::player(pid);
+        let mut money = self.g1817_player_cash(pid) as i64;
+        let corps: Vec<String> = self.corporations.iter().map(|c| c.sym.clone()).collect();
+        for corp in corps {
+            if self.g1817_in_zone(&corp) {
+                continue;
+            }
+            let best = self
+                .g1817_bundles_for_corporation(&me, &corp)
+                .into_iter()
+                .filter(|b| self.g1817_emr_can_sell(pid, b, i32::MAX, false))
+                .map(|b| self.g1817_bundle_price(&corp, b.percent))
+                .max()
+                .unwrap_or(0);
+            money += best as i64;
+        }
+        money >= 0
+    }
+
+    /// The refusal of a bankruptcy while sales could cover the debt (rules 7.4).
+    pub(crate) fn g1817_bankrupt_too_soon_words(&self, pid: u32) -> String {
+        let owed = -self.g1817_player_cash(pid);
+        let name = self.players.iter().find(|p| p.id == pid).map_or_else(|| pid.to_string(), |p| p.name.clone());
+        format!(
+            "{name} can still cover the ${owed} owed by selling shares: a player goes bankrupt only after selling all \
+             the shares possible (1817 rules 7.4)"
+        )
+    }
+
     /// CashCrisis#process_sell_shares.
     pub(crate) fn g1817_crisis_process(&mut self, ent: &Ent, action: &Action) -> Result<(), GameError> {
         let Ent::Player(p) = ent else { return err("CashCrisis: not a player") };
