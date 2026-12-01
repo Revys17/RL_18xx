@@ -59,6 +59,8 @@ fn ruby_arg_keys(t: &str) -> Option<&'static [&'static str]> {
         "assign" => &["target", "target_type", "city"],
         "take_loan" => &["loan"],
         "payoff_loan" => &["loan"],
+        // 1817's (Ruby's Action::Short#args_to_h)
+        "short" => &["corporation"],
         "program_buy_shares" => &["corporation", "until_condition", "from_market", "auto_pass_after"],
         "program_share_pass" => &["unconditional", "indefinite"],
         "program_merger_pass" => &["corporations_by_round", "options"],
@@ -89,6 +91,10 @@ pub fn entity_player(g: &SiteGame, a: &Value) -> Option<Option<u32>> {
     let ent = s(a, "entity").unwrap_or_default();
     let game = &g.game;
     let corp_owner = |sym: &str| -> Option<u32> {
+        if game.g1817.is_some() {
+            // (1817: the holder of the president's certificate)
+            return game.g1817_president(sym).map(|p| g.site_id(p));
+        }
         if game.g1822.is_some() {
             // (a minor's owner or a major's president, as a site id)
             return game.g1822_corp_president(sym).map(|p| g.site_id(p));
@@ -114,6 +120,13 @@ pub fn entity_player(g: &SiteGame, a: &Value) -> Option<Option<u32>> {
 
 /// Ruby `active_players_id` (the round's active entities' players; every player not bankrupt when there are none).
 pub fn ruby_active_players(g: &mut SiteGame) -> Vec<u32> {
+    if g.game.g1817.is_some() {
+        let acting = super::g1817::active_players(g);
+        if !acting.is_empty() {
+            return acting;
+        }
+        return g.game.players.iter().filter(|p| !p.bankrupt).map(|p| g.site_id(p.id)).collect();
+    }
     if g.game.g1822.is_some() {
         let acting = super::g1822::active_players(g);
         if !acting.is_empty() {
@@ -145,8 +158,11 @@ pub fn actors(g: &mut SiteGame, a: &Value) -> Vec<u32> {
 
 /// The game's state as `set_game_state` stores it (§3.2): who acts, the round, the result, the end.
 pub fn state(g: &mut SiteGame, key: &Value) -> Value {
+    // (1817: the player the site gives a new corporation's home station to, where Ruby names every player; the key
+    // keeps Ruby's: `g1817::site_acting`)
+    let site_acting = if g.game.g1817.is_some() && !g.game.finished { super::g1817::site_acting(g) } else { None };
     json!({
-        "acting": key["acting"],
+        "acting": site_acting.map_or_else(|| key["acting"].clone(), |a| json!(a)),
         "round": key["round"],
         "turn": key["turn"],
         "round_num": key["round_num"],
@@ -266,6 +282,11 @@ pub struct Decision {
 /// process, a run with Rust's prices) or Err(refused: words).
 pub fn check(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
     let t = atype(a);
+    if g.game.g1817.is_some() {
+        // the generator decides (Ruby's set and the moves Ruby takes out of turn); a run must be the router's
+        // (docs/SITE_ENGINE_RS_1817.md)
+        return if t == "run_routes" { super::g1817::act::checked_run(g, a) } else { super::g1817::act::check_move(g, a) };
+    }
     if g.game.g1822.is_some() {
         // the generator decides (Ruby's set); a run must be the router's (docs/SITE_ENGINE_RS_1822.md §4.2)
         return if t == "run_routes" { super::g1822::act::checked_run(g, a) } else { super::g1822::act::check_move(g, a) };
@@ -289,7 +310,7 @@ fn check_program(g: &SiteGame, a: &Value) -> Result<(), String> {
     if s(a, "entity_type").as_deref().unwrap_or("player") != "player" || !pid.is_some_and(|p| g.players.iter().any(|x| x.0 == p)) {
         return Err(refused("Programs are a player's"));
     }
-    let offered: &[&str] = if g.game.title == "1867" {
+    let offered: &[&str] = if g.game.title == "1867" || g.game.g1817.is_some() {
         &["program_merger_pass", "program_buy_shares", "program_share_pass", "program_disable"]
     } else {
         &["program_buy_shares", "program_share_pass", "program_disable"]
@@ -481,6 +502,9 @@ pub fn bot_view(g: &mut SiteGame) -> Value {
     if g.game.g1822.is_some() {
         return super::g1822::bot_view(g, out);
     }
+    if g.game.g1817.is_some() {
+        return super::g1817::bot_view(g, out);
+    }
     let is_1867 = g.game.title == "1867";
     // the step's entity, and whether it is a player (1867's step says so: its private "3" and a player whose id is 3
     // are both "3" as strings; 1830's privates have letters)
@@ -546,12 +570,16 @@ pub fn bot_view(g: &mut SiteGame) -> Value {
 /// phase): every player not bankrupt (the finished round has no active entity). Checked on production's 31 games'
 /// bot views (read-only).
 fn finished_acting(g: &SiteGame) -> Vec<u32> {
+    // (1817: Ruby's rule itself, from the position: docs/SITE_ENGINE_RS_1817.md)
+    if g.game.g1817.is_some() {
+        return super::g1817::finished_acting(g);
+    }
     if let Some(a) = &g.acting_at_end {
         if !a.is_empty() {
             return a.clone();
         }
     }
-    if g.game.g1822.is_some() {
+    if g.game.g1822.is_some() || g.game.g1817.is_some() {
         return g.game.players.iter().filter(|p| !p.bankrupt).map(|p| g.site_id(p.id)).collect();
     }
     super::view::player_order(g).into_iter().filter(|p| g.game.players.iter().any(|x| x.id == *p && !x.bankrupt)).collect()

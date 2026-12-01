@@ -81,3 +81,19 @@ def generic_checkpoints(tmp_path_factory) -> dict:
         mg.save_checkpoint(model, path, titles=["1830"])
         paths[name] = path
     return paths
+
+
+def assert_rank_matches_best(positions):
+    """``played.rank`` is the played move's place in ``best``'s list of top moves: its own entry when it is one,
+    else (rank within the top moves) another price of the move at that place."""
+    for p in positions:
+        played = p.get("played") or {}
+        if p.get("final") or p.get("forced") or played.get("rank") is None:
+            continue
+        top = [b for b in p["best"] if b.get("top", True)]
+        mine = next((i for i, b in enumerate(top) if b.get("played")), None)
+        if mine is not None:
+            assert played["rank"] == mine + 1, p
+        elif played["rank"] <= len(top):
+            other = next(b for b in p["best"] if b.get("played"))
+            assert top[played["rank"] - 1]["index"] == other["index"] and "price" in other, p

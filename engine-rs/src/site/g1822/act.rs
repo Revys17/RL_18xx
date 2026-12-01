@@ -234,7 +234,7 @@ fn revenue_str(g: &SiteGame, corp: &str, hexes: &[String], dest_bonus: i32, sawm
 
 /// The hexes of a route's stops in the order the train reaches them (the site's Ruby `Route#visited_hexes`: the
 /// connections' nodes in turn, one entry per stop; a local run's one stop).
-fn visited(r: &crate::actions::RouteData) -> Vec<String> {
+pub(crate) fn visited(r: &crate::actions::RouteData) -> Vec<String> {
     if let Some(c) = r.connections.first().filter(|c| c.first().map(String::as_str) == Some("local")) {
         return c.get(1).cloned().into_iter().collect();
     }
@@ -369,7 +369,7 @@ fn sawmill_bonuses(g: &SiteGame, corp: &str, routes: &[crate::actions::RouteData
 /// A route with Ruby's `hexes` (`Route#hexes` from the track, one entry per stop: both cities of an OO hex count, as
 /// RunRoutes#to_h stores them) where its list has fewer hexes than stops, or none (rl18xx-next's RunRoutes#h_to_args
 /// takes them from the track then); `fallback`'s when the connections say nothing.
-fn with_ruby_hexes(mut r: crate::actions::RouteData, fallback: &[String]) -> crate::actions::RouteData {
+pub(crate) fn with_ruby_hexes(mut r: crate::actions::RouteData, fallback: &[String]) -> crate::actions::RouteData {
     r.revenue = None;
     if r.hexes.is_empty() || r.hexes.len() < r.nodes.len() {
         r.hexes = visited(&r);
@@ -381,12 +381,12 @@ fn with_ruby_hexes(mut r: crate::actions::RouteData, fallback: &[String]) -> cra
 }
 
 /// A route's single "local" connection (`[["local", hex]]`, Ruby's Route#connection_hexes of a local train's one stop).
-fn is_local(r: &crate::actions::RouteData) -> bool {
+pub(crate) fn is_local(r: &crate::actions::RouteData) -> bool {
     r.connections.len() == 1 && r.connections[0].first().map(String::as_str) == Some("local")
 }
 
 /// A connection's hex ("D35 0.1", an ambiguous one-hex connection, is D35's).
-fn hex_of(h: &str) -> &str {
+pub(crate) fn hex_of(h: &str) -> &str {
     h.split(' ').next().unwrap_or("")
 }
 
@@ -399,7 +399,7 @@ fn hex_of(h: &str) -> &str {
 /// which Ruby's chain search finds both ways round), only as the router writes it. None for any other connections.
 /// With it, the stops in the order the train reaches them (Ruby's `Route#stops`, which its pricing and the mail
 /// contracts read; `node_signatures` need not be in that order): the router's, or their reverse.
-fn ruby_form(conns: &[Vec<String>], canon: &crate::actions::RouteData) -> Option<(crate::actions::RouteData, Vec<String>)> {
+pub(crate) fn ruby_form(conns: &[Vec<String>], canon: &crate::actions::RouteData) -> Option<(crate::actions::RouteData, Vec<String>)> {
     let k = canon.connections.len();
     let one_hex = canon.connections.iter().any(|c| c.first().map(|h| hex_of(h)) == c.last().map(|h| hex_of(h)));
     if is_local(canon) || one_hex || canon.nodes.len() != k + 1 {
@@ -448,7 +448,7 @@ fn ruby_form(conns: &[Vec<String>], canon: &crate::actions::RouteData) -> Option
 
 /// The hexes of a posted route's stops, sorted, from its connections (Ruby's Route#connection_data: each connection
 /// runs from one stop to the next).
-fn stop_hexes(r: &crate::actions::RouteData) -> Vec<String> {
+pub(crate) fn stop_hexes(r: &crate::actions::RouteData) -> Vec<String> {
     let mut bare = r.clone();
     bare.connections = r.connections.iter().map(|c| c.iter().map(|h| hex_of(h).to_string()).collect()).collect();
     let mut out = visited(&bare);
@@ -457,7 +457,7 @@ fn stop_hexes(r: &crate::actions::RouteData) -> Vec<String> {
 }
 
 /// The hexes of a route's stops, sorted, from its nodes ("D35-1").
-fn node_hexes(r: &crate::actions::RouteData) -> Vec<String> {
+pub(crate) fn node_hexes(r: &crate::actions::RouteData) -> Vec<String> {
     let mut out: Vec<String> = r.nodes.iter().map(|n| n.rsplit_once('-').map_or(n.as_str(), |x| x.0).to_string()).collect();
     out.sort();
     out

@@ -1632,15 +1632,31 @@ def build_parser():
         "/api/health): the local copy of 18xx.games (9292) has an engine panel. Repeatable",
     )
     p.add_argument(
+        "--api-token-file", type=str, default=None,
+        help="A file holding the token the site's server sends (X-Advisor-Token) on /api/analysis*: required "
+        "there when given (the site asks from a container, without an Origin); without it those routes answer "
+        "extension origins only",
+    )
+    p.add_argument(
+        "--require-token", action="store_true",
+        help="Require the --api-token-file token on every /api/* route, not only /api/analysis*, and answer no "
+        "extension origins: for an instance that serves the site's server only",
+    )
+    p.add_argument(
+        "--analysis-cache-dir", type=str, default="~/.cache/rl18xx-advisor/analysis",
+        help="Where finished analyses are kept (one JSON file each), so a restart keeps them",
+    )
+    p.add_argument(
         "--bots", action="store_true",
         help="Also play bot seats: on the local copy of 18xx.games and/or 18xx.games, each switched on and off "
         "on the admin page /admin (rl18xx/agent/advisor/bot_hub.py)",
     )
     p.add_argument(
         "--title-policy", type=str, action="append", default=[], metavar="TITLE=CHECKPOINT[@T]",
-        help="--bots: also play bot seats of TITLE (1867) on the local site, with this title-generic checkpoint's "
-        "own moves (no search), sampled at softmax(log p / T) (default T: its run's learner_temperature, as its "
-        "evals played). Repeatable (rl18xx/agent/advisor/titled.py)",
+        help="--bots: also play bot seats of TITLE (1867, 1822) on the local site, with this title-generic "
+        "checkpoint's own moves (no search), sampled at softmax(log p / T) (default T: its run's learner_temperature, "
+        "as its evals played). Also the policy of the site's analysis of TITLE's finished games (/api/analysis*; "
+        "without --title-search it is policy only). Repeatable (rl18xx/agent/advisor/titled.py, titled_analysis.py)",
     )
     p.add_argument(
         "--title-search", type=str, action="append", default=[],
@@ -1649,7 +1665,8 @@ def build_parser():
         "title's moves with that policy's priors (at its T unless :ptemp=) and price cells and this title-generic "
         "critic's values (#score by default; #win, #blend=<w>; 'self': the policy's own heads), the most visited "
         "move played. Default the 1830 bots' settings: @400/0.05:mean,dedupe,par=8 (rl18xx/agent/alphazero/"
-        "generic_search.py). Repeatable, one per title",
+        "generic_search.py). Also the analysis's value: its win estimates (the critic's win head), the searches "
+        "that verify verdicts (200 readouts) and think longer, with these settings. Repeatable, one per title",
     )
     p.add_argument(
         "--bot-settings", type=str, default="~/.config/18xx/bot_hub.json",

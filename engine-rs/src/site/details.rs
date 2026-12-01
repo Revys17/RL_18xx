@@ -12,7 +12,7 @@ pub fn restart_info(g: &SiteGame) -> Value {
         "lastTurnStart": g.last_turn_start,
         "lastGameActionId": g.last_game_action_id,
         "undoPossible": g.last_game_action_id > 0,
-        "auction": matches!(g.game.round, Round::Auction(_)),
+        "auction": if g.game.g1817.is_some() { g.game.r17().kind == crate::g1817::RoundKind::Auction } else { matches!(g.game.round, Round::Auction(_)) },
     })
 }
 
@@ -29,6 +29,8 @@ pub fn meta(g: &SiteGame) -> Value {
         "round": super::view::round_info(g)["name"],
         "acting": if g.game.g1822.is_some() {
             super::g1822::active_players(g)
+        } else if g.game.g1817.is_some() {
+            super::g1817::active_players(g)
         } else if g.game.title == "1867" {
             super::g1867::active_players(&mut g.game.clone_for_search())
         } else {
@@ -45,6 +47,9 @@ pub fn meta(g: &SiteGame) -> Value {
 /// company's last routes (with tracks) and the hexes it last laid.
 pub fn last_run_info(g: &SiteGame, sym: Option<&str>) -> Value {
     use crate::rounds::OperatingStep as S;
+    if g.game.g1817.is_some() {
+        return super::g1817::view::last_run_info(g, sym);
+    }
     let offered = !matches!(&g.game.round, Round::Operating(s) if s.crowded_corps.is_empty() && matches!(s.step, S::RunRoutes | S::Dividend));
     let mut operators = Vec::new();
     // Ruby operated_operators: the game's corporations (1867: Ruby's @corporations, in its order) that have operated
@@ -98,7 +103,9 @@ pub fn last_run_info(g: &SiteGame, sym: Option<&str>) -> Value {
 pub fn details(g: &mut SiteGame, parts: &Value) -> Result<Value, String> {
     let want = |p: &str| parts.as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(p)));
     let mut out = serde_json::Map::new();
-    if want("tiles") && g.game.g1822.is_some() {
+    if want("tiles") && g.game.g1817.is_some() {
+        out.insert("tiles".into(), super::g1817::view::tiles(g));
+    } else if want("tiles") && g.game.g1822.is_some() {
         // the 1822 engine's supply: what is left of each tile (an unlimited one: Ruby's supply holds one at a time)
         let title = g.game.title_def();
         let total: Vec<(&str, u32)> = title.tile_counts();
@@ -165,6 +172,9 @@ pub fn liquidity(g: &SiteGame, pid: u32) -> i32 {
     let game = &g.game;
     // (the engine's player: the 1822 family's seat)
     let pid = g.seat(pid);
+    if game.g1817.is_some() {
+        return super::g1817::view::liquidity(g, pid);
+    }
     let Some(p) = game.players.iter().find(|x| x.id == pid) else { return 0 };
     let is_1867 = game.title == "1867";
     let family = game.g1822.is_some();
@@ -227,6 +237,9 @@ pub fn program_info(g: &SiteGame, pid: u32) -> Value {
     use crate::entities::EntityId;
     if g.finished() || !g.game.players.iter().any(|p| p.id == g.seat(pid)) {
         return Value::Null;
+    }
+    if g.game.g1817.is_some() {
+        return super::g1817::view::program_info(g, pid);
     }
     let pe = EntityId::player(g.seat(pid));
     let mut buyable = Vec::new();

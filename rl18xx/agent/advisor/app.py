@@ -28,6 +28,13 @@ files or logs).
 - ``GET`` / ``POST /api/health``: the loaded checkpoints.
 - ``GET /debug`` (``--debug-page`` only): paste or upload a game JSON and see
   the extension's panel for it.
+- ``/api/analysis*`` (``analysis_jobs``; the site's analysis of finished games):
+  ``POST /api/analysis`` ``{game, depth}`` queues a whole-game analysis (202
+  ``{job, status}``; the same game and depth give the same job or its cached
+  result), ``GET /api/analysis/<job>`` its ``status``, ``progress`` and
+  ``result``; ``POST /api/analysis/think`` ``{game, action_id, readouts}`` and
+  ``GET /api/analysis/think/<job>`` a search at the position after a site action;
+  ``POST /api/analysis/eval`` ``{game}`` the display value net at every position.
 
 It serves on 127.0.0.1 unless ``--host`` says otherwise (``--host 0.0.0.0`` for a
 browser on another machine of the LAN). Only requests addressed to an IP address,
@@ -37,12 +44,22 @@ can't forge) reach the API -- plus, with ``--debug-page``, the backend's own pag
 with ``--web-site-port P`` the pages of a site served on port P of this machine (the local
 copy of 18xx.games, whose game page has an engine panel), for ``/api/health`` and
 ``/api/advise`` only.
+
+With ``--api-token-file F`` every ``/api/analysis*`` request must carry ``X-Advisor-Token``
+with F's contents (401 otherwise): the site's server asks from a container, with no
+Origin and as ``host.docker.internal``, so the token replaces the origin and host
+checks for those routes (and ``/api/health``). Without it they follow the extension
+rules above. ``--require-token`` makes the token the only way in for every ``/api/*``
+route (no extension origins: an Origin header is easy to forge outside a browser), for
+an instance that serves the site only.
 """
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import logging
+import os
 import socket
 import threading
 import traceback
@@ -56,6 +73,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from rl18xx.agent.advisor.advisor import DEFAULT_READOUTS, Advisor, SearchBusy
 from rl18xx.agent.advisor.autoplay import AutoplayError, SiteView
 from rl18xx.agent.advisor.live_game import LiveGame, UnsupportedGame, support_problem
+
+TOKEN_HEADER = "X-Advisor-Token"
 
 LOGGER = logging.getLogger(__name__)
 
@@ -140,20 +159,76 @@ def web_page_origin(origin: str, ports) -> bool:
     return parts.scheme in ("http", "https") and port in ports and host_allowed(parts.hostname)
 
 
-def create_app(advisor: Advisor, *, port: int, debug_page: bool = False, web_site_ports=()) -> Flask:
+def read_token_file(path) -> str:
+    """The API token in ``path`` (``--api-token-file``), stripped; SystemExit if missing or empty
+    (never echoing the file)."""
+    path = os.path.expanduser(str(path))
+    try:
+        with open(path) as f:
+            token = f.read().strip()
+    except OSError as e:
+        raise SystemExit(f"--api-token-file {path}: {e.strerror}") from None
+    if len(token) < 16:
+        raise SystemExit(f"--api-token-file {path}: the token must have at least 16 characters")
+    return token
+
+
+def is_analysis_path(path: str) -> bool:
+    return path == "/api/analysis" or path.startswith("/api/analysis/")
+
+
+def create_app(
+    advisor: Advisor,
+    *,
+    port: int,
+    debug_page: bool = False,
+    web_site_ports=(),
+    api_token: Optional[str] = None,
+    analysis=None,
+    require_token: bool = False,
+) -> Flask:
+    """The Flask app. ``api_token``: required (``X-Advisor-Token``) on ``/api/analysis*``;
+    ``analysis``: the ``AnalysisService`` (default: one with the disk cache in its default place)."""
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_BYTES
     games = GameCache()
     own_origins = {f"http://{host}:{port}" for host in LOCAL_HOSTS} if debug_page else set()
     web_ports = {int(p) for p in web_site_ports or ()}
+    token_bytes = api_token.encode() if api_token else None
+    if require_token and token_bytes is None:
+        raise ValueError("require_token needs an api_token")
+    service_box: dict = {"service": analysis}
+
+    def service():
+        if service_box["service"] is None:
+            from rl18xx.agent.advisor.analysis_jobs import AnalysisService
+
+            service_box["service"] = AnalysisService(advisor)
+        return service_box["service"]
 
     def origin_allowed(origin: str, path: str) -> bool:
         if origin.startswith(EXTENSION_ORIGINS) or origin in own_origins:
             return True
         return path in WEB_PAGE_PATHS and web_page_origin(origin, web_ports)
 
+    def token_ok() -> bool:
+        given = request.headers.get(TOKEN_HEADER, "")
+        return token_bytes is not None and hmac.compare_digest(given.encode(), token_bytes)
+
     @app.before_request
     def guard():
+        path = request.path
+        if require_token and path.startswith("/api/"):
+            if not token_ok():
+                return jsonify({"error": f"Missing or wrong {TOKEN_HEADER}"}), 401
+            return None
+        if token_bytes is not None and is_analysis_path(path):
+            # The token replaces the host and origin checks (a server asks, as host.docker.internal).
+            if not token_ok():
+                return jsonify({"error": f"Missing or wrong {TOKEN_HEADER}"}), 401
+            return None
+        if path == "/api/health" and token_ok():
+            return None
         if not host_allowed(urlsplit(f"//{request.host or ''}").hostname):
             return jsonify({"error": "This server only answers to an IP address or this machine's name"}), 403
         if request.path.startswith("/api/") and not origin_allowed(request.headers.get("Origin", ""), request.path):
@@ -176,7 +251,95 @@ def create_app(advisor: Advisor, *, port: int, debug_page: bool = False, web_sit
 
     @app.route("/api/health", methods=["GET", "POST"])
     def health():
-        return jsonify({"ok": True, "checkpoints": advisor.models.labels})
+        out = {"ok": True, "checkpoints": advisor.models.labels}
+        if service_box["service"] is not None:
+            out["analysis"] = service_box["service"].health()
+        return jsonify(out)
+
+    # ------------------------------------------------------------ analysis (Contract C)
+    def analysis_body():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return None, (jsonify({"error": "Expected a JSON object"}), 400)
+        return body, None
+
+    def analysis_error(e: Exception):
+        from rl18xx.agent.advisor.analysis import BadGame
+        from rl18xx.agent.advisor.analysis_jobs import QueueFull
+
+        from rl18xx.agent.advisor.analysis_jobs import PolicyOnly
+
+        if isinstance(e, UnsupportedGame):
+            body = {"error": str(e), "unsupported": True}
+            if getattr(e, "reason", None):
+                body["reason"] = e.reason
+            return jsonify(body), 422
+        if isinstance(e, PolicyOnly):
+            return jsonify({"error": str(e), "reason": PolicyOnly.reason}), 422
+        if isinstance(e, (BadGame, ValueError, TypeError)):
+            return jsonify({"error": str(e)}), 400
+        if isinstance(e, QueueFull):
+            return jsonify({"error": str(e)}), 503
+        return _failure("analysis", None, e)
+
+    def job_answer(job, position, status: int = 200):
+        if job is None:
+            return jsonify({"error": "No such job"}), 404
+        return jsonify(job.to_dict(position)), status
+
+    @app.route("/api/analysis", methods=["POST"])
+    def analysis_submit():
+        body, error = analysis_body()
+        if error:
+            return error
+        depth = body.get("depth") or "standard"
+        try:
+            job, position = service().submit(body.get("game"), depth)
+        except Exception as e:
+            return analysis_error(e)
+        out = {"job": job.id, "status": job.status}
+        if position is not None:
+            out["queue_position"] = position
+        return jsonify(out), 202
+
+    @app.route("/api/analysis/<job_id>", methods=["GET"])
+    def analysis_status(job_id):
+        return job_answer(*service().get(job_id))
+
+    @app.route("/api/analysis/think", methods=["POST"])
+    def analysis_think():
+        body, error = analysis_body()
+        if error:
+            return error
+        action_id, readouts = body.get("action_id"), body.get("readouts")
+        if not all(isinstance(x, int) and not isinstance(x, bool) for x in (action_id, readouts)):
+            return jsonify({"error": "action_id and readouts must be integers"}), 400
+        try:
+            job, position = service().submit_think(body.get("game"), action_id, readouts)
+        except Exception as e:
+            return analysis_error(e)
+        out = {"job": job.id, "status": job.status}
+        if position is not None:
+            out["queue_position"] = position
+        return jsonify(out), 202
+
+    @app.route("/api/analysis/think/<job_id>", methods=["GET"])
+    def analysis_think_status(job_id):
+        job, position = service().get_think(job_id)
+        if job is None:
+            # Searches live in memory only: gone after a restart (or once THINKS_KEPT newer ones exist).
+            return jsonify({"error": "No such search: the advisor no longer has it, ask again", "lost": True}), 404
+        return job_answer(job, position)
+
+    @app.route("/api/analysis/eval", methods=["POST"])
+    def analysis_eval():
+        body, error = analysis_body()
+        if error:
+            return error
+        try:
+            return jsonify(service().evaluate(body.get("game")))
+        except Exception as e:
+            return analysis_error(e)
 
     @app.route("/api/advise", methods=["POST"])
     def advise():
@@ -356,29 +519,47 @@ def parse_title_search(spec: str, policy: str):
     return title, search
 
 
-def load_title_policies(args, device: str) -> dict:
-    """``--title-policy`` (and ``--title-search``) -> {title: ``titled.TitledPolicy``}: the bots' policies for titles
-    other than 1830, each searched with its title's ``--title-search`` critic when one is given."""
-    from rl18xx.agent.advisor.titled import TitledPolicy
-
+def title_specs(args) -> dict:
+    """``--title-policy`` (and ``--title-search``) -> {title: (checkpoint, temperature or None, ``generic_search.SearchSpec``
+    or None)}."""
     specs = {}
     for spec in getattr(args, "title_policy", None) or []:
         title, path, temperature = parse_title_policy(spec)
         if title in specs:
             raise ValueError(f"--title-policy: {title} given twice")
-        specs[title] = (path, temperature)
-    searches = {}
+        specs[title] = (path, temperature, None)
     for spec in getattr(args, "title_search", None) or []:
         title = str(spec).partition("=")[0]
         if title not in specs:
             raise ValueError(f"--title-search {spec!r}: no --title-policy for {title}")
-        if title in searches:
+        if specs[title][2] is not None:
             raise ValueError(f"--title-search: {title} given twice")
-        searches[title] = parse_title_search(spec, specs[title][0])[1]
+        specs[title] = (specs[title][0], specs[title][1], parse_title_search(spec, specs[title][0])[1])
+    return specs
+
+
+def load_title_policies(args, device: str, specs: Optional[dict] = None) -> dict:
+    """``--title-policy`` (and ``--title-search``) -> {title: ``titled.TitledPolicy``}: the bots' policies for titles
+    other than 1830, each searched with its title's ``--title-search`` critic when one is given."""
+    from rl18xx.agent.advisor.titled import TitledPolicy
+
+    specs = title_specs(args) if specs is None else specs
     return {
-        title: TitledPolicy(title, path, device=device, temperature=temperature, search=searches.get(title))
-        for title, (path, temperature) in specs.items()
+        title: TitledPolicy(title, path, device=device, temperature=temperature, search=search)
+        for title, (path, temperature, search) in specs.items()
     }
+
+
+def titled_analysis_systems(specs: dict, device: str) -> dict:
+    """{title: a callable building its ``titled_analysis.TitledSystem``} for the analysis (``analysis_jobs`` builds one
+    on the first analysis of its title): the ``--title-policy`` checkpoint and, with ``--title-search``, its critic
+    and search settings (the critic's win head); without one the title's analysis is policy only."""
+    from rl18xx.agent.advisor.titled_analysis import TitledSystem
+
+    def factory(title, path, temperature, search):
+        return lambda: TitledSystem(title, path, temperature=temperature, search=search, device=device)
+
+    return {title: factory(title, *spec) for title, spec in specs.items()}
 
 
 def run(args) -> None:
@@ -390,7 +571,9 @@ def run(args) -> None:
         torch.set_num_threads(args.cpu_threads)
     models = load_models(args, device)
     labels = models.labels
-    title_policies = load_title_policies(args, device)
+    specs = title_specs(args)
+    # The bots' title policies (only they play); the analysis builds its own on its first game of a title.
+    title_policies = load_title_policies(args, device, specs) if getattr(args, "bots", False) else {}
     for title, policy in title_policies.items():
         labels[f"play_{title}"] = policy.label  # shown by /api/health and the admin page
         LOGGER.info(
@@ -408,7 +591,41 @@ def run(args) -> None:
     )
     advisor = Advisor(models)
     web_site_ports = getattr(args, "web_site_port", None) or []
-    app = create_app(advisor, port=args.port, debug_page=args.debug_page, web_site_ports=web_site_ports)
+    token_file = getattr(args, "api_token_file", None)
+    api_token = read_token_file(token_file) if token_file else None
+    require_token = bool(getattr(args, "require_token", False))
+    if require_token and api_token is None:
+        raise SystemExit("--require-token needs --api-token-file")
+    from rl18xx.agent.advisor.analysis_jobs import DEFAULT_CACHE_DIR, AnalysisService
+
+    analysis = AnalysisService(
+        advisor,
+        getattr(args, "analysis_cache_dir", None) or DEFAULT_CACHE_DIR,
+        titled=titled_analysis_systems(specs, device),
+    )
+    for title, (path, _, search) in specs.items():
+        LOGGER.info(
+            "Analysis of %s games: %s%s",
+            title,
+            path,
+            f" + {search.value}" if search and search.value else " (policy only)",
+        )
+    app = create_app(
+        advisor,
+        port=args.port,
+        debug_page=args.debug_page,
+        web_site_ports=web_site_ports,
+        api_token=api_token,
+        analysis=analysis,
+        require_token=require_token,
+    )
+    if require_token:
+        LOGGER.info("Every /api/* route requires the token (--require-token): no extension origins")
+    LOGGER.info(
+        "Analysis API /api/analysis*: %s; results cached in %s",
+        f"token from {token_file}" if api_token else "extension origins only (no --api-token-file)",
+        analysis.cache_dir,
+    )
     if getattr(args, "bots", False):
         from rl18xx.agent.advisor import admin
         from rl18xx.agent.advisor.bot_hub import BotHub

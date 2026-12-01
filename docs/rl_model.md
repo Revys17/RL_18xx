@@ -2513,6 +2513,17 @@ The site session's dev check (`docs/rl18xx-next/DEPLOY.md` "1822's bots"): four 
 
 Switch / rollback: `~/longrun/experiments/bots_1822u300_20261129/switch.sh apply|rollback <unit>`.
 
+### The site's analysis of 1867 and 1822 games (2026-11-30)
+
+The advisor's `/api/analysis*` (the site's lichess-style analysis of finished games, `docs/advisor_analysis.md`)
+also serves 1867 and 1822 on these models: `titled_analysis.py` follows a site game as the bots do and gives the
+1830 result's fields (the critic's win estimates per position, the policy's top 3 and the played move's
+probability, verdicts from 200-readout `generic_search` searches, think longer, the eval graph) with plain-word
+moves (`describe_titled.py`). `--title-policy` / `--title-search` configure it; the analysis reads the critic's win
+head. Critics checked on held-out human games (`scripts/eval_generic_value.py`): 1822 u480 win CE 0.848 vs
+equal-odds 1.386, 1867 u2000 0.786 vs 1.335, both improving through every fifth of the game, so 1822 gets the
+full analysis (policy u300 + critic u480), not a policy-only one.
+
 ### Not done / open
 
 1. **Head-to-head evals of generic searches: done** (2026-11-15, next section). The search-learning generator still has

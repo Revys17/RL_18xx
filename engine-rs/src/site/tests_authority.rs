@@ -16,6 +16,7 @@ fn fixture(name: &str) -> Value {
         "bank_broken" => include_str!("../../site/fixtures/bank_broken.json"),
         "g1867_21268" => include_str!("../../site/fixtures/g1867_21268.json"),
         "g1867_nationalization_cash" => include_str!("../../site/fixtures/g1867_nationalization_cash.json"),
+        "g1817_dev_1319_811" => include_str!("../../site/fixtures/g1817_gen/dev-1319-811.json"),
         _ => panic!("no fixture {name}"),
     };
     serde_json::from_str(text).unwrap()
@@ -244,6 +245,26 @@ fn a_minor_won_at_auction_stops_a_share_pass_program() {
     assert_eq!(autos[0]["reason"], "Corporation TGB parred");
     // Player 3 keeps the turn: the recorded next move (their own pass) is legal there
     assert!(authority::decide(&mut g, &action(&data, 390), None, 1_800_000_000).is_ok());
+}
+
+#[test]
+fn an_auction_settled_by_a_corporate_action_stops_a_share_pass_program() {
+    // 1817, the dev site's game 1319 of its test users (five_shorts + modern_trains): at 808 Player 1 (56) opens A&A's
+    // auction at $115 (its home station 809); Player 4 (59), the bidder to act, turns on program_share_pass at 810 and
+    // at 811 has their R redeem a share instead of bidding, which passes them out of the auction (Ruby: "lbfb_p3
+    // passes on A&A"), so 56 wins and pars A&A within 811 (win_bid's Par carries 811's id, after the program). Ruby's
+    // programmer then disables 59's share pass ("Corporation A&A parred") where the site passed for 59 (the dev site's
+    // Ruby check: autos_differ)
+    let data = fixture("g1817_dev_1319_811");
+    let mut g = before(&data, 811);
+    let mut a = action(&data, 811);
+    a.as_object_mut().unwrap().remove("auto_actions");
+    let d = authority::decide(&mut g, &a, Some(59), 1_800_000_000).unwrap();
+    let autos = d.action["auto_actions"].as_array().unwrap();
+    assert_eq!(autos.len(), 1, "{autos:?}");
+    assert_eq!(autos[0]["type"], "program_disable");
+    assert_eq!(autos[0]["entity"], json!(59));
+    assert_eq!(autos[0]["reason"], "Corporation A&A parred");
 }
 
 #[test]
