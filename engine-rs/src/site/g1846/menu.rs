@@ -923,10 +923,8 @@ fn dear_lays_besides(g: &SiteGame, mine: &[Offer]) -> Vec<Value> {
             format!("{hex}: ${cost} {what}, {name} has ${cash}")
         };
         let base = tile.rsplit_once('-').map_or(tile.clone(), |x| x.0.to_string());
-        let w = game.g1846_move_wire(&m);
-        let action = super::to_site(g, &w);
         out.push(json!({"hex": hex, "tile": tile, "name": base, "color": tile_color(g, &base), "rotation": rotation, "cost": cost,
-                        "cash": cash, "why": why, "action": action}));
+                        "cash": cash, "why": why}));
     }
     out
 }

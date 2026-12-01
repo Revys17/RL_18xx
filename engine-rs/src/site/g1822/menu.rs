@@ -798,8 +798,8 @@ pub fn tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Result<Va
 }
 
 /// The lays the rules allow the operating company in its Track step but its treasury can't pay for now (Ruby offers
-/// them in its tile selector and refuses them when laid: "15 has 10 and cannot spend 40"): each with the hex, its
-/// action as the site would post it, the lay's cost and the words why. Found as the generator's own lays with the
+/// them in its tile selector and refuses them when laid: "15 has 10 and cannot spend 40"): each with the hex, the
+/// tile and rotation, the lay's cost and the words why (no action: the page can't post one). Found as the generator's own lays with the
 /// treasury made deep (`legal_moves` on a copy), less the lays offered now; the cost is the copy's spend on the lay,
 /// its parts the hex's terrain (`g1822_upgrade_cost`) and the water borders the new track leads up to (Ruby
 /// `G1822::Tracker#remove_border_calculate_cost!`: a border is paid when the laid tile's track points into it,
@@ -878,11 +878,8 @@ pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
             parts.push(format!("The lay costs {cur}{cost}"));
         }
         let why = format!("{}; {name} has {cur}{cash}", parts.join("; "));
-        let name_t = base.clone();
-        let w = g.game.g1822_move_wire(&m);
-        let action = super::to_site(g, &w);
-        out.push(json!({"hex": hex, "tile": tile, "name": name_t, "rotation": rotation, "cost": cost, "cash": cash,
-                        "terrain": terrain, "borders": crossed, "why": why, "action": action}));
+        out.push(json!({"hex": hex, "tile": tile, "name": base, "rotation": rotation, "cost": cost, "cash": cash,
+                        "terrain": terrain, "borders": crossed, "why": why}));
     }
     out
 }
