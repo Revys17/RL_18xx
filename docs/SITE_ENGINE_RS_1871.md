@@ -1,6 +1,6 @@
 # The site on engine-rs: 1871 (package A, the engine site layer)
 
-Status: **package A built, 2026-12-01** (branch `site/engine-rs-1871`, RL_18xx worktree `.claude/worktrees/site-engine-1871`,
+Status: **package A built, 2026-12-01; the verification's findings fixed (§13)** (branch `site/engine-rs-1871`, RL_18xx worktree `.claude/worktrees/site-engine-1871`,
 from `site/site-polish-1` 05fd367 -- production's engine pin -- with `port/g1871` 83549d3 merged; nothing pushed, nothing
 merged into master). "The Old Prince 1871" joins 1830, 1867, 1822, 1822CA, 1817 and 1846 on the site's Rust engine:
 **3-4 players, people only** (no bot seat; `BOT_TITLES` unchanged), the twelve printed-rules switches as optional
@@ -95,10 +95,13 @@ keys); 1830, 1867, 1822, 1822CA, 1817 and 1846 keep their paths (every earlier s
 
 `titles` += `"The Old Prince 1871"`; api 3 and key 2 unchanged; WasmGame's methods unchanged. New keys in `version()`
 (`site_engine version`, `WasmGame.version()`):
-- **`ruleOptions`** `{"The Old Prince 1871": [{sym, short_name, desc, default, reading, switch}]}`: the lobby's optional
-  rules, one per switch: `sym` the rule a table may name (`pdf_<x>` while the code's reading is the default, else
-  `code_<x>`), `short_name` ("Printed rules: King's Mail pays $60"), `desc` the one line saying which reading it gives
-  (the PDF's section, or "18xx.games code"), `default` the words of the default reading, `reading` "pdf" / "code".
+- **`ruleOptions`** `{"The Old Prince 1871": [{sym, short_name, desc, default, defaultName, reading, switch}]}`: the
+  lobby's optional rules, one per switch: `sym` the rule a table may name (`pdf_<x>` while the code's reading is the
+  default, else `code_<x>`), `short_name` the offered reading's own name ("Printed rules: King's Mail pays $60"; a
+  flipped default offers "18xx.games: King's Mail pays $80"), `desc` its one line (the printed rules' section, or "as
+  18xx.games plays it"), `default` / `defaultName` the default reading's words and name, `reading` "pdf" / "code".
+  `RULE_WORDS` names and words both readings of every switch (§13: before, a flip offered `code_<x>` under the printed
+  reading's name).
   Ruby's meta has no 1871 rules, so B's lobby reads these from engine-rs (rl18xx-next `lib/titles.rb`'s site rule list
   for 1871 = these `sym`s).
 - **`playerRanges`** `{"The Old Prince 1871": [3, 4]}`.
@@ -161,7 +164,7 @@ own-only move; `othersLeftOut [{kind train / company, sym, from?, owner, ownerNa
 | Stations | `tokens [{hex, city, cities, price, action}]` |
 | Runs (H by hex edges, + with free towns) | `routes {pending, routerOnly: true, trains [{id, name, words}], words}`; `autoRoute()` |
 | Dividends (the PEIR's half pay; the 400 bonus) | `dividend [{kind payout / half / withhold, action, preview {revenue, toTreasury, players [{id, amount}], unionBank, priceFrom, priceTo, bonus {perShare 40, words} | null, words}}]` |
-| Trains (the depot's next; own companies' only; the PEIR one an OR); the emergency issue first | `trains [{train, name, price, short, mayContribute, presCash, words, action}]`, `trainBuy {corp, cash, mustBuy, presidentMayContribute, president, unionBankPresides, unionBankCash, others [own corporations' trains, ranged], canIssue, peir {oneDepotTrainPerOR, boughtThisOR, neverMustBuy}, presidentSold, othersWords, words}`, **`issue [{corp, shares, percent, receives, priceFrom, priceTo, action, words}]`**, `sell` (the president's or the Union Bank's: `unionBank: true`, entity -1) + `mustSell {kind train, owed, corp, sell}` |
+| Trains (the depot's next; own companies' only; the PEIR one an OR); the emergency issue first | `trains [{train, name, price, short, mayContribute, presCash, words, action}]`, `trainBuy {corp, cash, mustBuy, presidentMayContribute, president, unionBankPresides, unionBankCash, others [own corporations' trains, ranged, with `faceValue`], canIssue, peir {oneDepotTrainPerOR, boughtThisOR, neverMustBuy}, presidentSold, othersWords, words (also why it needn't buy)}`, **`issue [{corp, shares, percent, receives, priceFrom, priceTo, action, words}]`**, `sell` (the president's or the Union Bank's: `unionBank: true`, entity -1) + **`mustSell {kind train, forced: true, owed, corp, sell}` only where the company must buy a train** (the sales fund it), else **`freeSell {corp, cash, owed, cheapest, reason, fundsTrain: false, blocksOtherTrains, unionBankPresides, words}`** with each sale `fundsTrain: false`, `blocksOtherTrains`, `words` (Ruby offers such sales whenever the company can't pay the cheapest train, but only a company that must buy may take its president's money: §13) |
 | The Hunslet's train, any time in the turn | **`hunslet {company HSE, name, corp, train {id, name, price}, action, words}`** |
 | The Hunslet into a company ($1-200, the president's own) | `buyCompany {corp, cash, offers [{sym, name, value, min, max, action, range, words}], blocking, window}` |
 | Discard | `discard [{corp, train, name, own, action}]` |
@@ -171,7 +174,9 @@ own-only move; `othersLeftOut [{kind train / company, sym, from?, owner, ownerNa
 ### 4.4 StaticInfo
 
 `layout` "flat"; `corporations` in Ruby's order with `name` (full name), `type`, `capitalization`, `floatPercent`,
-`shares`; `companies` (with `peir`, `minPrice`, `maxPrice`); **`market`** the 2-D grid with Ruby's cell types (`par`,
+`shares`; `companies` (with `peir`, `minPrice`, `maxPrice`, and `comesWith` from Ruby's `shares` abilities as the seed
+drew the Mainline and the Shortline: RA and RF a Mainline 10%, ML its president's certificate, SL the Shortline's;
+§13); **`market`** the 2-D grid with Ruby's cell types (`par`,
 `par_1`, `par_2`, `par_3`, `pays_bonus`) and **`marketZones`** (each type's words and the movement: right on payout, up
 at a row's end, left on withhold, down at column 0, down a row a sale, up when sold out; the PEIR's half pay doesn't
 move), `marketType` "2d"; `trainTypes` with `num`, `unlimited` (the D), `words`; `phases`; `bankStart` (Ruby's: the
@@ -459,3 +464,83 @@ GPU): after the merge (960637e) and at the code head (`5449f8e`):
 | The pins | the 1830, 1867, 1822 pins and their determinism tests, the three 1817 and three 1846 pins (the raw branch's re-pinned ones), the four 1871 pins, G1's `the_flat_walk_equals_the_reference_on_generated_1867_games`: ok | the same, ok |
 | wasm32 `--features wasm` and `wasm,site-titles`, default `cargo check` | clean (the known warnings) | clean |
 | `uv sync` + `pytest tests/ -q -x` (the worktree's venv) | **2,158 passed, 7 skipped, 2 deselected, 0 failed** | **2,158 passed, 7 skipped, 2 deselected, 0 failed** |
+
+## 13. The verification's findings (2026-12-01): the fixes on the three branches
+
+The verification of packages A, B and C (on its integration branches: rl18xx-next `verify/rust-1871-int` 7fa4699 =
+`next/rust-1871` f99ca57 + living-board `rust-1871` aab9bae in `client/`, RL_18xx `verify/site-1871-int` = 9d6875e)
+found three major and four minor points. Scratch: `$F=…/scratchpad/site1871/fix`. Every build, test and sweep under
+`taskset -c 24-31,56-63 nice -n 19`, no GPU.
+
+### 13.1 Commits
+
+| Branch | Commit | What |
+|---|---|---|
+| RL_18xx `site/engine-rs-1871` | 05fc109 | **F3** each printed-rules switch's reading named by its own words (`RULE_WORDS`: a name and a line for each reading; `rule_options_with`) |
+| | 1d56327 | **F5** the P companies and the item up named in the menus (the game's names), `trainBuy.others[].faceValue`, StaticInfo `comesWith` for RA, RF, ML, SL |
+| | baccdde, 680bccb | **F2** the train step's sales: `mustSell` (`forced: true`) only in a forced buy, `freeSell` where the company needn't buy, each such sale `fundsTrain: false` with its words |
+| | (this) | this section and §4's corrections |
+| living-board `rust-1871` | 3dceec9 | **F2** the hand: a "must buy" row for a forced buy only, a "needn't buy a train" row with engine-rs's words, the sales' warnings (pill and question), the Union Bank's sales' question; **F3** Set a table's defaults line wherever any 1871 switch is offered, in either reading; `hand1871.cjs` checks both facts |
+| rl18xx-next `next/rust-1871` | 712b7e5 | **F4** Ruby's check: a printed-rules reading classes only the rows it parts, where it acts, and Ruby's later rows of the game |
+| | 9ba185c | **F3** the lobby's list carries `defaultName`; the titles spec reads the new words |
+| | 11d5be7 | **F7** the production image builds engine-rs with the dev build's cargo home and target |
+| | d60a79d, c708d57 | **F1** engine-rs/ re-pinned to 680bccb; `client/` = living-board `rust-1871` (subtree pull) |
+
+**Edits outside `src/site`**: none (every RL commit above is `src/site/g1871/*` or this doc). **No rules change** in
+`src/g1871`, no engine edit, no pin moved.
+
+### 13.2 The findings and what was done
+
+| # | Finding | Fix | Checked |
+|---|---|---|---|
+| F1 (major) | The three branches didn't line up: `next/rust-1871` had living-board master de568b2 in `client/` (no 1871 hands, no title pack); C tested on 98d756d / 6d61bfb only | `next/rust-1871` pulls living-board `rust-1871` into `client/` (c708d57) and pins this branch; the client checks ran on the pinned package (below). Landing (not done here: the parent's): living-board master fast-forwarded to `rust-1871`; `rl18xx-next` merges `next/rust-1871` (its `client/` is then master's by the same commits) | the client's hand on the pinned package; the scratch stack of `next/rust-1871` (engine 680bccb, client 3dceec9) |
+| F2 (major) | At the train step, where the company has a train (or is the PEIR, or has no route) but can't pay the cheapest train, Ruby offers the president's and the Union Bank's sales (`EBUY_CAN_SELL_SHARES`, no must-buy check), but `president_may_contribute?` is `must_buy_train?`: no sale lets the company buy a train. The menu said `mustSell {kind train}` and the hand told the player the sales would fund one (live game 27 @642) | The moves are unchanged (Ruby's reading, the default). The facts: `mustSell` only where `g1871_must_buy_train`; elsewhere `freeSell` (why it needn't buy, the cheapest train, its cash, whether a sale takes away the trains of the president's other companies -- G1871's `buyable_trains` drops them after a president's sale while the company can't pay the cheapest) and each sale `fundsTrain: false`, `blocksOtherTrains`, `words` ("This sale doesn't fund a train: the $78 is yours, and C still can't buy one"), computed on a copy. The hand words them so and asks with them | `a_train_steps_sales_say_whether_they_fund_a_train`: fixtures + generated, 18 forced positions, 102 free (603 sales): after every free sale Ruby's set offers no depot train beyond the company's cash. `hand1871.cjs` on 680bccb: 8 games (the 5 corpus games and live games 18, 26, 27), 6,129 positions, 29 forced, 193 free, 0 wrong |
+| F3 (major) | Flipping a default wasn't one line: `RULE_WORDS` named only the printed reading, so a flip offered `code_<x>` as "18xx.games code: Bids in multiples of $5" for any bid; the client took that name over its own | `RULE_WORDS` (suffix, (printed name, line), (code name, line)), the names living-board's `SWITCHES_1871` less their prefixes; `rule_options` offers the non-default reading under its own name and line, `default` / `defaultName` the default's. The client's defaults line shows for either reading. A flip is now `PDF_RULES`' line, plus Set a table's defaults words (Caleb's "lobby default text") | `a_flipped_default_offers_the_code_reading_under_its_own_name` (all twelve flipped, and one alone: names, lines and defaults by reading); the binary's `version` |
+| F4 (minor) | Ruby's check classed every non-equal row of a game naming any `pdf_` rule `raw_1871_pdf_rules`, also for readings that only take moves away | rl18xx-next 712b7e5 (below, §13.3) | the re-post on the scratch stack (§13.4) |
+| F5 (minor) | P companies and the item up with `name: ""` ("must buy  at its face value"); `trainBuy.others[]` without a face value; StaticInfo without `comesWith` for RA, RF, ML, SL | `menu.rs` names companies by `G1871#company_name` (the game's: the P companies are made at the setup); `faceValue`; `view::comes_with` from Ruby's `shares` abilities and the drawn Mainline / Shortline (as the title pack has them) | `companies_are_named_and_say_what_they_come_with` (both fixtures: every pile card named, no empty name in any menu of the first 40 positions, RA / RF / ML / SL / MC's `comesWith`; every other company's train with a face value) |
+| F6 (minor, a rules question for Caleb) | A 13th printed-rules difference, not among the twelve switches: Ruby lets the president (and the Union Bank's owner, for its shares) sell at the train step whenever the company can't pay the cheapest train, also where it needn't buy one; the printed rules 7.6.4 give emergency money only for a forced purchase. The verification counted 239 such positions of 294 with a train-step sale (4 live, 4 scrape games and the fixtures) and 38 recorded sales at them | **Not changed: Caleb's call.** The code's reading stays (as the twelve's defaults), and F2 makes the menus say what these sales do. The options: (a) keep it; (b) a 13th switch, `pdf_ebuy_sales_forced_only` (a rules change in `src/g1871`, its own commit: the generator's BuyTrain sales and `g1871_ebuy_can_sell` when the company needn't buy; default the code's; the lobby would offer a thirteenth rule; a flip one line), not built because Caleb's lobby has the twelve; (c) a menu-only cut (the site's menus leave them out, `act` / `check` and Ruby's check still take them; menus = RESTRICTED would then hold less these by design) | -- |
+| F7 (minor) | The production image's engine files weren't byte-identical to the dev build of the same pin (the same behaviour at 2,460 positions) | rl18xx-next 11d5be7: the difference was only the crates' source paths rustc writes into the outputs (`/usr/local/cargo/registry` in the production stage, `/cache/cargo/registry` in `scripts/engine-build.sh`); `Dockerfile.next-prod`'s engine stage now builds with `CARGO_HOME=/cache/cargo CARGO_TARGET_DIR=/cache/target` | the production stage's build reproduced in the dev toolchain image (a fresh cargo home and target at those paths, root, no git: the commit from `PINNED`) against `scripts/engine-build.sh`'s of 680bccb: `engine_rs_bg.wasm` 8e522719…, `engine_rs.js` 9341e03c…, `site_engine` 78705336…, **byte for byte equal** (before: b91bc7f2… / 57faf672…). The parent's next production image build is the definitive check |
+
+### 13.3 Ruby's check of a game with printed-rules readings (F4, rl18xx-next 712b7e5)
+
+`Classes::PDF_PARTS_1871` says where each reading can part Ruby's replay (the code's readings) from engine-rs's: the
+4-player starting cash at the start and in the auction; the private values, the forced buy's and the first stock
+round's ties in the auction (the latter also in the first stock round); the King's Mail by the PEIR's cash; the
+unlimited pool and the president's certificate at a sale, in the stock round and at the train step; presidency ties by
+a president's change; the Union Bank's and the treasury's emergency order at the train step (the former only where the
+Union Bank presides). `vr_owner_only` and `bid_multiple_of_5` only take moves away and part nothing: Ruby checks such a
+game exactly. Rust's refusals of a move a reading takes away (`PDF_REFUSALS_1871`) are the class too. Ruby's later rows
+of a game parted so carry the class (known, differs, ruby_refused, ruby_stuck, autos_differ), and `pdf_stuck_1871`
+skips Ruby's load only after a stop the readings explain; any other row is classed as in any 1871 game, so a bug
+shows as `unclassified`. Hints (`move_hints_1871`): the round, the first stock round, the step, the Union Bank
+presiding, a lay's hex.
+
+### 13.4 The checks
+
+| Check | On | Result |
+|---|---|---|
+| The site layer's tests (`cargo test --features site site::g1871`) | 680bccb | **14 passed** (the 11 before and the three above) |
+| RESTRICTED against the menus (`site_replay --restricted-check --title 1871`, `$F/restricted`) | 680bccb; 115 whole scrape games (every 8th of A's list) | **59,958 / 59,958 positions equal**, 624,238 moves, 0 menu-only / engine-only, 0 facts outside the moves, 0 moves without a fact, 12,533 / 12,533 cross-player positions named, 280 Union Bank turns, 357 consent positions, 0 fallback / dead end / Union Bank leak (the moves are unchanged: F2, F3 and F5 change facts and words only) |
+| The client's hand (living-board `test/rust/hand1871.cjs`) | package 680bccb50d7c, client 3dceec9 | 8 games (the 2 fixtures, the 3 generated games, the verification's live games 18, 26, 27), **6,129 positions**: 46,543 moves, 0 without a control, 0 controls off the menu, 6,095 / 6,095 recorded moves offered, 6,749 / 6,749 controls' actions accepted by the engine; train-step sales: 29 forced (`mustSell`, the company must buy), 193 free (`freeSell`, every sale `fundsTrain: false` and its words on the pill), **0 wrong** |
+| The verification's live games re-posted with Ruby's check (rl18xx-next `next/rust-1871` d60a79d + c708d57 on a scratch stack, test users only) | engine 680bccb, client 3dceec9 | 7 games, **6,850 moves, all accepted**; Ruby's rows 3,550 `equal`, 198 `raw_1871_pdf_rules`, 3,109 `skipped` after a parted game's stop, **0 `unclassified`**. Live 26 (`pdf_ub_emr_order`, `pdf_emr_treasury_first`) 986 / 986 and live 28 (`pdf_emr_treasury_first`) 1,379 / 1,379 equal (checked whole now); live 27 (no rule) 1,092 / 1,092; live 18 equal to 73, parted there by `no_presidents_certificate_sale` (its first stock round); the twelve-switch game from its start, the two with printed private values from their auctions (5, 15) |
+| The hand on the stack at live 27 @642 (desk, phone; the Union Bank's sale asked and confirmed) | same | "C needn't buy a train" with the words; every sale "This sale doesn't fund a train"; the question "... the $225 is the Union Bank's, and C still can't buy one"; no overflow, no phone control under 44 px, no page error |
+| The production stage's engine build against the dev build (F7) | 680bccb | byte for byte equal (wasm 8e522719…, glue 9341e03c…, `site_engine` 78705336…) |
+
+**The gate** (`$F/gate`, `…/b/gate_full.sh`, at 680bccb, the code head; the doc commit after it changes no code):
+
+| Gate | Result |
+|---|---|
+| `cargo test --release --no-default-features --features python` | **383 passed, 0 failed, 13 ignored** |
+| `cargo test --release --no-default-features --features site` | **484 passed, 0 failed, 16 ignored** (481 + the three tests above) |
+| The pins, in both runs | the 1830, 1867, 1822 pins and their determinism tests, the three 1817, three 1846 and four 1871 pins (and their determinism tests), G1's `the_flat_walk_equals_the_reference_on_generated_1867_games`: **23 ok in each run, none moved** |
+| wasm32 `--features wasm` and `wasm,site-titles`, default `cargo check` | clean (the known warnings: `core.rs`, `g1822/operating.rs`, `site/log.rs`, `site/g1817/generate.rs`; none in `g1871` or `site/g1871`) |
+| `uv sync` + `pytest tests/ -q -x` (the worktree's venv, `OMP_NUM_THREADS=4`) | **2,158 passed, 7 skipped, 2 deselected, 0 failed** (18:47; the wheel rebuilt at 680bccb) |
+
+### 13.5 For Caleb, B, C and the training session
+
+- **Caleb**: F6, the 13th printed-rules difference (§13.2: keep, a 13th switch, or a menu-only cut). The twelve
+  switches' defaults stay the code's; a flip is `PDF_RULES`' line plus Set a table's defaults words.
+- **Landing** (the parent's): living-board master fast-forwards to `rust-1871`; rl18xx-next merges `next/rust-1871`
+  (its `client/` and `engine-rs/` are this round's).
+- **Training session**: nothing new to review outside `src/site` (E1 and E2 of §2 stay the only edits there); no rules
+  change, no pin moved.
