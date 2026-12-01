@@ -131,6 +131,8 @@ pub fn start(g: &SiteGame) -> Vec<String> {
         ("five_shorts", "5 Shorts", "Only allow 5 shorts on 10 share corporations"),
         ("modern_trains", "Modern Trains", "7 & 8 trains earn $10 & $20 respectively for each station marker of the corporation"),
         ("volatility", "Volatility Expansion", "13 additional private companies and a modified initial auction"),
+        // the site's own (Ruby has no such rule)
+        ("capped_private_bids", "Private bids capped at face value", "No bid for a private company may exceed its face value (printed rule 4.2)"),
     ];
     let used: Vec<String> =
         rules.iter().filter(|(k, _, _)| game.optional_rules.iter().any(|r| r == k)).map(|(_, n, d)| format!(" * {n}: {d}")).collect();

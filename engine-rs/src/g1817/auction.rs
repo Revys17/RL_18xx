@@ -180,9 +180,23 @@ impl crate::game::BaseGame {
         }
     }
 
-    /// SelectionAuction#max_bid (the player's cash).
-    pub(crate) fn g1817_auction_max_bid(&self, pid: u32) -> i32 {
-        self.g1817_player_cash(pid)
+    /// SelectionAuction#max_bid (the player's cash); with the optional rule `capped_private_bids` (the printed
+    /// rule 4.2: "No bid may be negative or exceed the face value of the private company"), at most the company's
+    /// face value.
+    pub(crate) fn g1817_auction_max_bid(&self, pid: u32, company: &str) -> i32 {
+        let cash = self.g1817_player_cash(pid);
+        match self.g1817_private_bid_cap(company) {
+            Some(face) => cash.min(face),
+            None => cash,
+        }
+    }
+
+    /// The face value a bid for `company` may not exceed under `capped_private_bids`, None without the rule.
+    pub(crate) fn g1817_private_bid_cap(&self, company: &str) -> Option<i32> {
+        if !self.g1817_rule(Self::CAPPED_PRIVATE_BIDS) {
+            return None;
+        }
+        self.g1817_co_idx(company).map(|i| self.companies[i].value)
     }
 
     /// SelectionAuction#may_bid?: a real company in the pyramid's bottom row
@@ -237,7 +251,16 @@ impl crate::game::BaseGame {
         if self.fam17().must_bid_increment_multiple && (price - min) % inc != 0 {
             return err(format!("Must increase bid by a multiple of {inc}"));
         }
-        let max = self.g1817_auction_max_bid(pid);
+        if let Some(face) = self.g1817_private_bid_cap(company) {
+            if price > face {
+                let name = self.g1817_co_idx(company).map_or(company.to_string(), |i| self.companies[i].name.clone());
+                return err(format!(
+                    "No bid may exceed {name}'s face value of ${face} (1817 rules 4.2; this table caps private bids at \
+                     face value)"
+                ));
+            }
+        }
+        let max = self.g1817_auction_max_bid(pid, company);
         if price > max {
             return err(format!("Cannot afford bid. Maximum possible bid is {max}"));
         }
@@ -252,7 +275,7 @@ impl crate::game::BaseGame {
             .active_bidders
             .iter()
             .copied()
-            .filter(|&p| p != pid && self.g1817_auction_max_bid(p) < min)
+            .filter(|&p| p != pid && self.g1817_auction_max_bid(p, &auctioning) < min)
             .collect();
         for p in passing {
             self.g1817_auction_remove(p);
@@ -269,7 +292,7 @@ impl crate::game::BaseGame {
         let players: Vec<u32> = self.r17().entities.iter().filter_map(|e| e.parse().ok()).collect();
         let active: Vec<u32> = players
             .into_iter()
-            .filter(|&p| Some(p) == triggerer || self.g1817_auction_max_bid(p) >= min)
+            .filter(|&p| Some(p) == triggerer || self.g1817_auction_max_bid(p, company) >= min)
             .collect();
         self.aucm().active_bidders = active;
         self.g1817_auction_resolve_bids();

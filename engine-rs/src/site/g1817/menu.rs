@@ -276,11 +276,18 @@ fn auction_parts(g: &SiteGame, seat: u32, mine: &[Offer], m: &mut Map<String, Va
             let my = a.bids.get(&sym).and_then(|l| l.iter().find(|b| b.player == seat)).map(|b| b.price);
             json!({"sym": sym, "name": company_name(g, &sym), "value": value, "start": game.g1817_auction_starting_bid(&sym),
                    "minBid": o.m.price.map(|r| r.lo), "maxBid": o.m.price.map(|r| r.hi),
+                   "cap": game.g1817_private_bid_cap(&sym),
                    "high": high.map(|h| json!({"player": g.site_id(h.player), "name": player_name(g, g.site_id(h.player)), "price": h.price})),
                    "mine": my, "buy": false, "action": o.action, "range": o.range()})
         })
         .collect();
     m.insert("auction".into(), json!(lots));
+    if game.g1817_rule("capped_private_bids") {
+        m.insert(
+            "bidCap".into(),
+            json!("No bid may exceed the private company's face value (printed rule 4.2; this table plays \"Private bids capped at face value\")"),
+        );
+    }
     if let Some(seed) = a.seed_money {
         let all: Vec<Value> = a
             .companies

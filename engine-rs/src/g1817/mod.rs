@@ -62,6 +62,8 @@ mod fuzz;
 #[cfg(test)]
 mod neutrality;
 #[cfg(test)]
+mod raw_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -444,6 +446,10 @@ impl BaseGame {
     pub(crate) fn r17m(&mut self) -> &mut RoundSt {
         &mut self.g17m().round
     }
+
+    /// The site's optional rule `capped_private_bids` ("Private bids capped at face value": the printed rule 4.2);
+    /// Ruby has no cap, the default (Caleb's decision, 2026-12-01).
+    pub const CAPPED_PRIVATE_BIDS: &'static str = "capped_private_bids";
 
     /// Whether optional rule `sym` is on (Ruby `@optional_rules.include?`).
     pub(crate) fn g1817_rule(&self, sym: &str) -> bool {

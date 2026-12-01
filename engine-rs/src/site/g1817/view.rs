@@ -453,6 +453,7 @@ pub fn family(g: &SiteGame) -> Value {
             "fiveShorts": game.g1817_rule("five_shorts"),
             "modernTrains": game.g1817_rule("modern_trains"),
             "volatility": game.g1817_volatility(),
+            "cappedPrivateBids": game.g1817_rule("capped_private_bids"),
         },
     })
 }
