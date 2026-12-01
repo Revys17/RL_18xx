@@ -15,7 +15,11 @@
 //!     --generate-1846 N [--steady] [--rules-policy] [--players n] [--seed S] [--moves M] [--out DIR]
 //!         (1846 generated games through the site layer, SITE_ENGINE_RS_1846.md §8.4: 3-5 players and the three
 //!         rule sets in turn, each written as site JSON and replayed to the walk's key)
-//!     --router-times [--at ids] <files...>   (1817, 1846: the router at each recorded run's position)
+//!     --restricted-check --title 1871 <files...>   (1871: SITE_ENGINE_RS_1871.md §8.2)
+//!     --generate-1871 N [--steady] [--rules-policy] [--players n] [--seed S] [--moves M] [--out DIR]
+//!         (1871 generated games through the site layer, SITE_ENGINE_RS_1871.md §8.4: 3-4 players and the rule sets
+//!         in turn -- the code's, every printed-rules switch, pdf_emr_treasury_first -- each replayed to the walk's key)
+//!     --router-times [--at ids] <files...>   (1817, 1846, 1871: the router at each recorded run's position)
 //!
 //! `--views`: also build every step's snapshot (the cost of a replay with views). `--goldens <dir>`: compare with
 //! the Opal goldens (B's `test/rust/golden.cjs`) where they exist.
@@ -65,6 +69,7 @@ fn main() {
     let mut generate_1822: Option<usize> = None;
     let mut generate_1817: Option<usize> = None;
     let mut generate_1846: Option<usize> = None;
+    let mut generate_1871: Option<usize> = None;
     let mut interject: f64 = 0.0;
     let mut players_arg: Option<usize> = None;
     let mut router_times = false;
@@ -117,6 +122,10 @@ fn main() {
                 generate_1846 = argv.get(i + 1).and_then(|x| x.parse::<usize>().ok());
                 i += 1;
             }
+            "--generate-1871" => {
+                generate_1871 = argv.get(i + 1).and_then(|x| x.parse::<usize>().ok());
+                i += 1;
+            }
             "--interject" => {
                 interject = argv.get(i + 1).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
                 i += 1;
@@ -167,7 +176,8 @@ fn main() {
         for f in corpus_files(&inputs) {
             let data: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
             let title = data.get("title").and_then(Value::as_str).unwrap_or("").to_string();
-            if title != "1817" && title != "1846" {
+            let t1871 = title == engine_rs::title::g1871_data::TITLE;
+            if title != "1817" && title != "1846" && !t1871 {
                 continue;
             }
             let Ok(mut g) = engine_rs::site::game::SiteGame::load(&data) else { continue };
@@ -181,14 +191,26 @@ fn main() {
                 if want && g.kept[g.pos] && next.get("type").and_then(Value::as_str) == Some("run_routes") && !g.finished() {
                     let corp = next.get("entity").and_then(Value::as_str).unwrap_or("").to_string();
                     let t0 = Instant::now();
-                    let pid = if title == "1846" { engine_rs::site::g1846::menu_player(&g) } else { engine_rs::site::g1817::menu_player(&g) };
+                    let pid = if title == "1846" {
+                        engine_rs::site::g1846::menu_player(&g)
+                    } else if t1871 {
+                        engine_rs::site::g1871::menu_player(&g)
+                    } else {
+                        engine_rs::site::g1817::menu_player(&g)
+                    };
                     let _ = pid.map(|p| engine_rs::site::menu::menu(&mut g, p));
                     let menu_ms = t0.elapsed().as_secs_f64() * 1000.0;
                     let t1 = Instant::now();
                     let _ = engine_rs::site::menu::auto_route(&mut g);
                     let auto_ms = t1.elapsed().as_secs_f64() * 1000.0;
                     let t2 = Instant::now();
-                    let exact = if title == "1846" { engine_rs::site::g1846::router_exact(&g, &corp) } else { engine_rs::site::g1817::router_exact(&g, &corp) };
+                    let exact = if title == "1846" {
+                        engine_rs::site::g1846::router_exact(&g, &corp)
+                    } else if t1871 {
+                        engine_rs::site::g1871::router_exact(&g, &corp)
+                    } else {
+                        engine_rs::site::g1817::router_exact(&g, &corp)
+                    };
                     let fresh_ms = t2.elapsed().as_secs_f64() * 1000.0;
                     n += 1;
                     total += fresh_ms;
@@ -238,6 +260,50 @@ fn main() {
             total.add(r);
         }
         println!("{}", json!({"total": total.json()}));
+        return;
+    }
+    if restricted_check && only_title.as_deref().is_some_and(|t| t == "1871" || t == engine_rs::title::g1871_data::TITLE) {
+        // docs/SITE_ENGINE_RS_1871.md §8.2: the menus against the RESTRICTED set at every position, the cross-player
+        // deals left out, the Union Bank never a player, the Vernon River Bridge's consent; one line per game, then the sum
+        let mut total = engine_rs::site::g1871::check::Report::default();
+        for f in corpus_files(&inputs) {
+            let data: Value = match std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+                Some(d) => d,
+                None => continue,
+            };
+            if data.get("title").and_then(Value::as_str) != Some(engine_rs::title::g1871_data::TITLE) {
+                continue;
+            }
+            let mut r = engine_rs::site::g1871::check::Report::default();
+            let res = engine_rs::site::g1871::check::check_game(&f.display().to_string(), &data, &mut r);
+            if verbose || res.is_err() || !r.menu_only.is_empty() || !r.engine_only.is_empty() || !r.foreign.is_empty() || !r.ub_leaks.is_empty() {
+                println!("{}", json!({"file": f.display().to_string(), "error": res.err(), "report": r.json()}));
+            }
+            total.add(r);
+        }
+        println!("{}", json!({"total": total.json()}));
+        return;
+    }
+    if let Some(n) = generate_1871 {
+        // docs/SITE_ENGINE_RS_1871.md §8.4: generated 1871 games (3-4 players and the rule sets in turn)
+        let out = gen_out.clone().unwrap_or_else(|| ".".into());
+        std::fs::create_dir_all(&out).unwrap();
+        let sets = engine_rs::site::g1871::generate::rule_sets();
+        for k in 0..n {
+            let seed = gen_seed + k as u64;
+            let players = players_arg.unwrap_or(3 + (k % 2));
+            let rules = &sets[(k / 2) % sets.len()];
+            let t0 = Instant::now();
+            let game = engine_rs::site::g1871::generate::generate_with(players, rules, seed, gen_moves, 0.8, rules_policy, steady);
+            let gen_ms = t0.elapsed().as_millis() as u64;
+            let replay = engine_rs::site::g1871::generate::replays(&game);
+            let mut info = game["generated"].clone();
+            if let Some(m) = info.as_object_mut() {
+                m.remove("key");
+            }
+            std::fs::write(format!("{out}/gen-1871-{seed}.json"), game.to_string()).unwrap();
+            println!("{}", json!({"seed": seed, "players": players, "ms": gen_ms, "replay": replay.err(), "info": info}));
+        }
         return;
     }
     if let Some(n) = generate_1846 {
