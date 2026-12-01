@@ -282,6 +282,24 @@ pub enum Action {
         entity_id: String,
         corporation_sym: String,
     },
+    /// A player offers a company from their pile for auction (Ruby
+    /// `Action::Offer`; 1871's initial auction: `{"type": "offer",
+    /// "company": <sym>}`).
+    Offer {
+        entity_id: String,
+        company_sym: String,
+    },
+    /// A player splits a corporation into a branch (Ruby `Action::Split`;
+    /// 1871's stock round: `{"type": "split", "corporation": <sym>}`).
+    Split {
+        entity_id: String,
+        corporation_sym: String,
+    },
+    /// A company's train purchase (Ruby `Action::PurchaseTrain`, no fields;
+    /// 1871's Hunslet: `{"type": "purchase_train", "entity": "HSE"}`).
+    PurchaseTrain {
+        entity_id: String,
+    },
 }
 
 impl Action {
@@ -315,6 +333,9 @@ impl Action {
             Action::TakeLoan { entity_id, .. } => entity_id,
             Action::PayoffLoan { entity_id, .. } => entity_id,
             Action::Short { entity_id, .. } => entity_id,
+            Action::Offer { entity_id, .. } => entity_id,
+            Action::Split { entity_id, .. } => entity_id,
+            Action::PurchaseTrain { entity_id } => entity_id,
         }
     }
 
@@ -348,6 +369,9 @@ impl Action {
             Action::TakeLoan { .. } => "take_loan",
             Action::PayoffLoan { .. } => "payoff_loan",
             Action::Short { .. } => "short",
+            Action::Offer { .. } => "offer",
+            Action::Split { .. } => "split",
+            Action::PurchaseTrain { .. } => "purchase_train",
         }
     }
 
@@ -602,6 +626,18 @@ impl Action {
                 Ok(Action::Short { entity_id, corporation_sym })
             }
 
+            "offer" => {
+                let company_sym = extract_string(dict, "company")?;
+                Ok(Action::Offer { entity_id, company_sym })
+            }
+
+            "split" => {
+                let corporation_sym = extract_string(dict, "corporation")?;
+                Ok(Action::Split { entity_id, corporation_sym })
+            }
+
+            "purchase_train" => Ok(Action::PurchaseTrain { entity_id }),
+
             "remove_token" => {
                 let (hex_id, city_index) = parse_city_ref(&extract_string(dict, "city")?);
                 let slot = extract_optional_i32(dict, "slot")?.unwrap_or(0) as u8;
@@ -763,6 +799,13 @@ impl Action {
             Action::Short { corporation_sym, .. } => {
                 map.insert("corporation".to_string(), corporation_sym.clone());
             }
+            Action::Offer { company_sym, .. } => {
+                map.insert("company".to_string(), company_sym.clone());
+            }
+            Action::Split { corporation_sym, .. } => {
+                map.insert("corporation".to_string(), corporation_sym.clone());
+            }
+            Action::PurchaseTrain { .. } => {}
         }
 
         map
@@ -806,6 +849,9 @@ fn extract_entity_id(dict: &Bound<'_, PyDict>) -> Result<String, GameError> {
         Ok(id.to_string())
     } else if let Ok(s) = item.extract::<String>() {
         Ok(s)
+    } else if let Ok(id) = item.extract::<i64>() {
+        // a negative id: 1871's Union Bank (-1), a pseudo-player with no seat
+        Ok(id.to_string())
     } else {
         Err(GameError::new("'entity' must be int or string"))
     }

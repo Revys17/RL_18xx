@@ -17,3 +17,15 @@ if defined?(Engine::Game::G1822CA::Game)
     end
   end)
 end
+
+# 1871's `hex_route_distance(route)` sums `hex_edge_cost(conn, route.train)` over the route's chains against
+# G1871's one-argument `hex_edge_cost(conn)`: MRI raises ArgumentError (given 2, expected 1) on every H-train
+# route it checks; Opal drops the extra argument. (Human records carry their revenue, so Ruby never checks them;
+# the engine's generated runs omit it.)
+if defined?(Engine::Game::G1871::Game)
+  Engine::Game::G1871::Game.prepend(Module.new do
+    def hex_edge_cost(conn, _train = nil)
+      super(conn)
+    end
+  end)
+end

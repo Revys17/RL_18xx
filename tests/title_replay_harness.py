@@ -148,6 +148,15 @@ def ruby_filtered_actions(actions: list[dict], mark_auto: bool = False) -> list[
     return out
 
 
+def _map_player_refs(action: dict, player_mapping: dict) -> None:
+    """Renumber the players an action names besides its entity: Ruby's ``purchase_for`` / ``borrow_from`` (with
+    ``*_type`` "player"; 1871's Union Bank purchases: a player buys for the Union Bank, id -1, borrowing from
+    themself). Ids outside the game's players (the Union Bank's -1) stay."""
+    for key in ("purchase_for", "borrow_from"):
+        if action.get(f"{key}_type") == "player" and action.get(key) in player_mapping:
+            action[key] = player_mapping[action[key]]
+
+
 def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> ReplayReport:
     """Replay one recorded 18xx.games/fixture game dict through the Rust
     engine. Raises TitleUnsupported / ReplayError; returns a ReplayReport.
@@ -190,7 +199,8 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
         for au in action.get("auto_actions") or []:
             au.pop("_fid", None)
         if action.get("entity_type") == "player":
-            mapped = player_mapping.get(action.get("entity"))
+            # (1871's Union Bank, id -1, sells shares for a train it must help buy: it is no seat and keeps its id)
+            mapped = player_mapping.get(action.get("entity"), -1 if action.get("entity") == -1 else None)
             if mapped is None:
                 raise ReplayError(
                     f"action {i}: unknown player entity {action.get('entity')!r}",
@@ -199,6 +209,7 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
                 )
             action["entity"] = mapped
             action["user"] = mapped
+        _map_player_refs(action, player_mapping)
         if on_action is not None:
             on_action(rust, i, action)
         try:
@@ -215,7 +226,7 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
             if auto.get("type") == "message":
                 continue
             if auto.get("entity_type") == "player":
-                mapped = player_mapping.get(auto.get("entity"))
+                mapped = player_mapping.get(auto.get("entity"), -1 if auto.get("entity") == -1 else None)
                 if mapped is None:
                     raise ReplayError(
                         f"action {i} auto[{j}]: unknown player entity" f" {auto.get('entity')!r}",
@@ -224,6 +235,7 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
                     )
                 auto["entity"] = mapped
                 auto["user"] = mapped
+            _map_player_refs(auto, player_mapping)
             try:
                 rust.process_action(auto)
             except BaseException as exc:

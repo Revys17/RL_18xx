@@ -20,11 +20,16 @@ is first on ``sys.path``, and hashes every position:
 * **1846** (a rules title, walked as 1817): ``g1846_legal_moves_json(policy)`` under both policies; no optional
   rule, ``first_ed`` and ``second_ed_co``, each at 3-5 players under both policies. A wheel without 1846 reports it
   ``absent``.
+* **1871** ("The Old Prince 1871", a rules title, walked as 1817): ``g1871_legal_moves_json(policy)`` under both
+  policies, whole games (the auction, the stock rounds with the split, the operating rounds, to the game's end or
+  the move cap); the code's rules and every printed-rules option (all twelve), 3-4 players. A wheel without 1871
+  reports it ``absent``; one whose 1871 generator stops at the operating round (stage 2) stops there
+  (``g1871_round_ported`` false), so its digest differs from a whole-game wheel's.
 
 Every walk is one sha256 over its canonical per-position lines plus the end (finished, the action log, the
 result); a title's digest is the sha256 of its walks' digests in order, and ``all`` the sha256 of the RL titles'
-digests (1817 and 1846 are digested apart, as ``1817`` and ``1846``, so a wheel with and one without them compare on
-``all``). Nothing depends on hash-map order: the lists are the engine's (ascending indices; the 1817 and 1846
+digests (1817, 1846 and 1871 are digested apart, as ``1817``, ``1846`` and ``1871``, so a wheel with and one without
+them compare on ``all``). Nothing depends on hash-map order: the lists are the engine's (ascending indices; the 1817 and 1846
 generators' own order), JSON is written with sorted keys, the result is sorted, and the picks come from
 ``random.Random`` seeded by a string.
 
@@ -53,7 +58,9 @@ import engine_rs
 RL_TITLES = ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA")
 # the rules titles (engine-rs title::rules_titles(): no RL layout; a move's index is its position in the generator's
 # list)
-RULES_TITLES = ("1817", "1846")
+RULES_TITLES = ("1817", "1846", "1871")
+# a walk title's engine title, where they differ
+ENGINE_TITLE = {"1871": "The Old Prince 1871"}
 
 # 1822's combinations (src/neutrality.rs RULES_1822: the PG run's rules mix draws from these rules)
 RULES_1822 = (
@@ -71,10 +78,15 @@ RULES_1817 = (
 )
 # 1846's optional rules (they exclude each other)
 RULES_1846 = ((), ("first_ed",), ("second_ed_co",))
+# 1871's: the code's readings, and every printed-rules option
+RULES_1871 = ((), ("pdf_km_revenue", "pdf_bid_multiple_of_5", "pdf_forced_buy_ties_from_auctioneer",
+                   "pdf_first_sr_ties_from_last_auctioneer", "pdf_unlimited_pool", "pdf_no_presidents_certificate_sale",
+                   "pdf_presidency_ties_in_turn_order", "pdf_vr_owner_only", "pdf_ub_emr_order",
+                   "pdf_emr_treasury_first", "pdf_starting_cash", "pdf_private_values"))
 RULES_1830 = ("multiple_brown_from_ipo", "optional_6_train")
 
 MAX_MOVES = {"1830": 2500, "1867": 3000, "1822": 1800, "1822PNW": 1800, "1822MX": 1800, "1822CA": 1800, "1817": 1500,
-             "1846": 2000}
+             "1846": 2000, "1871": 3000}
 
 
 def cases(title: str) -> list[dict]:
@@ -114,6 +126,12 @@ def cases(title: str) -> list[dict]:
             out.append(dict(players=3 + k % 3, seed=3846 + k, rules=RULES_1846[k // 6],
                             policy="rules" if k % 6 >= 3 else None, pick="busy" if k % 2 == 0 else "uniform"))
         return out
+    if title == "1871":
+        # each rule set at 3 and 4 players, busy and uniform picks, under the title's policy, then under "rules"
+        for k in range(16):
+            out.append(dict(players=3 + k % 2, seed=3871 + k, rules=RULES_1871[k // 8],
+                            policy="rules" if k % 8 >= 4 else None, pick="busy" if (k // 2) % 2 == 0 else "uniform"))
+        return out
     raise ValueError(title)
 
 
@@ -135,7 +153,8 @@ def new_game(title: str, case: dict):
             g.set_auction_unlock(True)
             g.set_no_buyback_rule(True)
         return g
-    return engine_rs.BaseGame.new_titled(title, names, list(case["rules"]) or None, case["seed"])
+    return engine_rs.BaseGame.new_titled(ENGINE_TITLE.get(title, title), names, list(case["rules"]) or None,
+                                         case["seed"])
 
 
 def pick_index(rng: random.Random, n: int, passes: list[bool], pick: str) -> int:
@@ -173,6 +192,9 @@ def walk(title: str, case: dict, dump=None) -> dict:
     for n in range(max_moves):
         if g.finished:
             stop = "finished"
+            break
+        if title == "1871" and not g.g1871_round_ported():
+            stop = "not ported"
             break
         if title == "1830":
             idxs = list(g.factored_legal_indices())
@@ -248,7 +270,7 @@ def run(titles: list[str], dump_dir: Path | None, limit: int | None = None) -> d
     out = {"engine_rs": getattr(engine_rs, "__file__", "?"), "titles": {}}
     supported = set(engine_rs.supported_titles_py())
     for title in titles:
-        if title not in supported:
+        if ENGINE_TITLE.get(title, title) not in supported:
             out["titles"][title] = {"absent": True}
             print(f"{title}: absent from this engine_rs", flush=True)
             continue
