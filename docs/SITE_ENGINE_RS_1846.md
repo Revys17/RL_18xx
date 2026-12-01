@@ -492,3 +492,40 @@ tests/ -q -x` in the worktree's venv (the wheel rebuilt at 0211f63, `OMP_NUM_THR
 **For the training session**: V1 and V2 are `src/site` only; the merges bring nothing outside `src/site` that isn't
 already on `origin/master` or on `site/fix-1822-borders` (its own record, `SITE_ENGINE_RS_1822.md` §8.11). Package
 A's E1-E4 (§2) unchanged.
+
+
+## 15. Caleb's rules decisions (2026-12-01): the printed rules by default, Ruby's issue timing as an option
+
+Branch `rules/raw-1846-1817` (RL_18xx worktree `.claude/worktrees/raw-1846-1817`), from `site/site-polish-1` 05fd367
+(production's pin); the engine side and every item's rule, commit and test: `RUST_PORT_1817_1871_1846.md` §12.53 (1846)
+and §11.48 (1817). Nothing pushed or merged into master. What the site layer adds (`src/site/g1846` only):
+
+| Item | The site |
+|---|---|
+| D1, rules 6.2 by default | **A new optional rule, `issue_until_dividends`, "Issue or redeem until dividends (18xx.games)"** (`RULES`; the mutex still names only `first_ed` / `second_ed_co`; the start log names it). Without it the menus offer an issue or redemption only as the operating corporation's first step; once it has laid, placed a station, passed its track step or run, a posted one is refused: "<CORP> may issue or redeem shares only as the first step of its turn (1846 rules 6.2), before it lays track, places a station or runs; it has begun those steps this turn. (A table may play the optional rule "Issue or redeem until dividends (18xx.games)".)" (`act::issue_timing_refusal`). The menu's new fact **`issueTiming {rule "6.2" \| "until_dividends", open, closed, words}`** -- given where an issue / redemption is offered, or where Ruby's timing would offer one that 6.2 has closed (`closed: true`: the hand's "why not"). Snapshot `g1846.options.issueUntilDividends`. Ruby's check: Ruby takes everything the site takes (the site's set is a subset of Ruby's), and the key's `actions` are Ruby's (IssueShares' state is Ruby's), so no row differs |
+| D2a, rules 7.13 | a player's sale of a receivership corporation's shares: refused with the engine's words "A player may not sell shares of <CORP>: it is in receivership (1846 rules 7.13: ...)" (was a held-back move, taken when posted) |
+| D2f, rules 6.93 | a minor's `transfer.words`: "... its 2-train (it runs for <CORP> from the next operating round: 1846 rules 6.93) ..." |
+| D3, the designer's ruling | snapshot `companies[]` of a bankrupt player's private: `owner` null, `closed` false, **`bank: true`, `inert`** words; a lay in a hex it still blocks is refused: "<HEX> is blocked by <Name> (1846 ruling: a bankrupt player's private is the bank's, inert until phase III, and keeps its hex blocks)"; the key's `companies.<SYM>` is `bank` (Ruby's `closed`) |
+| D2b-D2e | no site-layer change (the engine's): the bankruptcy's re-sort shows in `or_order`, the virtual 10% in `corps.<CORP>.certs`, the $600 redemption in the issue menu's price, the tenth 6-train in `depot` |
+
+**Ruby's check** (rl18xx-next `lib/ruby_check.rb`): the site-only rule is stripped from Ruby's load
+(`EngineAuthority.ruby_rules`); each printed-rule difference is an expected class of its own (`raw_1846_*`: ENGINE_RS.md
+"The expected classes").
+
+**Tests** (`src/site/g1846/tests.rs`): `rules_6_2_an_issue_after_step_a_is_refused_and_the_variant_takes_it` (every
+recorded issue / redemption of the 12 fixtures after step A refused with 6.2's words; 10264 @43's menu has no issue and
+`issueTiming.closed`; with `issue_until_dividends` the same move is taken and the menu offers it);
+`recorded_moves_match_the_authority` now loads the fixtures with Ruby's timing (`rubys_timing`); `a_receivership_runs_
+automatically`: the generated game `gen-1846-5` (made before §15) stops at its action 380, a lay in B10 that Michigan
+Central -- the bank's since its owner's bankruptcy -- still blocks.
+
+**After the client's work** (a6508bf, `src/site` only): the bankruptcy's menu fact `bankrupt` gives
+**`companiesToBank`** (the player's privates, going to the bank, inert) and words to match ("their privates (...) go to
+the bank, inert until phase III removes them (they pay nothing; their blocks and assignments stay)"); `companiesClosed`
+no longer lists them, nor the minors' own cards (`minorsClosed` names the minors). living-board `raw-rules` reads it.
+
+**On the dev site** (rl18xx-next CLIENT.md §37): tables 1338 / 1342 (no rule: an issue at step A taken, after the lay
+the menu's `issueTiming.closed` and the posted issue refused with 6.2's words, Ruby's check `raw_1846_issue_timing`) and
+1339 / 1343 (`issue_until_dividends`: the issue after a lay taken, every Ruby check row `equal`).
+
+**The gate** at the code head: RUST_PORT_1817_1871_1846.md §12.53.
