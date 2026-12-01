@@ -370,3 +370,46 @@ fn a_share_move_keeps_the_certificates_posted() {
     }
     assert!(seen >= 10, "{seen}");
 }
+
+/// Flipping a printed-rules default (one line in `rules.rs` `PDF_RULES`) makes the lobby offer `code_<x>` under the
+/// code reading's own name and words, the printed reading's words its default: no name says the opposite of what the
+/// rule does (the verification of 2026-12-01 found "18xx.games code: Bids in multiples of $5" offered for any bid).
+#[test]
+fn a_flipped_default_offers_the_code_reading_under_its_own_name() {
+    let today = super::rule_options();
+    let flipped = super::rule_options_with(|_| true);
+    assert_eq!(today.len(), 12);
+    assert_eq!(flipped.len(), 12);
+    for (t, f) in today.iter().zip(&flipped) {
+        let sw = t["switch"].as_str().unwrap();
+        let w = super::RULE_WORDS.iter().find(|w| w.0 == sw).unwrap_or_else(|| panic!("{sw}: no words"));
+        // today's default is the code's: the printed reading offered, under its name
+        assert_eq!(t["sym"], json!(format!("pdf_{sw}")), "{t}");
+        assert_eq!(t["short_name"], json!(format!("Printed rules: {}", w.1 .0)), "{t}");
+        assert_eq!(t["desc"], json!(w.1 .1), "{t}");
+        assert_eq!(t["default"], json!(w.2 .1), "{t}");
+        // flipped: the code's reading offered, under its own name and words
+        assert_eq!(f["sym"], json!(format!("code_{sw}")), "{f}");
+        assert_eq!(f["reading"], json!("code"), "{f}");
+        assert_eq!(f["short_name"], json!(format!("18xx.games: {}", w.2 .0)), "{f}");
+        assert_eq!(f["desc"], json!(w.2 .1), "{f}");
+        assert_eq!(f["default"], json!(w.1 .1), "{f}");
+        assert_eq!(f["defaultName"], json!(format!("Printed rules: {}", w.1 .0)), "{f}");
+        // the two readings are named apart, and each name is its own reading's
+        assert_ne!(w.1 .0, w.2 .0, "{sw}");
+        assert!(!f["short_name"].as_str().unwrap().contains("Printed") && !f["desc"].as_str().unwrap().contains("printed rules,"), "{f}");
+        assert!(t["desc"].as_str().unwrap().contains("printed") && !t["desc"].as_str().unwrap().contains("18xx.games"), "{t}");
+        assert!(f["desc"].as_str().unwrap().contains("18xx.games"), "{f}");
+    }
+    // a mixed flip: only the flipped switch changes
+    let one = super::rule_options_with(|s| s == "bid_multiple_of_5");
+    for (t, o) in today.iter().zip(&one) {
+        if t["switch"] == json!("bid_multiple_of_5") {
+            assert_eq!(o["sym"], json!("code_bid_multiple_of_5"));
+            assert_eq!(o["short_name"], json!("18xx.games: Bids of any amount"));
+        } else {
+            assert_eq!(t, o);
+        }
+    }
+}
+

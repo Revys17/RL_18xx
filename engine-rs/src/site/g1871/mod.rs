@@ -57,40 +57,83 @@ pub fn rules() -> Vec<String> {
     crate::g1871::rules::accepted_rule_names()
 }
 
-/// The words of each printed-rules switch: (suffix, short name, the PDF's reading, the code's reading).
-pub const RULE_WORDS: &[(&str, &str, &str, &str)] = &[
-    ("km_revenue", "King's Mail pays $60", "The King's Mail pays $60 to the PEIR each operating round (the printed rules, 7.7)", "The King's Mail pays $80 each operating round (18xx.games code; the designer's 2023 value)"),
-    ("bid_multiple_of_5", "Bids in multiples of $5", "Every auction bid is a multiple of $5 (the printed rules, 5.2.2)", "Any bid from the minimum up (18xx.games code)"),
-    ("forced_buy_ties_from_auctioneer", "Forced buy: ties from the auctioneer", "When nobody can pay a forced buy, ties for the most cash go in seat order from the auctioneer (the printed rules, 5.2.4)", "Ties for the most cash go in seat order from seat 1 (18xx.games code)"),
-    ("first_sr_ties_from_last_auctioneer", "First stock round: ties from the last auctioneer", "First stock round ties (equal cash) go in seat order from the last item's auctioneer (a reading of the printed rules, 5.2.6)", "Ties go in seat order from seat 1 (18xx.games code; also the printed rules' other reading)"),
-    ("unlimited_pool", "No limit to the bank pool", "The market may hold any share of a company (the printed rules' cheat sheet)", "The market holds at most 80% of a company (18xx.games code)"),
-    ("no_presidents_certificate_sale", "President's certificate never sold", "The president's certificate is never sold, only passed between players and the Union Bank (the printed rules, 6.4)", "The president's certificate may be sold once another holder has 20% (18xx.games code)"),
-    ("presidency_ties_in_turn_order", "Presidency ties in turn order", "A presidency tie goes to the first in turn order (a reading of the printed rules, 6.6)", "A presidency tie goes to the first in turn order after the old president (18xx.games code)"),
-    ("vr_owner_only", "Vernon River Bridge: owner only", "Only the Vernon River Bridge's owner may lay track on N18 while it is open (the printed rules' permission, read strictly)", "Anyone may lay on N18 after confirming the Vernon River Bridge owner's consent (18xx.games code and site)"),
-    ("ub_emr_order", "Union Bank pays first in a forced train buy", "The Union Bank pays and sells first, then its owner (the printed rules' Union Bank card)", "The Union Bank and its owner pool their money (18xx.games code)"),
-    ("emr_treasury_first", "Forced train buy: the treasury first", "A company short of a forced train sells all its treasury shares first, then the president pays (the printed rules, 7.6.4)", "The president may sell before the company's treasury (18xx.games code)"),
-    ("starting_cash", "4 players start with $460", "At 4 players each starts with $460 (the printed rules' setup chart)", "At 4 players each starts with $480 (18xx.games code; the designer's 2023 value)"),
-    ("private_values", "Printed private values", "Railcar Ferry $140, Shipbuilding $70, Hunslet $130, Schreiber and Burpee $120, Union Bank $160 (the printed rules' cards)", "The 18xx.games values: $120, $90, $110, $100, $120 (the designer's 2023 values)"),
+/// The words of each printed-rules switch, a name and a one-line description for EACH reading: (suffix, the printed
+/// rules' reading (name, description), the 18xx.games code's reading (name, description)). The lobby offers whichever
+/// reading is not the default under that reading's own name (`rule_options`), so flipping a default in `rules.rs`
+/// `PDF_RULES` changes nothing here: the rule offered then is `code_<x>`, named and described as the code's reading.
+/// The names are living-board's `titles/ruleWords.ts` (`SWITCHES_1871`) less their "Printed rules: " / "18xx.games: "
+/// prefix, which `rule_options` adds.
+pub const RULE_WORDS: &[(&str, (&str, &str), (&str, &str))] = &[
+    ("km_revenue",
+     ("King's Mail pays $60", "The King's Mail pays the PEIR $60 each operating round (the printed rules, 7.7)"),
+     ("King's Mail pays $80", "The King's Mail pays the PEIR $80 each operating round, as 18xx.games plays it (the designer's 2023 value)")),
+    ("bid_multiple_of_5",
+     ("Bids in multiples of $5", "Every bid in the auction is a multiple of $5 (the printed rules, 5.2.2)"),
+     ("Bids of any amount", "Any bid from the minimum up, as 18xx.games plays it")),
+    ("forced_buy_ties_from_auctioneer",
+     ("Forced buy: ties from the auctioneer", "When the receiver can't pay a forced buy, the richest player must; ties for the most cash go in seat order from the auctioneer (the printed rules, 5.2.4)"),
+     ("Forced buy: ties from seat 1", "When the receiver can't pay a forced buy, the richest player must; ties for the most cash go in seat order from seat 1, as 18xx.games plays it")),
+    ("first_sr_ties_from_last_auctioneer",
+     ("First stock round: ties from the last auctioneer", "The first stock round's order breaks ties (equal cash) in seat order from the last item's auctioneer (a reading of the printed rules, 5.2.6)"),
+     ("First stock round: ties from seat 1", "The first stock round's ties (equal cash) go in seat order from seat 1, as 18xx.games plays it (also the printed rules' other reading)")),
+    ("unlimited_pool",
+     ("No limit to the bank pool", "The market may hold any share of a company (the printed rules' cheat sheet)"),
+     ("The market holds at most 80%", "The market holds at most 80% of a company, as 18xx.games plays it")),
+    ("no_presidents_certificate_sale",
+     ("President's certificate never sold", "The president's certificate is never sold, only passed between players and the Union Bank (the printed rules, 6.4)"),
+     ("President's certificate may be sold", "The president's certificate may be sold once another holder has 20%, as 18xx.games plays it")),
+    ("presidency_ties_in_turn_order",
+     ("Presidency ties in turn order", "A tie for the presidency goes to the first in turn order (a reading of the printed rules, 6.6)"),
+     ("Presidency ties after the old president", "A tie for the presidency goes to the first in turn order after the old president, as 18xx.games plays it")),
+    ("vr_owner_only",
+     ("Vernon River Bridge: owner only", "Only the Vernon River Bridge's owner may lay track on N18 while it is open (the printed rules' permission, read strictly)"),
+     ("Vernon River Bridge with consent", "Anyone may lay track on N18 after confirming the Vernon River Bridge owner's consent (logged), as on 18xx.games")),
+    ("ub_emr_order",
+     ("Union Bank pays first in a forced train buy", "In a forced train buy of a company the Union Bank presides, the Union Bank pays and sells first, then its owner (the printed rules' Union Bank card)"),
+     ("Union Bank and owner pool their money", "In a forced train buy of a company the Union Bank presides, the Union Bank and its owner pool their money, as 18xx.games plays it")),
+    ("emr_treasury_first",
+     ("Forced train buy: the treasury first", "A company short of a forced train sells all its treasury shares first, then the president pays (the printed rules, 7.6.4)"),
+     ("Forced train buy: the president may sell first", "In a forced train buy the president may sell before the company's treasury, as 18xx.games plays it")),
+    ("starting_cash",
+     ("4 players start with $460", "At 4 players each starts with $460 (the printed rules' setup chart)"),
+     ("4 players start with $480", "At 4 players each starts with $480, as 18xx.games plays it (the designer's 2023 value)")),
+    ("private_values",
+     ("Printed private values", "The privates' printed values: Railcar Ferry $140, Shipbuilding $70, Hunslet $130, Schreiber and Burpee $120, Union Bank $160 (the printed cards)"),
+     ("The privates' 2023 values", "The privates' values as 18xx.games plays them: Railcar Ferry $120, Shipbuilding $90, Hunslet $110, Schreiber and Burpee $100, Union Bank $120 (the designer's 2023 values)")),
 ];
 
+/// The prefix of a reading's name in the lobby: "Printed rules: " / "18xx.games: ".
+fn reading_prefix(pdf: bool) -> &'static str {
+    if pdf {
+        "Printed rules: "
+    } else {
+        "18xx.games: "
+    }
+}
+
 /// The lobby's optional rules for 1871 (`version()` and the title list): for each printed-rules switch, the reading
-/// that is not the default, with a clear name and a one-line description (which reading it gives), and the default's
-/// words. The default is `rules.rs` `PDF_RULES`' (today every default is the code's, so each offered rule is
-/// `pdf_<x>`); flipping one there flips it here.
+/// that is not the default, under that reading's own name ("Printed rules: ..." / "18xx.games: ...") with its one-line
+/// description, and the default reading's words. The default is `rules.rs` `PDF_RULES`' (today every default is the
+/// code's, so each offered rule is `pdf_<x>`); flipping one there flips it here, names and words included.
 pub fn rule_options() -> Vec<Value> {
+    rule_options_with(|suffix| crate::g1871::rules::PDF_RULES.iter().find(|r| r.0 == suffix).map_or(false, |r| r.1))
+}
+
+/// [`rule_options`] with the defaults given (`pdf_default(suffix)`: the printed reading is the default): the tests
+/// check a flipped default's names and words without editing `rules.rs`.
+pub fn rule_options_with(pdf_default: impl Fn(&str) -> bool) -> Vec<Value> {
     crate::g1871::rules::PDF_RULES
         .iter()
         .filter(|(_, _, implemented)| *implemented)
-        .map(|(suffix, pdf_default, _)| {
-            let (name, pdf, code) = RULE_WORDS.iter().find(|w| w.0 == *suffix).map(|w| (w.1, w.2, w.3)).unwrap_or((suffix, "", ""));
-            let (sym, desc, default_words) = if *pdf_default {
-                (format!("code_{suffix}"), code.to_string(), pdf.to_string())
-            } else {
-                (format!("pdf_{suffix}"), pdf.to_string(), code.to_string())
-            };
-            let short = if *pdf_default { format!("18xx.games code: {name}") } else { format!("Printed rules: {name}") };
-            json!({"sym": sym, "short_name": short, "desc": desc, "default": default_words,
-                   "reading": if *pdf_default { "code" } else { "pdf" }, "switch": suffix})
+        .map(|(suffix, _, _)| {
+            let dflt_pdf = pdf_default(suffix);
+            let (pdf, code) = RULE_WORDS.iter().find(|w| w.0 == *suffix).map(|w| (w.1, w.2)).unwrap_or(((suffix, ""), (suffix, "")));
+            // the reading offered, and the default's
+            let (offered, default) = if dflt_pdf { (code, pdf) } else { (pdf, code) };
+            let sym = if dflt_pdf { format!("code_{suffix}") } else { format!("pdf_{suffix}") };
+            json!({"sym": sym, "short_name": format!("{}{}", reading_prefix(!dflt_pdf), offered.0), "desc": offered.1,
+                   "default": default.1, "defaultName": format!("{}{}", reading_prefix(dflt_pdf), default.0),
+                   "reading": if dflt_pdf { "code" } else { "pdf" }, "switch": suffix})
         })
         .collect()
 }
