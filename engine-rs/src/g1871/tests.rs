@@ -303,6 +303,33 @@ fn nobody_can_pay_the_privates_pay_out() {
 }
 
 #[test]
+fn nobody_can_ever_pay_the_engines_way_out() {
+    // every player under the face value and no private in a player's hand:
+    // the payouts pay nothing, Ruby loops forever and PDF 5.2.4 has no exit;
+    // the engine's (rules::AUCTION_STALL, Caleb's call): the richest player
+    // buys the item for all their cash, noted as a Ruby dead end
+    assert_eq!(super::rules::AUCTION_STALL, super::rules::AuctionStall::RichestPaysAllCash);
+    let mut g = game(3, 99, &[]);
+    for pl in [1u32, 2, 3] {
+        g.g1871_player_mut(pl).cash = 0;
+    }
+    let p = cur(&g);
+    let rich = if p == 1 { 2 } else { 1 };
+    g.g1871_player_mut(rich).cash = 3;
+    let c = g.g71().unsold[&p][0].clone();
+    assert!(g.g1871_company_value(&c) > 3, "{c}");
+    let bank = g.bank.cash;
+    g.process_action_internal(&Action::Offer { entity_id: p.to_string(), company_sym: c.clone() }).unwrap();
+    assert_eq!(g.companies[g.g1871_co_idx(&c).unwrap()].owner.player_id(), Some(rich), "the richest player has it");
+    assert_eq!(g.g1871_player_cash(rich), 0);
+    assert_eq!(g.bank.cash, bank + 3, "all the richest player's cash to the bank, no payout");
+    assert_eq!(g.g71().ruby_dead_ends.len(), 1);
+    assert!(g.g71().ruby_dead_ends[0].contains("loops forever"));
+    // the auction goes on: the next auctioneer has a move
+    assert!(!g.g1871_legal_moves().is_empty());
+}
+
+#[test]
 fn first_sr_ties_code_and_pdf() {
     // equal cash after the auction: Ruby's order keeps the seats (seat 1
     // first); the variant reads "the auctioneer" as the last item's and starts

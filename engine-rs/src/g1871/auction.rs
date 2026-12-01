@@ -389,6 +389,9 @@ impl BaseGame {
 
     /// Auction#force_on_highest_cash: the privates pay out (the King's Mail
     /// left out) until the richest player can pay; that player buys at face.
+    /// When a payout pays nothing, no payout ever will and Ruby loops forever
+    /// (a dead end, `rules::AuctionStall`): the engine's way out,
+    /// `rules::AUCTION_STALL`, noted in `ruby_dead_ends`.
     fn g1871_force_on_highest_cash(&mut self, company: &str) -> Result<(), GameError> {
         let value = self.g1871_company_value(company);
         let mut highest = self.g1871_richest();
@@ -396,8 +399,16 @@ impl BaseGame {
         while self.g1871_player_cash(highest) < value {
             guard += 1;
             if guard > 10_000 || !self.g1871_payout_companies(&[KM]) {
-                // Ruby loops forever when no private pays anything
-                return err(format!("1871: nobody can buy {company} and no private pays out"));
+                let cash = self.g1871_player_cash(highest);
+                let price = match super::rules::AUCTION_STALL {
+                    super::rules::AuctionStall::RichestPaysAllCash => cash,
+                    super::rules::AuctionStall::RichestTakesFree => 0,
+                };
+                self.g71m().ruby_dead_ends.push(format!(
+                    "the auction: nobody can buy {company} (${value}) and no private pays out (Ruby loops forever); \
+                     Player {highest}, with the most cash (${cash}), buys it for ${price}"
+                ));
+                return self.g1871_assign_item(highest, company, price);
             }
             highest = self.g1871_richest();
         }

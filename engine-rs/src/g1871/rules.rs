@@ -82,6 +82,30 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     ("ub_emr_order", false, true),
 ];
 
+/// The auction's forced buy that no player can ever pay: every player's
+/// cash is under the item's face value and the privates in players' hands
+/// pay nothing (the P companies and the Union Bank have no revenue; the
+/// paying privates are still in the piles). PDF 5.2.4 pays those privates
+/// "until a player is able to purchase the item", which never happens; Ruby
+/// (`force_on_highest_cash`) loops forever. Neither the text nor the code has
+/// a way out, so the engine's is a choice, Caleb's (one line: [`AUCTION_STALL`];
+/// docs/RUST_PORT_1817_1871_1846.md §13.36 lists the options). Reached only by
+/// bidding nearly all the table's cash away early (no recorded game).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuctionStall {
+    /// The player with the most cash (5.2.4's tie-break: `pdf_forced_buy_ties_from_auctioneer`
+    /// or the code's) buys the item for all the cash they have: 5.2.4's
+    /// "The player with the most cash must now purchase the item", at the
+    /// price they can pay.
+    RichestPaysAllCash,
+    /// The same player takes the item for nothing.
+    RichestTakesFree,
+}
+
+/// The engine's way out of [`AuctionStall`] (noted in `ruby_dead_ends` when
+/// taken).
+pub const AUCTION_STALL: AuctionStall = AuctionStall::RichestPaysAllCash;
+
 /// Every optional-rule name the engine accepts for 1871: `pdf_<x>` and
 /// `code_<x>` for each implemented rule.
 pub fn accepted_rule_names() -> Vec<String> {
