@@ -504,6 +504,34 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
             m.insert("tilePower".into(), json!(g.game.corporations[ci].cash));
         }
     }
+    // lays the rules allow but the treasury can't pay for (Ruby's tile selector shows them, its process refuses them):
+    // a hex where no lay is affordable is said in the hand with the words why (`tileDear`: the cheapest lay's), the
+    // dear rotations of a ringed hex are greyed in the tile picker (`dear_tile_options`)
+    if matches!(step, Step::Track) && matches!(ent, Ent::Corp(_)) {
+        let ringed: Vec<String> =
+            m.get("tileHexes").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let mut dear: Vec<(String, i64, Value)> = Vec::new();
+        for d in dear_lays(g) {
+            let hex = sval(d.get("hex"));
+            if ringed.contains(&hex) {
+                continue;
+            }
+            let cost = d.get("cost").and_then(Value::as_i64).unwrap_or(0);
+            match dear.iter_mut().find(|x| x.0 == hex) {
+                Some(x) if x.1 <= cost => {}
+                Some(x) => *x = (hex, cost, d),
+                None => dear.push((hex, cost, d)),
+            }
+        }
+        if !dear.is_empty() {
+            let list: Vec<Value> = dear
+                .into_iter()
+                .map(|(hex, cost, d)| json!({"hex": hex, "cost": cost, "terrain": [], "why": d["why"], "cash": d["cash"]}))
+                .collect();
+            m.insert("tileDear".into(), json!(list));
+            m.entry("tileHexes").or_insert_with(|| json!([]));
+        }
+    }
     // stations: the company's, its privates' (P5's English Channel station, 1822CA P10's Winnipeg exchange station),
     // a destination token named by city (1822CA ICR), a pending home token
     let toks: Vec<Value> = of(mine, "place_token")
@@ -762,6 +790,104 @@ pub fn tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Result<Va
                         "combo": o.m.combo, "action": o.action}));
     }
     Ok(json!(out))
+}
+
+/// The lays the rules allow the operating company in its Track step but its treasury can't pay for now (Ruby offers
+/// them in its tile selector and refuses them when laid: "15 has 10 and cannot spend 40"): each with the hex, its
+/// action as the site would post it, the lay's cost and the words why. Found as the generator's own lays with the
+/// treasury made deep (`legal_moves` on a copy), less the lays offered now; the cost is the copy's spend on the lay,
+/// its parts the hex's terrain (`g1822_upgrade_cost`) and the water borders the new track runs into (Ruby
+/// `G1822::Tracker#remove_border_calculate_cost!`: a border is paid when the laid tile's track points into it,
+/// whatever lies across it). The company's own lays only (a private's lay keeps its own rules). Nothing is changed.
+pub fn dear_lays(g: &mut SiteGame) -> Vec<Value> {
+    let Some((_, Step::Track, Ent::Corp(corp))) = super::active(&g.game) else { return Vec::new() };
+    let Some(&ci) = g.game.corp_idx.get(corp.as_str()) else { return Vec::new() };
+    let cash = g.game.corporations[ci].cash;
+    let own = |m: &Move| matches!(&m.action, Action::LayTile { entity_id, .. } if *entity_id == corp);
+    let key = |m: &Move| match &m.action {
+        Action::LayTile { hex_id, tile_id, rotation, .. } => Some((hex_id.clone(), tile_id.clone(), *rotation)),
+        _ => None,
+    };
+    let now: std::collections::HashSet<(String, String, u8)> =
+        g.game.g1822_legal_moves_with(CrossPlayerPolicy::RULES).iter().filter(|m| own(m)).filter_map(key).collect();
+    const DEEP: i32 = 1_000_000;
+    let mut rich = g.game.clone_for_search_without_log();
+    rich.corporations[ci].cash += DEEP;
+    let more: Vec<Move> = rich
+        .g1822_legal_moves_with(CrossPlayerPolicy::RULES)
+        .into_iter()
+        .filter(|m| own(m) && key(m).map_or(false, |k| !now.contains(&k)))
+        .collect();
+    if more.is_empty() {
+        return Vec::new();
+    }
+    let nbrs = g.game.g1822_neighbors();
+    let name = super::view::corp_name(g, &corp);
+    let cur = if super::is_ca(&g.game) { "$" } else { "£" };
+    let mut out = Vec::new();
+    for m in more {
+        let Some((hex, tile, rotation)) = key(&m) else { continue };
+        let mut c = rich.clone_for_search_without_log();
+        if c.g1822_apply_move(&m).is_err() {
+            continue;
+        }
+        let cost = rich.corporations[ci].cash - c.corporations[ci].cash;
+        if cost <= cash {
+            continue; // (not refused for money: some other rule of the lay's own)
+        }
+        let Some(&hi) = g.game.hex_idx.get(&hex) else { continue };
+        let base = tile.rsplit_once('-').map_or(tile.clone(), |x| x.0.to_string());
+        let Some(def) = g.game.tile_catalog.get(&base) else { continue };
+        let exits = def.rotated(rotation).edges.clone();
+        let mut parts: Vec<String> = Vec::new();
+        let mut sum = 0;
+        let terrain = g.game.g1822_upgrade_cost(hi, &corp);
+        if terrain > 0 {
+            let place = hex.clone();
+            let what = if g.game.hexes[hi].tile.color == crate::tiles::TileColor::White { "to lay" } else { "to upgrade" };
+            parts.push(format!("{place}: {cur}{terrain} {what}"));
+            sum += terrain;
+        }
+        let mut crossed = Vec::new();
+        for (edge, bcost, _ty) in g.game.g().borders.get(&hex).cloned().unwrap_or_default() {
+            let Some(&nb) = nbrs.get(&hi).and_then(|x| x.get(&edge)) else { continue };
+            if !exits.contains(&edge) {
+                continue;
+            }
+            let nb_id = g.game.hexes[nb].id.clone();
+            parts.push(format!("runs into the water border {hex}\u{2192}{nb_id}: {cur}{bcost}"));
+            crossed.push(json!({"edge": edge, "hex": nb_id, "cost": bcost}));
+            sum += bcost;
+        }
+        if parts.is_empty() || sum != cost {
+            parts.push(format!("costs {cur}{cost}"));
+        }
+        let why = format!("{}, {name} has {cur}{cash}", parts.join("; "));
+        let name_t = base.clone();
+        let w = g.game.g1822_move_wire(&m);
+        let action = super::to_site(g, &w);
+        out.push(json!({"hex": hex, "tile": tile, "name": name_t, "rotation": rotation, "cost": cost, "cash": cash,
+                        "terrain": terrain, "borders": crossed, "why": why, "action": action}));
+    }
+    out
+}
+
+/// The dear lays (`dear_lays`) on one hex, in `tile_options`' shape with `dear: {cost, cash, why}` and no action to
+/// post: the tile picker shows them greyed with the words why. `via` (a private's lay): none.
+pub fn dear_tile_options(g: &mut SiteGame, hex: &str, via: Option<&str>) -> Value {
+    if via.is_some() {
+        return json!([]);
+    }
+    let list: Vec<Value> = dear_lays(g)
+        .into_iter()
+        .filter(|d| d.get("hex").and_then(Value::as_str) == Some(hex))
+        .map(|d| {
+            json!({"tile": d["tile"], "name": d["name"], "rotation": d["rotation"], "cost": d["cost"], "terrain": [],
+                   "combo": [], "action": Value::Null,
+                   "dear": {"cost": d["cost"], "cash": d["cash"], "why": d["why"], "borders": d["borders"], "terrain": d["terrain"]}})
+        })
+        .collect();
+    json!(list)
 }
 
 /// The router's best run for the operating company (the one run `act` takes): {action, revenue, routes (+track)}.
