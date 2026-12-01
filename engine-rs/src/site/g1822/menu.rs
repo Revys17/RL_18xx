@@ -491,11 +491,16 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
         }
         m.insert("tileHexes".into(), json!(hexes));
         if !by_company.is_empty() {
+            // `extra`: the private's lay is one more beside the company's own (Ruby's company_ability_extra_track?: 1822's
+            // P12 L&SR, 1822CA's COMPANIES_EXTRA_TRACK_LAYS); any other private's lay is the company's lay this turn
+            // (G1822::Step::SpecialTrack#process_lay_tile's lay_tile_action: P2 MtonR "counts as the company's normal
+            // track laying step")
             let ab: Vec<Value> = by_company
                 .into_iter()
                 .map(|(co, hexes, combos)| {
+                    let extra = g.game.g1822_company_ability_extra_track(&co);
                     json!({"company": co, "name": company_name(g, &co), "owner": corp, "hexes": hexes, "teleport": false,
-                           "extra": true, "desc": "", "combos": combos})
+                           "extra": extra, "desc": "", "combos": combos})
                 })
                 .collect();
             m.insert("abilities".into(), json!(ab));
