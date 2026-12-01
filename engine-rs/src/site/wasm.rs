@@ -166,6 +166,12 @@ impl WasmGame {
         super::menu::tile_options(&mut self.inner, hex, via.as_deref()).map(|v| v.to_string()).map_err(err)
     }
 
+    /// The lays on a hex the rules allow but the company can't pay for now (greyed, with the words why: `dear`).
+    #[wasm_bindgen(js_name = dearTileOptions)]
+    pub fn dear_tile_options(&mut self, hex: &str, via: Option<String>) -> String {
+        super::menu::dear_tile_options(&mut self.inner, hex, via.as_deref()).to_string()
+    }
+
     #[wasm_bindgen(js_name = autoRoute)]
     pub fn auto_route(&mut self) -> String {
         super::menu::auto_route(&mut self.inner).to_string()
