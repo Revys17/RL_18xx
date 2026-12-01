@@ -230,11 +230,15 @@ fn a_receivership_runs_automatically() {
     let autos = d.action["auto_actions"].as_array().unwrap();
     assert!(autos.iter().any(|a| a["type"] == "run_routes" && a["entity"] == json!(corp)), "{autos:?}");
     assert!(super::receivership_run(&g.game).is_none());
-    // the generated game replays to its end
+    // the generated game (made by the site's menus before §15, while Ruby's closing of a bankrupt player's privates
+    // held) replays to action 380, its lay in B10, which Michigan Central -- the bank's and inert since its owner's
+    // bankruptcy, the designer's ruling -- still blocks
     let mut g = SiteGame::load(&data).unwrap();
     g.site_log = false;
     g.run_to(None);
-    assert!(g.stopped.is_none() && g.finished(), "{:?}", g.stopped);
+    let stop = g.stopped.clone().expect("the lay MC blocks");
+    assert_eq!(stop.action_id, 380, "{stop:?}");
+    assert!(stop.message.contains("B10 is blocked by Michigan Central") && stop.message.contains("1846 ruling"), "{stop:?}");
 }
 
 /// A held-back move the printed rules allow (a sale into Ruby's dead end) is taken when posted; and the own-only rule

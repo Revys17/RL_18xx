@@ -416,6 +416,11 @@ pub struct G1846State {
     /// The abilities' run-time state (`abil.rs`), by "owner#index".
     #[serde(default)]
     pub abil: BTreeMap<String, abil::AbilRt>,
+    /// A bankrupt player's private companies (Caleb's decision, 2026-12-01, on the designer's ruling, rulespal
+    /// 2017-01-13): the bank's, inert until phase III removes them -- they pay nothing and nobody uses or buys them,
+    /// while their hex blocks (MC, O&I), C&WI's reservation and the assignments stay. Ruby closes them at once.
+    #[serde(default)]
+    pub inert_companies: Vec<String>,
     /// `Corporation#companies` (purchase order).
     #[serde(default)]
     pub corp_companies: BTreeMap<String, Vec<String>>,
@@ -567,6 +572,33 @@ impl BaseGame {
 
     /// Ruby `company.close!`: closed, its abilities gone, out of its owner's
     /// list, no owner.
+    /// A bankrupt player's private (rules: the designer's ruling): the bank's, inert until phase III removes it.
+    pub(crate) fn g1846_inert_company(&self, sym: &str) -> bool {
+        self.g46().inert_companies.iter().any(|c| c == sym)
+            && self.g1846_co_idx(sym).is_some_and(|i| !self.companies[i].closed)
+    }
+
+    /// The bankruptcy's companies (the designer's ruling, rulespal 2017-01-13: "become property of the bank and
+    /// stay inert until removed"; Ruby closes them): each private the player owns goes to the bank with its
+    /// abilities kept -- the hex blocks and C&WI's reservation keep working until phase III's `close_companies`
+    /// removes it; nothing pays it and no ability of its can be used (none has an owner that may use it), and no
+    /// corporation may buy it (6.91: privates are bought from players).
+    pub(crate) fn g1846_company_to_bank_inert(&mut self, sym: &str) {
+        let Some(i) = self.g1846_co_idx(sym) else { return };
+        if self.companies[i].closed {
+            return;
+        }
+        if let Some(pid) = self.companies[i].owner.player_id() {
+            if let Some(v) = self.g46m().player_companies.get_mut(&pid) {
+                v.retain(|c| c != sym);
+            }
+        }
+        self.companies[i].owner = EntityId::bank();
+        if !self.g46().inert_companies.iter().any(|c| c == sym) {
+            self.g46m().inert_companies.push(sym.to_string());
+        }
+    }
+
     pub(crate) fn g1846_close_company(&mut self, sym: &str) {
         if let Some(i) = self.g1846_co_idx(sym) {
             // `all_abilities.dup.each { remove_ability }`: the reservations'
@@ -789,6 +821,7 @@ impl BaseGame {
             ruby_dead_end: None,
             ruby_dead_ends: 0,
             abil: BTreeMap::new(),
+            inert_companies: Vec::new(),
             corp_companies: BTreeMap::new(),
             hex_assign: BTreeMap::new(),
             corp_assign: BTreeMap::new(),

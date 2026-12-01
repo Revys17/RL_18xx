@@ -342,3 +342,82 @@ fn rules_6_93_a_bought_minors_train_does_not_run_that_round() {
     assert!(checked > 0, "no corporation bought a minor in the walks");
 }
 
+/// The designer's ruling (rulespal, 2017-01-13) where the rules are silent: a bankrupt player's private companies
+/// "become property of the bank and stay inert until removed" (phase III). Their hex blocks and C&WI's reservation
+/// stay; they pay nothing; nobody uses or buys them. Ruby closes them at once.
+#[test]
+fn ruling_a_bankrupt_players_privates_are_the_banks_and_inert() {
+    // MC's block of B10 / B12 outlives its owner's bankruptcy
+    let mut g = (0..200u64)
+        .map(|s| new_game(4, 1_700 + s, &[]))
+        .find(|g| g.g46().companies.iter().any(|c| c == "MC"))
+        .expect("a game with MC");
+    let mut moves = 0;
+    while g.r46().kind == RoundKind::Draft {
+        let ms = g.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+        g.g1846_apply_move(&ms[0]).unwrap();
+        moves += 1;
+        assert!(moves < 500);
+    }
+    let i = g.g1846_co_idx("MC").unwrap();
+    let pid = g.companies[i].owner.player_id().expect("MC drafted by a player");
+    g.g1846_company_to_bank_inert("MC");
+    assert!(g.g1846_inert_company("MC"));
+    assert_eq!(g.companies[i].owner, EntityId::bank());
+    assert!(!g.companies[i].closed);
+    assert!(!g.g46().player_companies.get(&pid).is_some_and(|v| v.iter().any(|c| c == "MC")));
+    let b10 = g.hex_idx["B10"];
+    let corp = a_corp(&g);
+    assert_eq!(g.g1846_ability_blocking_hex(&Ent::Corp(corp.clone()), b10).as_deref(), Some("MC"), "the block stays");
+    assert!(!g.g1846_purchasable_companies(&corp).iter().any(|c| c == "MC"), "nobody buys it");
+    // it pays nothing
+    let bank = g.bank.cash;
+    let others: i32 = g
+        .companies
+        .iter()
+        .filter(|c| !c.closed && (c.owner.is_player() || c.owner.is_corporation()) && c.revenue > 0)
+        .map(|c| c.revenue)
+        .sum();
+    g.g1846_payout_companies();
+    assert_eq!(bank - g.bank.cash, others, "only the owned privates are paid");
+    // phase III removes it with the others
+    g.g1846_event_close_companies();
+    assert!(g.companies[i].closed);
+    assert!(!g.g1846_inert_company("MC"));
+    assert_eq!(g.g1846_ability_blocking_hex(&Ent::Corp(corp), b10), None);
+
+    // and a bankruptcy makes the player's privates the bank's (walks: every bankruptcy whose player held one)
+    let mut seen = 0usize;
+    for seed in 0..40u64 {
+        let mut before: Option<(BaseGame, Move)> = None;
+        walk(3 + (seed % 3) as u32, 8_000 + seed, &[], 1500, 1.0, |g, moves| {
+            if before.is_some() {
+                return;
+            }
+            if let Some(m) = moves.iter().find(|m| m.action.action_type() == "bankrupt") {
+                let corp = g.g1846_or_entity().unwrap();
+                let p = g.g1846_corp_owner(&corp).player_id().unwrap();
+                if !g.g46().player_companies.get(&p).map_or(true, |v| v.is_empty()) {
+                    before = Some((g.clone_for_search_without_log(), m.clone()));
+                }
+            }
+        });
+        let Some((mut g, m)) = before else { continue };
+        let corp = g.g1846_or_entity().unwrap();
+        let p = g.g1846_corp_owner(&corp).player_id().unwrap();
+        let held = g.g46().player_companies.get(&p).cloned().unwrap_or_default();
+        g.g1846_apply_move(&m).unwrap();
+        for c in &held {
+            let ci = g.g1846_co_idx(c).unwrap();
+            if !g.companies[ci].closed {
+                assert!(g.g1846_inert_company(c), "seed {seed}: {c} not the bank's");
+                assert_eq!(g.companies[ci].owner, EntityId::bank());
+            }
+        }
+        seen += 1;
+        if seen >= 2 {
+            break;
+        }
+    }
+    assert!(seen > 0, "no bankruptcy of a player holding a private in the walks");
+}

@@ -383,7 +383,13 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
             } else {
                 Value::Null
             };
-            json!({"sym": m.sym, "owner": owner, "closed": m.closed})
+            let mut c = json!({"sym": m.sym, "owner": owner, "closed": m.closed});
+            // a bankrupt player's private: the bank's, inert until phase III (the designer's ruling)
+            if !hide && game.g1846_inert_company(&m.sym) {
+                c["bank"] = json!(true);
+                c["inert"] = json!(INERT_WORDS);
+            }
+            c
         })
         .collect();
     let (result, end_reason) = if finished {
@@ -662,3 +668,7 @@ pub fn program_info(g: &SiteGame, pid: u32) -> Value {
         "buyable": buyable,
     })
 }
+
+/// The words of a bankrupt player's private (§15 of docs/SITE_ENGINE_RS_1846.md).
+pub const INERT_WORDS: &str = "A bankrupt player's private: the bank's and inert until phase III removes it (the designer's \
+ruling). It pays nothing and nobody uses or buys it; its hex blocks, C&WI's reserved Chicago slot and its assignments stay.";

@@ -642,7 +642,8 @@ impl BaseGame {
                 let c = &self.companies[i];
                 (c.owner.clone(), c.revenue, c.closed)
             };
-            if closed || owner.is_none() || revenue <= 0 {
+            // (a bankrupt player's private, the bank's: inert, it pays nothing)
+            if closed || owner.is_none() || owner == EntityId::bank() || revenue <= 0 {
                 continue;
             }
             let _ = self.g1846_spend(&EntityId::bank(), revenue, &owner);

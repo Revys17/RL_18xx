@@ -792,6 +792,13 @@ impl BaseGame {
         };
         let co = company_sym.clone();
         let Some(i) = self.g1846_co_idx(&co) else { return err(format!("No company {co}")) };
+        if self.g1846_inert_company(&co) {
+            return err(format!(
+                "{} belongs to the bank, inert until phase III (a bankrupt player's private: the designer's ruling); \
+                 privates are bought from players (1846 rules 6.91)",
+                self.g1846_company_name(&co)
+            ));
+        }
         let owner = self.companies[i].owner.clone();
         // company_sellable: not owned by a corporation
         if owner.is_corporation() {
@@ -1331,9 +1338,15 @@ impl BaseGame {
         for m in minors {
             self.g1846_close_corporation(&m);
         }
+        // the player's private companies: the bank's, inert until phase III (the designer's ruling; Ruby closes
+        // them); the minors' own company cards close with their minors, as Ruby's
         let comps = self.g46().player_companies.get(&pid).cloned().unwrap_or_default();
         for co in comps {
-            self.g1846_close_company(&co);
+            if self.g1846_is_minor(&co) {
+                self.g1846_close_company(&co);
+            } else {
+                self.g1846_company_to_bank_inert(&co);
+            }
         }
         let cash = self.g1846_player_cash(pid);
         if cash > 0 {
