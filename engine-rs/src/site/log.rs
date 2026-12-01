@@ -766,7 +766,8 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value) -> Vec<String> {
             let tile = raw.get("tile").and_then(Value::as_str).unwrap_or("");
             let name = super::json::tile_name(tile).unwrap_or(tile);
             let rot = raw.get("rotation").and_then(Value::as_i64).unwrap_or(0);
-            let corp = g.operator_of(&ent);
+            // (the company's owner before the lay: a private that closes with it has none after)
+            let corp = super::game::operator_in(bg, &ent);
             // (a company nationalized inside the move, its LoanOperations unable to pay the interest: its cash and
             // loans went with it, so the lay's cost is the lay's own)
             let nationalized = a.title == "1867"
@@ -792,7 +793,7 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value) -> Vec<String> {
             }
         }
         ("place_token", _) => {
-            let corp = g.operator_of(&ent);
+            let corp = super::game::operator_in(bg, &ent);
             let city = raw.get("city").and_then(Value::as_str).unwrap_or("");
             // the hex the token went to: the city's tile
             let hex = a.hexes.iter().find(|h| city.starts_with(&format!("{}-", h.tile.name)) || city.starts_with(&format!("{}-0-", h.id))).map(|h| h.id.clone()).unwrap_or_default();

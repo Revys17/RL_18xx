@@ -277,7 +277,9 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             }
         }
         Action::LayTile { hex_id, tile_id, rotation, .. } => {
-            let corp = g.operator_of(&ent);
+            // (the company's owner before the lay: a private that closes on use, P2, has none after it; Ruby's
+            // Tracker#lay_tile names the operating corporation, "LNWR (P2) lays tile ...")
+            let corp = super::super::game::operator_in(bg, &ent);
             let cost = spent(bg, a, &corp);
             let name = tile_id.rsplit_once('-').map_or(tile_id.as_str(), |x| x.0);
             let spender = if matches!(bg.g1822_entity(&ent), crate::g1822::Ent::Company(_)) {
@@ -292,7 +294,8 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             out.push(format!("{spender}{spend} lays tile #{name} with rotation {rotation} on {}", hex_desc(a, hex_id)));
         }
         Action::PlaceToken { hex_id, .. } => {
-            let corp = g.operator_of(&ent);
+            // (the owner before: a private's station, 1822CA's P10, closes it)
+            let corp = super::super::game::operator_in(bg, &ent);
             let cost = spent(bg, a, &corp);
             let price = if cost > 0 { format!(" for {}", money(a, cost)) } else { String::new() };
             out.push(format!("{corp} places a token on {}{price}", hex_desc(a, hex_id)));

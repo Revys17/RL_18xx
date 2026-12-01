@@ -88,6 +88,11 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
         _ => None,
     };
     let stations_before = super::stations::before(&g.game, laid_hex.as_deref());
+    // (the corporation a lay is made for, on the position before: a private that closes on use, P2, has no owner after)
+    let lay_corp = match &action {
+        Action::LayTile { entity_id, .. } => Some(g.operator_of(entity_id)),
+        _ => None,
+    };
     g.game.gm().pending_combo = combo;
     g.game.gm().pending_share_price = sp;
     let r = g.game.process_action_internal(&action);
@@ -121,7 +126,7 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     }
     match &action {
         Action::LayTile { hex_id, entity_id, .. } => {
-            let corp = g.operator_of(entity_id);
+            let corp = lay_corp.clone().unwrap_or_else(|| g.operator_of(entity_id));
             let (lt, lr) = tr_before;
             let list = g.laid_hexes.entry(corp).or_default();
             if list.last().is_none_or(|e| (e.0, e.1) != (lt, lr)) {

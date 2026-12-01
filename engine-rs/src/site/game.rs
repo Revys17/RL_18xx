@@ -246,6 +246,17 @@ fn atype(a: &Value) -> &str {
     a.get("type").and_then(Value::as_str).unwrap_or("")
 }
 
+/// The corporation a move is made for in `game` (a private's ability lays for its owner): the company's owning
+/// corporation, else the entity itself.
+pub fn operator_in(game: &crate::game::BaseGame, entity: &str) -> String {
+    if let Some(&ci) = game.company_idx.get(entity) {
+        if let Some(sym) = game.companies[ci].owner.corp_sym() {
+            return sym.to_string();
+        }
+    }
+    entity.to_string()
+}
+
 /// Ruby's `disable?` of each program (`Engine::Action::Program*`) in a round of this kind (the records' short
 /// names: "SR" stock, "OR" operating, "PR" the private auction, "MR" merger).
 pub(crate) fn program_disabled(p: &Value, kind: &str) -> bool {
@@ -711,6 +722,11 @@ impl SiteGame {
         } else {
             Vec::new()
         };
+        // (the corporation a lay is made for, on the position before: a private may close with its lay)
+        let lay_corp = match &action {
+            Action::LayTile { entity_id, .. } => Some(self.operator_of(entity_id)),
+            _ => None,
+        };
         self.game.process_action_internal(&action)?;
         self.engine_count += 1;
         if is_1867 {
@@ -841,7 +857,7 @@ impl SiteGame {
         if !was_finished && self.game.finished && matches!(action, Action::Bankrupt { .. }) {
             self.acting_at_end = hist_player.map(|p| vec![p]);
         }
-        self.site_after(&t, a, &action, before, corp_ranks, tr_before);
+        self.site_after(&t, a, &action, before, corp_ranks, tr_before, lay_corp);
         if let Some(b) = log_before {
             let mut lines = super::log::explain(self, &b, a);
             lines.extend(super::log::turn_start(self, &b));
@@ -911,6 +927,7 @@ impl SiteGame {
         before: Option<String>,
         corp_ranks: Option<HashMap<String, super::g1867::CorpRank>>,
         tr_before: (u32, u8),
+        lay_corp: Option<String>,
     ) {
         let (turn, round) = self.turn_round();
         for c in &self.game.corporations {
@@ -984,7 +1001,7 @@ impl SiteGame {
             Action::LayTile { hex_id, tile_id, entity_id, .. } => {
                 self.supply.laid(tile_id, before.as_deref().unwrap_or(""));
                 self.swapped.retain(|h| h != hex_id);
-                let corp = self.operator_of(entity_id);
+                let corp = lay_corp.clone().unwrap_or_else(|| self.operator_of(entity_id));
                 let (lt, lr) = tr_before;
                 let list = self.laid_hexes.entry(corp).or_default();
                 if list.last().is_none_or(|e| (e.0, e.1) != (lt, lr)) {
@@ -1005,14 +1022,11 @@ impl SiteGame {
         }
     }
 
-    /// The corporation a move is made for (a private's ability lays for its owner).
+    /// The corporation a move is made for (a private's ability lays for its owner), on the position now. A move's own
+    /// lines and records take it from the position before the move (`operator_in`): a private that closes on use (1822's
+    /// P2) has no owner after it.
     pub fn operator_of(&self, entity: &str) -> String {
-        if let Some(&ci) = self.game.company_idx.get(entity) {
-            if let Some(sym) = self.game.companies[ci].owner.corp_sym() {
-                return sym.to_string();
-            }
-        }
-        entity.to_string()
+        operator_in(&self.game, entity)
     }
 
     /// What identifies whose turn it is (Ruby calls `next_turn!` when the round or its entity index changes).
