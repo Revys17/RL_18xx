@@ -991,9 +991,10 @@ fn needless_why(game: &BaseGame, corp: &str) -> &'static str {
 /// presides. They fund nothing: the president may add money only to a train the company must buy
 /// (`president_may_contribute?` = `must_buy_train?`), so after any such sale the company still can't buy the cheapest
 /// train (Ruby's `buy_train` refuses it: "X has N and cannot spend P"). Each sale's consequences, on a copy: the money
-/// is the seller's, the price moves, and where the company could buy a train from its president's other companies,
-/// that is gone after the sale (G1871's `buyable_trains`: none from another company once the president has sold while
-/// the company can't pay the cheapest). Marks each sale `fundsTrain: false` with its `words`.
+/// is the seller's (its price move is the sale's own `sale`), and where the company could buy a train from its
+/// president's other companies, that is gone after the sale (G1871's `buyable_trains`: none from another company once
+/// the president has sold while the company can't pay the cheapest). Marks each sale `fundsTrain: false` with its
+/// `words`.
 fn free_sale_fact(g: &SiteGame, corp: &str, mine: &[Offer], sells: &mut [Value], owed: i32) -> Value {
     let game = &g.game;
     let cheapest = game.g1871_min_depot_train();
@@ -1015,12 +1016,12 @@ fn free_sale_fact(g: &SiteGame, corp: &str, mine: &[Offer], sells: &mut [Value],
         x["words"] = json!(w);
     }
     let ub = super::ub_presides(game, corp);
-    let seller = if ub { "you (your shares) or the Union Bank (its shares, posted by you)" } else { "you, its president," };
-    let train = cheapest.as_ref().map(|t| format!("the cheapest train ({}, ${})", t.name, t.price)).unwrap_or_else(|| "the cheapest train".into());
+    let train = cheapest.as_ref().map(|t| format!("the cheapest train (the {}, ${})", t.name, t.price)).unwrap_or_else(|| "the cheapest train".into());
     let words = format!(
-        "{corp} needn't buy a train ({}), and it can't pay {train} with its ${cash}. 18xx.games' code lets {seller} sell shares here all the same, but the money stays with the seller: only a company that must buy a train may take its president's money, so no sale lets {corp} buy one. Each sale moves that company's share price down{}",
+        "{corp} needn't buy a train ({}), and it can't pay {train} with its ${cash}. 18xx.games' code offers share sales here all the same ({}), but the money stays with the seller: only a company that must buy a train may take its president's money, so no sale lets {corp} buy one{}",
         needless_why(game, corp),
-        if blocks_any { format!(", and once you have sold {corp} may no longer buy a train from your other companies this turn") } else { String::new() }
+        if ub { "yours, and the Union Bank's, which you post for it" } else { "yours, as its president" },
+        if blocks_any { format!("; and once you have sold, {corp} may no longer buy a train from your other companies this turn") } else { String::new() }
     );
     json!({"corp": corp, "cash": cash, "owed": owed, "cheapest": cheapest.map(|t| json!({"name": t.name, "price": t.price})),
            "reason": needless_why(game, corp), "fundsTrain": false, "blocksOtherTrains": blocks_any, "unionBankPresides": ub,
