@@ -137,7 +137,9 @@ impl BaseGame {
             let cash = self.corporations[pi].cash;
             self.corporations[pi].cash = 0;
             self.bank.cash += cash;
-            self.corporations[pi].trains.clear();
+            // (`remove_train`: out of the PEIR's list, the PEIR still their
+            // owner — Depot#other_trains offers them)
+            self.g1871_ghost_trains_of(PEIR);
             self.corporations[pi].closed = true;
             self.corporations[pi].floated = false;
             let st = self.g71m();

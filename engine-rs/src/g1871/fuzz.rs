@@ -51,6 +51,11 @@ pub(crate) fn pick(moves: &[Move], rng: &mut StdRng, busy: f64) -> Move {
 pub(crate) fn check_holders(g: &BaseGame) {
     let st = g.g71();
     for (corp, holders) in &st.shares.holders {
+        // (a closed PEIR keeps its last `share_holders`, as Ruby's
+        // `readjust_peir` returns before clearing them)
+        if g.corporations[g.g1871_ci(corp)].closed {
+            continue;
+        }
         for (o, pct) in holders {
             let real = st.shares.percent_of(o, corp);
             assert_eq!(real, *pct, "{corp}: share_holders[{}] = {pct}, certificates {real}", o.0);
@@ -142,5 +147,65 @@ fn g1871_policies_agree_before_the_operating_round() {
                 n += 1;
             }
         }
+    }
+}
+
+/// A game that plays every round (the operating round not parked).
+pub(crate) fn new_game_full(players: u32, seed: u64, rules: &[&str]) -> BaseGame {
+    let ids: Vec<u32> = (1..=players).collect();
+    let names: HashMap<u32, String> = ids.iter().map(|&i| (i, format!("Player {i}"))).collect();
+    BaseGame::build_seeded(data::TITLE, ids, names, rules.iter().map(|s| s.to_string()).collect(), Some(seed))
+}
+
+/// Walk a whole game (to its end or `max_moves`): every generated move
+/// applies with no Ruby leniency, the certificates agree with `share_holders`,
+/// and every position of an unfinished game has a move. Returns the moves
+/// applied and the action types seen.
+pub(crate) fn walk_full(g: &mut BaseGame, seed: u64, policy: CrossPlayerPolicy, busy: f64, max_moves: usize) -> (usize, Vec<String>) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut seen: Vec<String> = Vec::new();
+    let mut n = 0;
+    while n < max_moves && !g.finished {
+        let moves = g.g1871_legal_moves_with(policy);
+        assert!(!moves.is_empty(), "seed {seed}: no move at {:?} {:?}", g.r71().kind, g.g1871_active_step().map(|i| g.r71().steps[i]));
+        let m = pick(&moves, &mut rng, busy);
+        let t = m.action.action_type().to_string();
+        if !seen.contains(&t) {
+            seen.push(t);
+        }
+        g.g1871_apply_move(&m)
+            .unwrap_or_else(|e| panic!("seed {seed}: generated {:?} {:?} refused: {}", m.action, m.pending, e.message));
+        assert!(g.g71().leniencies.is_empty(), "seed {seed}: a generated move took a Ruby leniency: {:?}", g.g71().leniencies);
+        check_holders(g);
+        n += 1;
+    }
+    (n, seen)
+}
+
+#[test]
+fn g1871_fuzz_whole_games() {
+    let mut seen_all: Vec<String> = Vec::new();
+    let (mut total, mut ended) = (0, 0);
+    let cases = 8u64;
+    for players in 3..=4u32 {
+        for k in 0..cases / 2 {
+            let seed = 7500 + 10 * players as u64 + k;
+            let rules: &[&str] = if k % 2 == 0 { &[] } else { RULES[3] };
+            let policy = if k % 2 == 0 { CrossPlayerPolicy::RESTRICTED } else { CrossPlayerPolicy::RULES };
+            let mut g = new_game_full(players, seed, rules);
+            let (n, seen) = walk_full(&mut g, seed, policy, 0.85, 6000);
+            total += n;
+            ended += g.finished as u32;
+            for t in seen {
+                if !seen_all.contains(&t) {
+                    seen_all.push(t);
+                }
+            }
+        }
+    }
+    seen_all.sort();
+    eprintln!("g1871 whole-game fuzz: {total} moves, {ended} / {cases} games ended; types {seen_all:?}");
+    for t in ["lay_tile", "place_token", "run_routes", "dividend", "buy_train"] {
+        assert!(seen_all.iter().any(|s| s == t), "no walk played {t}");
     }
 }

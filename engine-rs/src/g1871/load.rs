@@ -329,7 +329,7 @@ impl BaseGame {
         self.g71m().round = RoundSt::new(RoundKind::Stock, 1, ents);
         self.g1871_stock_setup()?;
         if self.g1871_round_finished() {
-            self.g1871_transition_loop()?;
+            self.g1871_transition_loop(None)?;
         }
         self.g1871_sync_round_view();
         Ok(())

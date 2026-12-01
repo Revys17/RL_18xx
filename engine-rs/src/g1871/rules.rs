@@ -67,12 +67,19 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // honour system the recorded games used. This rule is the strict reading
     // an engine can enforce without a consent dialogue: nobody but the VR
     // owner's own companies lays on N18 while VR is open (consent assumed
-    // refused). (The operating round stage.)
-    ("vr_owner_only", false, false),
+    // refused). (`track.rs`.)
+    ("vr_owner_only", false, true),
     // The Union Bank's forced train buy: the UB pays as much as it can and
-    // sells shares if needed before its owner contributes (the UB card); the
-    // code pools the two. (The operating round stage.)
-    ("ub_emr_order", false, false),
+    // sells shares if needed before its owner contributes (the UB card). The
+    // code pools the two with two acknowledged bugs (upstream #8831: no
+    // bankruptcy when the UB presides, its corporation's cash counted twice;
+    // #11197: the owner can't sell a company the UB already sold in the
+    // same turn; open PR #12685). This rule: the UB's sales and the owner's
+    // are tracked apart, the owner sells only once the UB has nothing left
+    // it may sell and needs only what the UB's and the corporation's cash
+    // leave, a $0 contribution is skipped, and the bankruptcy test adds the
+    // two once. (`trains.rs`.)
+    ("ub_emr_order", false, true),
 ];
 
 /// Every optional-rule name the engine accepts for 1871: `pdf_<x>` and

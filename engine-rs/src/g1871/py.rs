@@ -264,6 +264,38 @@ impl BaseGame {
             "rand": st.rng.state,
             "finished": self.finished,
         });
+        // (the operating round's stage)
+        v["tiles"] = Value::Object(
+            self.hexes
+                .iter()
+                .filter(|h| super::track::tile_laid(&h.tile))
+                .map(|h| (h.id.clone(), json!(format!("{}@{}", h.tile.name, h.tile.rotation))))
+                .collect(),
+        );
+        v["train_ids"] = Value::Object(
+            st.corporations
+                .iter()
+                .map(|c| {
+                    let ci = self.g1871_ci(c);
+                    let ids: Vec<String> = self.corporations[ci]
+                        .trains
+                        .iter()
+                        .map(|t| if self.g1871_train_obsolete(&t.id) { format!("{}*", t.id) } else { t.id.clone() })
+                        .collect();
+                    (c.clone(), json!(ids))
+                })
+                .collect(),
+        );
+        v["bankrupt"] = json!(self.players.iter().filter(|p| p.bankrupt).map(|p| p.id).collect::<Vec<_>>());
+        v["split"] = if r.kind == super::RoundKind::Stock {
+            json!([r.split, r.split_corporation, r.split_branch])
+        } else {
+            Value::Null
+        };
+        v["phase_index"] = json!(st.phase_index);
+        v["game_end_reason"] = json!(st.game_end_reason);
+        v["leniencies"] = json!(st.leniencies);
+        v["ruby_dead_ends"] = json!(st.ruby_dead_ends);
         if with_map {
             v["map"] = self.g1871_map_value();
         }
@@ -375,9 +407,9 @@ impl BaseGame {
     /// Whether the live round's steps are ported (the auction and the stock
     /// round; the operating round is a later stage).
     fn g1871_round_ported(&self) -> bool {
-        self.g1871
-            .as_ref()
-            .map_or(false, |s| matches!(s.round.kind, super::RoundKind::Auction | super::RoundKind::Stock))
+        self.g1871.as_ref().map_or(false, |s| {
+            matches!(s.round.kind, super::RoundKind::Auction | super::RoundKind::Stock) || !s.park_at_or
+        })
     }
 
     /// The setup check's hook: with `on`, the action that ends a stock round
@@ -388,6 +420,49 @@ impl BaseGame {
         if let Some(st) = self.g1871.as_deref_mut() {
             st.park_at_or = on;
         }
+    }
+
+    /// The router's best run for a corporation's unoperated trains:
+    /// (revenue, the routes as JSON, exact).
+    fn g1871_router_best(&self, corp: &str) -> PyResult<(i32, String, bool)> {
+        if self.g1871.is_none() || !self.corp_idx.contains_key(corp) {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1871 corporation"));
+        }
+        let run = self.g1871_auto_routes(corp);
+        let routes: Vec<Value> = run
+            .routes
+            .iter()
+            .map(|r| json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "nodes": r.nodes, "revenue": r.revenue}))
+            .collect();
+        Ok((run.revenue, Value::Array(routes).to_string(), run.exact))
+    }
+
+    /// The engine's price of recorded routes (their `revenue` ignored):
+    /// Ruby's `Route#revenue` from the `connections`, per route.
+    fn g1871_price_routes(&self, corp: &str, routes_json: &str) -> PyResult<Vec<i32>> {
+        if self.g1871.is_none() || !self.corp_idx.contains_key(corp) {
+            return Err(crate::pyerr::exceptions::PyValueError::new_err("not a 1871 corporation"));
+        }
+        let v: Value = serde_json::from_str(routes_json)
+            .map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(format!("bad routes json: {e}")))?;
+        let strs = |x: &Value| -> Vec<String> {
+            x.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        let routes: Vec<crate::actions::RouteData> = v
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|r| crate::actions::RouteData {
+                        train_name: r["train"].as_str().unwrap_or("").to_string(),
+                        hexes: strs(&r["hexes"]),
+                        revenue: None,
+                        connections: r["connections"].as_array().map(|c| c.iter().map(strs).collect()).unwrap_or_default(),
+                        nodes: strs(&r["nodes"]),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        super::route::price_recorded(self, corp, &routes).map_err(|e| crate::pyerr::exceptions::PyValueError::new_err(e.message))
     }
 
     /// Player value (Ruby `Player#value`, the Union Bank's worth with its

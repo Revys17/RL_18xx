@@ -57,15 +57,17 @@ pub struct Move {
 }
 
 impl Move {
-    fn plain(action: Action) -> Move {
+    pub(crate) fn plain(action: Action) -> Move {
         Move { action, price: None, shares: Vec::new(), pending: Pending::default() }
     }
 
     /// The move with its price-bearing parameter set to `p`.
     pub fn with_price(&self, p: i32) -> Move {
         let mut m = self.clone();
-        if let Action::Bid { price, .. } = &mut m.action {
-            *price = p;
+        match &mut m.action {
+            Action::Bid { price, .. } | Action::BuyTrain { price, .. } | Action::BuyCompany { price, .. } => *price = p,
+            Action::Choose { choice, .. } => *choice = p.to_string(),
+            _ => {}
         }
         m
     }
@@ -88,18 +90,23 @@ pub fn g1871_generator_status(step: Step, action_type: &str) -> GenStatus {
         (Step::Auction, "offer" | "bid" | "pass") => Generated,
         (Step::Auction, _) => ReplayOnly("not offered by the auction"),
         (Step::BuySellParSplitShares, "buy_shares" | "par" | "sell_shares" | "pass") => Generated,
-        (Step::BuySellParSplitShares, "split") => NotPorted,
+        (Step::BuySellParSplitShares, "split") => Generated,
         (Step::BuySellParSplitShares, _) => ReplayOnly("not offered by the stock round"),
         (Step::Exchange, "buy_shares") => Generated,
         (Step::Exchange, _) => ReplayOnly("the exchange offers buy_shares only"),
-        (Step::SplitCorporation, _) => NotPorted,
+        (Step::SplitCorporation, "choose") => Generated,
+        (Step::SplitCorporation, _) => ReplayOnly("the split offers choose only"),
+        _ => super::legal_or::g1871_or_generator_status(step, action_type),
     }
 }
 
 impl BaseGame {
-    /// Whether the generator moves here: the auction and the stock round.
+    /// Whether the generator moves here: every round (not an operating round
+    /// the stock-round checks park at).
     pub fn g1871_generator_ported(&self) -> bool {
-        self.g1871.is_some() && !self.finished && matches!(self.r71().kind, RoundKind::Auction | RoundKind::Stock)
+        self.g1871.is_some()
+            && !self.finished
+            && (matches!(self.r71().kind, RoundKind::Auction | RoundKind::Stock) || !self.g71().park_at_or)
     }
 
     /// The legal moves under the title's cross-player policy.
@@ -110,7 +117,7 @@ impl BaseGame {
 
     /// The legal moves under `policy` (see the module docs: the auction and
     /// the stock round have no cross-player move, so both policies agree).
-    pub fn g1871_legal_moves_with(&mut self, _policy: CrossPlayerPolicy) -> Vec<Move> {
+    pub fn g1871_legal_moves_with(&mut self, policy: CrossPlayerPolicy) -> Vec<Move> {
         if !self.g1871_generator_ported() {
             return Vec::new();
         }
@@ -120,6 +127,8 @@ impl BaseGame {
         match self.r71().steps[bi] {
             Step::Auction => self.g1871_gen_auction(&ent, &mut cands),
             Step::BuySellParSplitShares => self.g1871_gen_stock(&ent, &mut cands),
+            Step::SplitCorporation => self.g1871_gen_split(&mut cands),
+            _ if self.r71().kind == RoundKind::Operating => self.g1871_gen_or(policy, &mut cands),
             _ => {}
         }
         let mut seen: Vec<String> = Vec::new();
@@ -134,6 +143,12 @@ impl BaseGame {
                 out.push(m);
             }
         }
+        // RESTRICTED never leaves a position with no move: where only a
+        // cross-player move is left (a forced buy whose one way out is another
+        // player's train or company), the rules' set is offered.
+        if out.is_empty() && policy != CrossPlayerPolicy::RULES && self.r71().kind == RoundKind::Operating {
+            return self.g1871_legal_moves_with(CrossPlayerPolicy::RULES);
+        }
         out
     }
 
@@ -147,7 +162,6 @@ impl BaseGame {
         for e in &ends {
             let mut g = self.clone_for_search_without_log();
             let before = g.g71().leniencies.len();
-            g.g71m().park_at_or = true;
             if g.g1871_apply_move(e).is_err() || g.g71().leniencies.len() != before {
                 return false;
             }
@@ -197,6 +211,10 @@ impl BaseGame {
     }
 
     // -- the stock round -----------------------------------------------------------------
+
+    pub(crate) fn g1871_share_move_pub(&self, entity: &str, b: &Bundle, sell: bool, pending: Pending) -> Move {
+        self.g1871_share_move(entity, b, sell, pending)
+    }
 
     fn g1871_share_move(&self, entity: &str, b: &Bundle, sell: bool, pending: Pending) -> Move {
         let st = self.g71();
@@ -304,6 +322,9 @@ impl BaseGame {
                 }
             }
         }
+        if actions.contains(&"split") {
+            self.g1871_gen_splits(pid, out);
+        }
         if actions.contains(&"pass") {
             out.push(Move::plain(Action::Pass { entity_id: me }));
         }
@@ -341,6 +362,46 @@ impl BaseGame {
             Action::BuyShares { percent, .. } | Action::SellShares { percent, .. } => {
                 o.insert("shares".into(), json!(m.shares));
                 o.insert("percent".into(), json!(percent));
+            }
+            Action::Split { corporation_sym, .. } => {
+                o.insert("corporation".into(), json!(corporation_sym));
+            }
+            Action::Choose { choice, .. } => {
+                // (a token's index and an amount are numbers, as the records')
+                match choice.parse::<i64>() {
+                    Ok(n) => o.insert("choice".into(), json!(n)),
+                    Err(_) => o.insert("choice".into(), json!(choice)),
+                };
+            }
+            Action::LayTile { hex_id, tile_id, rotation, .. } => {
+                o.insert("hex".into(), json!(hex_id));
+                o.insert("tile".into(), json!(tile_id));
+                o.insert("rotation".into(), json!(rotation));
+            }
+            Action::PlaceToken { hex_id, city_index, .. } => {
+                o.insert("city".into(), json!(self.g1871_city_wire(hex_id, *city_index)));
+                o.insert("tokener".into(), json!(eid));
+            }
+            Action::RunRoutes { routes, .. } => {
+                o.insert("routes".into(), BaseGame::g1871_routes_wire(routes));
+                o.insert("extra_revenue".into(), json!(0));
+            }
+            Action::Dividend { kind, .. } => {
+                o.insert("kind".into(), json!(kind.as_str()));
+            }
+            Action::BuyTrain { train_name, price, variant, .. } => {
+                o.insert("train".into(), json!(train_name));
+                o.insert("price".into(), json!(price));
+                if let Some(v) = variant {
+                    o.insert("variant".into(), json!(v));
+                }
+            }
+            Action::DiscardTrain { train_name, .. } => {
+                o.insert("train".into(), json!(train_name));
+            }
+            Action::BuyCompany { company_sym, price, .. } => {
+                o.insert("company".into(), json!(company_sym));
+                o.insert("price".into(), json!(price));
             }
             _ => {}
         }

@@ -414,7 +414,7 @@ impl BaseGame {
     }
 
     /// Tranches#add_corporation_to_tranches.
-    fn g1871_add_to_tranches(&mut self, corp: &str) {
+    pub(crate) fn g1871_add_to_tranches(&mut self, corp: &str) {
         let st = self.g71m();
         let idx = st.current_tranch_index;
         let Some(row) = st.tranches.get_mut(idx) else { return };
@@ -735,6 +735,7 @@ impl BaseGame {
                 self.g1871_step_pass(i);
                 Ok(())
             }
+            Action::Split { corporation_sym, .. } => self.g1871_process_split(pid, corporation_sym),
             _ => err(format!("1871: BuySellParSplitShares cannot process {}", action.action_type())),
         }
     }
@@ -983,15 +984,11 @@ impl BaseGame {
 
     /// The stock round's end (`next_round!` from Round::Stock):
     /// `@operating_rounds` from the phase, G1871#reorder_players (the order
-    /// is `pass_order`, the first to pass first), `new_operating_round`'s
-    /// round counter. The operating round itself is a later stage: the
-    /// engine refuses the action that ends the stock round, unless
-    /// `park_at_or` is set (the setup check's hook), when it stops here with
-    /// no step active.
+    /// is `pass_order`, the first to pass first), `new_operating_round`
+    /// (`@round_counter`, the operating order) and its setup. With
+    /// `park_at_or` (the stock-round checks' hook) it stops at an operating
+    /// round with no step instead.
     pub(crate) fn g1871_end_stock_round(&mut self) -> Result<(), GameError> {
-        if !self.g71().park_at_or {
-            return err("1871: the operating round is not ported yet");
-        }
         self.g71m().operating_rounds = self.phase.operating_rounds;
         let order = self.r71().pass_order.clone();
         if !order.is_empty() {
@@ -1007,9 +1004,13 @@ impl BaseGame {
             self.player_order = self.players.iter().map(|p| p.id).collect();
         }
         self.priority_deal_player = self.players[0].id;
-        self.g71m().round_counter += 1;
-        let ents: Vec<u32> = Vec::new();
-        self.g71m().round = super::RoundSt::new(RoundKind::Operating, 1, ents);
+        if self.g71().park_at_or {
+            self.g71m().round_counter += 1;
+            self.g71m().round = super::RoundSt::new(RoundKind::Operating, 1, Vec::new());
+            return Ok(());
+        }
+        self.g1871_new_operating_round(1);
+        self.g1871_operating_setup();
         Ok(())
     }
 }
