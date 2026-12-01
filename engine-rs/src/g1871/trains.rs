@@ -1,0 +1,896 @@
+//! Trains (mechanisms B): the Depot (`depot_trains`, `other_trains`,
+//! `min_depot_train`; the unlimited D's next copy), Game::Base#buy_train /
+//! `remove_train` / `rust_trains!` with G1871#rust (a 4+ that never ran
+//! goes obsolete instead of rusting), `Phase#buying_train!` (the phases a
+//! train opens, the first 5H's / 3+'s / 7's par removals, the first 4+'s
+//! `close_companies` with G1871's exchange of the remaining MC / VR / SB for
+//! the Shortline's reserved shares), G1871::Step::BuyTrain (on Engine's
+//! BuyTrain, Train and EmergencyMoney: the PEIR's one depot train a round,
+//! no train from another company after a treasury sale, the president's
+//! contribution with the Union Bank's owner lending, the emergency sales by
+//! the president — or the Union Bank — and by a split company of its
+//! treasury), Engine::Step::DiscardTrain (DISCARDED_TRAINS `:remove`: a
+//! discarded train leaves the game), and the bankruptcy's buying power
+//! (G1871#can_go_bankrupt?, `total_emr_buying_power`, `liquidity`) —
+//! docs/RUST_PORT_1817_1871_1846.md §13.
+//!
+//! The shared `Depot::trains` is Ruby's `@upcoming`; a corporation's trains
+//! are on its shared `Corporation`. What the shared `Train` has no field for
+//! is in [`TrainsSt`]: obsolete, `ever_operated`, `buyable = false`, the
+//! first trains' events fired, and the trains Ruby still lists with an owner
+//! that no longer holds them (the PEIR's when it closes: `remove_train`
+//! leaves their owner, so `Depot#other_trains` offers them).
+
+use serde::{Deserialize, Serialize};
+
+use crate::actions::{Action, GameError};
+use crate::entities::{EntityId, Train};
+use crate::game::BaseGame;
+use crate::title::g1871_data as data;
+
+use super::pool::Bundle;
+use super::shares::ub_id;
+use super::stock::Pending;
+use super::{err, Ent, Step, PEIR};
+
+/// The trains' Ruby state the shared `Train` lacks.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TrainsSt {
+    /// `obsolete` (a 4+ that never ran when the D came).
+    pub obsolete: Vec<String>,
+    /// `ever_operated`.
+    pub ever_operated: Vec<String>,
+    /// `buyable = false` (a closed corporation's trains).
+    pub unbuyable: Vec<String>,
+    /// Trains whose `owner` is a corporation that no longer lists them (the
+    /// PEIR's when it closes): (owner, train).
+    pub ghosts: Vec<(String, Train)>,
+    /// Trains out of the game with the depot as owner (discarded:
+    /// DISCARDED_TRAINS `:remove`), which `rust_trains!` still visits.
+    pub removed: Vec<Train>,
+    /// The train syms whose first train's events have fired.
+    pub events_done: Vec<String>,
+}
+
+/// A train's Ruby `sym` (the id's name part).
+pub(crate) fn train_sym(id: &str) -> String {
+    id.rsplit_once('-').map_or_else(|| id.to_string(), |(s, _)| s.to_string())
+}
+
+/// A train's index (the id's number).
+pub(crate) fn train_index(id: &str) -> u32 {
+    id.rsplit_once('-').and_then(|(_, n)| n.parse().ok()).unwrap_or(0)
+}
+
+/// The order of `@depot.trains` (TRAINS' order, then the index: a D's copies
+/// are created in order).
+fn train_order(id: &str) -> (usize, u32) {
+    let sym = train_sym(id);
+    (data::trains().iter().position(|t| t.name == sym).unwrap_or(usize::MAX), train_index(id))
+}
+
+impl BaseGame {
+    pub(crate) fn g1871_train_obsolete(&self, id: &str) -> bool {
+        self.g71().trains.obsolete.iter().any(|t| t == id)
+    }
+
+    pub(crate) fn g1871_mark_ever_operated(&mut self, id: &str) {
+        if !self.g71().trains.ever_operated.iter().any(|t| t == id) {
+            self.g71m().trains.ever_operated.push(id.to_string());
+        }
+    }
+
+    /// `Train#buyable` (not unbuyable, not obsolete).
+    fn g1871_train_buyable(&self, id: &str) -> bool {
+        !self.g71().trains.unbuyable.iter().any(|t| t == id) && !self.g1871_train_obsolete(id)
+    }
+
+    /// `train_limit` (the phase's).
+    pub(crate) fn g1871_train_limit(&self) -> u32 {
+        self.phase.train_limit as u32
+    }
+
+    /// `num_corp_trains` (OBSOLETE_TRAINS_COUNT_FOR_LIMIT false).
+    pub(crate) fn g1871_num_corp_trains(&self, corp: &str) -> u32 {
+        let ci = self.g1871_ci(corp);
+        self.corporations[ci].trains.iter().filter(|t| !self.g1871_train_obsolete(&t.id)).count() as u32
+    }
+
+    /// `crowded_corps` (`@corporations` order).
+    pub(crate) fn g1871_crowded_corps(&self) -> Vec<String> {
+        let limit = self.g1871_train_limit();
+        self.g71().corporations.iter().filter(|c| self.g1871_num_corp_trains(c) > limit).cloned().collect()
+    }
+
+    // -- the depot -------------------------------------------------------------
+
+    /// Depot#depot_trains: the next train (no 1871 train has `available_on`;
+    /// no discard pile).
+    pub(crate) fn g1871_depot_trains(&self) -> Vec<Train> {
+        self.depot.trains.first().cloned().into_iter().collect()
+    }
+
+    pub(crate) fn g1871_min_depot_train(&self) -> Option<Train> {
+        self.g1871_depot_trains().into_iter().next()
+    }
+
+    pub(crate) fn g1871_min_depot_price(&self) -> i32 {
+        self.g1871_min_depot_train().map_or(0, |t| t.price)
+    }
+
+    /// Depot#other_trains(corp): every buyable train a corporation other than
+    /// `corp` owns (Ruby's `@depot.trains` order; the PEIR's trains after it
+    /// closed among them), as (owner, train).
+    pub(crate) fn g1871_other_trains(&self, corp: &str) -> Vec<(String, Train)> {
+        let mut v: Vec<(String, Train)> = Vec::new();
+        for c in &self.g71().corporations {
+            if c == corp {
+                continue;
+            }
+            for t in &self.corporations[self.g1871_ci(c)].trains {
+                if self.g1871_train_buyable(&t.id) {
+                    v.push((c.clone(), t.clone()));
+                }
+            }
+        }
+        for (o, t) in &self.g71().trains.ghosts {
+            if o != corp && self.g1871_train_buyable(&t.id) {
+                v.push((o.clone(), t.clone()));
+            }
+        }
+        v.sort_by_key(|(_, t)| train_order(&t.id));
+        v
+    }
+
+    /// `must_buy_train?` (G1871: never the PEIR; MUST_BUY_TRAIN `:route`: no
+    /// train, a depot train, and the graph's `route_train_purchase`).
+    pub(crate) fn g1871_must_buy_train(&self, corp: &str) -> bool {
+        if corp == PEIR {
+            return false;
+        }
+        self.corporations[self.g1871_ci(corp)].trains.is_empty()
+            && !self.g1871_depot_trains().is_empty()
+            && self.g1871_route_train_purchase(corp)
+    }
+
+    /// `room?`.
+    pub(crate) fn g1871_train_room(&self, corp: &str) -> bool {
+        self.g1871_num_corp_trains(corp) < self.g1871_train_limit()
+    }
+
+    /// Train#can_buy_train?: room and the cheapest available train's
+    /// `min_price` (a depot train's price; another corporation's: $1).
+    pub(crate) fn g1871_can_buy_train(&self, corp: &str) -> bool {
+        let mut min: Option<i32> = self.g1871_depot_trains().iter().map(|t| t.price).min();
+        if !self.g1871_other_trains(corp).is_empty() {
+            min = Some(min.map_or(1, |m| m.min(1)));
+        }
+        let Some(m) = min else { return false };
+        self.g1871_train_room(corp) && self.corporations[self.g1871_ci(corp)].cash >= m
+    }
+
+    /// G1871#emergency_issuable_bundles(corp): a corporation with no train
+    /// that can't pay the cheapest depot train issues its largest bundle of
+    /// treasury shares.
+    pub(crate) fn g1871_emergency_issuable_bundles(&self, corp: &str) -> Vec<Bundle> {
+        let ci = self.g1871_ci(corp);
+        if !self.corporations[ci].trains.is_empty() {
+            return Vec::new();
+        }
+        let Some(t) = self.g1871_min_depot_train() else { return Vec::new() };
+        if self.corporations[ci].cash >= t.price {
+            return Vec::new();
+        }
+        let me = EntityId::corporation(corp);
+        let shares: Vec<usize> = self
+            .g71()
+            .shares
+            .shares_of(&me, corp)
+            .into_iter()
+            .filter(|&i| self.g71().shares.all[i].buyable)
+            .collect();
+        let bundles = self.g1871_bundles_from(corp, shares);
+        bundles.into_iter().max_by_key(|b| b.shares.len()).into_iter().collect()
+    }
+
+    /// `bundles_for_corporation(corp, corp, shares:)` over given certificates
+    /// (no president's certificate among a treasury's).
+    fn g1871_bundles_from(&self, corp: &str, mut shares: Vec<usize>) -> Vec<Bundle> {
+        if !self.g71().corps.get(corp).map_or(false, |c| c.ipoed) || shares.is_empty() {
+            return Vec::new();
+        }
+        let st = self.g71();
+        shares.sort_by_key(|&i| (st.shares.all[i].president as i32, st.shares.all[i].percent));
+        let mut out = Vec::new();
+        let mut acc = Vec::new();
+        let mut pct = 0;
+        for i in shares {
+            acc.push(i);
+            pct += st.shares.all[i].percent;
+            out.push(Bundle { corp: corp.to_string(), shares: acc.clone(), percent: pct });
+        }
+        out
+    }
+
+    /// `must_issue_before_ebuy?(corp)`.
+    pub(crate) fn g1871_must_issue_before_ebuy(&self, corp: &str) -> bool {
+        self.or71().last_share_issued_price.is_none() && !self.g1871_emergency_issuable_bundles(corp).is_empty()
+    }
+
+    /// G1871 BuyTrain#buyable_trains(corp): the depot's (only its cheapest
+    /// when the corporation can't pay it) and the other corporations' (none
+    /// with no cash, none after a president's sale: EBUY_FROM_OTHERS
+    /// `:never`), but no second depot train for the PEIR in a round and no
+    /// train from another company after a treasury sale.
+    pub(crate) fn g1871_buyable_trains(&self, corp: &str) -> Vec<(Option<String>, Train)> {
+        let cash = self.corporations[self.g1871_ci(corp)].cash;
+        let mut depot: Vec<Train> = self.g1871_depot_trains();
+        let mut others = self.g1871_other_trains(corp);
+        if cash < self.g1871_min_depot_price() {
+            depot = self.g1871_min_depot_train().into_iter().collect();
+            if self.or71().last_share_sold_price.is_some() {
+                others.clear();
+            }
+        }
+        if cash == 0 {
+            others.clear();
+        }
+        let mut out: Vec<(Option<String>, Train)> = Vec::new();
+        let peir_bought = corp == PEIR && self.or71().bought_trains.iter().any(|c| c == PEIR);
+        for t in depot {
+            if !peir_bought {
+                out.push((None, t));
+            }
+        }
+        if self.or71().last_share_issued_price.is_none() {
+            for (o, t) in others {
+                out.push((Some(o), t));
+            }
+        }
+        out
+    }
+
+    // -- the step's actions ----------------------------------------------------
+
+    /// G1871 BuyTrain#actions(entity).
+    pub(crate) fn g1871_buy_train_actions(&self, ent: &Ent) -> Vec<&'static str> {
+        let Some(cur) = self.g1871_or_entity() else { return vec![] };
+        let owner = self.g71().corps.get(&cur).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
+        let acting = self.g1871_acting_for(&owner);
+        let as_holder = match ent {
+            Ent::Player(p) => Some(EntityId::player(*p)),
+            Ent::UnionBank => Some(ub_id()),
+            _ => None,
+        };
+        if let Some(h) = &as_holder {
+            let is_acting = matches!(ent, Ent::Player(p) if Some(*p) == acting);
+            if *h == owner || is_acting {
+                return vec!["sell_shares"];
+            }
+            return vec![];
+        }
+        let Ent::Corp(c) = ent else { return vec![] };
+        if *c != cur {
+            return vec![];
+        }
+        if self.g1871_must_buy_train(c) {
+            return vec!["sell_shares", "buy_train"];
+        }
+        if self.g1871_can_buy_train(c) {
+            return vec!["buy_train", "pass"];
+        }
+        vec![]
+    }
+
+    /// G1871 BuyTrain#process_buy_train.
+    pub(crate) fn g1871_buy_train_process(&mut self, i: usize, ent: &Ent, action: &Action) -> Result<(), GameError> {
+        let Ent::Corp(corp) = ent else { return err("BuyTrain: not a corporation") };
+        let Action::BuyTrain { train_name, price, .. } = action else { return err("BuyTrain: not a buy") };
+        let corp = corp.clone();
+        let price = *price;
+        // the train (Ruby `train_by_id`): the depot's, another corporation's, a
+        // ghost's
+        let depot_t = self.depot.trains.iter().find(|t| t.id == *train_name).cloned();
+        let other = self.g1871_find_owned_train(train_name);
+        let from_depot = depot_t.is_some();
+        let (owner_corp, train) = match (depot_t, other) {
+            (Some(t), _) => (None, t),
+            (None, Some((o, t))) => (Some(o), t),
+            (None, None) => return err(format!("Not a buyable train: {train_name}")),
+        };
+        // check_spend (a corporation's train only): within $1 .. the cash
+        if owner_corp.is_some() {
+            let cash = self.corporations[self.g1871_ci(&corp)].cash;
+            if price < 1 || price > cash {
+                if cash == 0 {
+                    return err(format!("{corp} may not buy a train from another corporation."));
+                }
+                return err(format!("{corp} may not spend ${price} on {train_name}; may only spend between $1 and ${cash}."));
+            }
+        }
+        // Train#buy_train_action's checks
+        let buyable = self.g1871_buyable_trains(&corp);
+        if buyable.is_empty() {
+            return err(format!("Not a buyable train: {train_name}"));
+        }
+        let available = from_depot && self.g1871_depot_trains().iter().any(|t| t.id == train.id)
+            || owner_corp.as_ref().map_or(false, |_| self.g1871_other_trains(&corp).iter().any(|(_, t)| t.id == train.id))
+            || buyable.iter().any(|(_, t)| t.id == train.id);
+        if !available {
+            return err(format!("Not a buyable train: {train_name}"));
+        }
+        // train_variant_helper: a depot train the corporation's own cash can't
+        // pay is no variant while it must issue first
+        if owner_corp.is_none() && self.g1871_must_issue_before_ebuy(&corp) && self.corporations[self.g1871_ci(&corp)].cash < train.price {
+            return err(format!("Not a buyable train: {train_name}"));
+        }
+        if owner_corp.as_deref() == Some(corp.as_str()) {
+            return err("An entity cannot buy a train from itself");
+        }
+        let cash = self.corporations[self.g1871_ci(&corp)].cash;
+        let remaining = price - cash;
+        if remaining > 0 && self.g1871_must_buy_train(&corp) {
+            // check_for_cheapest_train (EBUY_FROM_OTHERS :never: any train)
+            if let Some(cheap) = self.g1871_min_depot_train() {
+                if train_sym(&train.id) != train_sym(&cheap.id) {
+                    return err(format!("Cannot purchase {} train: cheaper train available ({})", train.name, cheap.name));
+                }
+            }
+            if price > train.price && owner_corp.is_none() {
+                return err("Cannot buy for more than cost");
+            }
+            let owner = self.g71().corps[&corp].owner.clone();
+            let acting = self.g1871_acting_for(&owner).map(EntityId::player);
+            // G1871 BuyTrain#buy_train_action: the Union Bank's owner lends
+            // when the Union Bank presides and can only pay with its cash
+            let borrow_from = match &acting {
+                Some(a) if *a != owner
+                    && self.g1871_cash_of(&owner) < price
+                    && self.g1871_liquidity(&owner, true) == self.g1871_cash_of(&owner) =>
+                {
+                    Some(a.clone())
+                }
+                _ => None,
+            };
+            let to = EntityId::corporation(&corp);
+            let pcash = self.g1871_cash_of(&owner);
+            match borrow_from {
+                Some(b) if pcash < remaining => {
+                    // (`pdf_ub_emr_order`: a $0 contribution is skipped; Ruby's
+                    // `spend(0)` refuses the buy — where that leaves Ruby no
+                    // move, the engine skips it too: `g1871_emr_dead_end`)
+                    let skip = pcash == 0
+                        && (self.g1871_pdf("ub_emr_order") || {
+                            let stuck = self.g1871_emr_dead_end();
+                            if stuck {
+                                self.g71m().ruby_dead_ends.push(format!(
+                                    "{corp}: the Union Bank's $0 share of a forced train buy skipped (Ruby: spend(0))"
+                                ));
+                            }
+                            stuck
+                        });
+                    if !skip {
+                        self.g1871_spend(&owner, &to, pcash, None)?;
+                    }
+                    self.g1871_spend(&b, &to, remaining - pcash, None)?;
+                }
+                _ => self.g1871_spend(&owner, &to, remaining, None)?,
+            }
+        }
+        self.g1871_buy_train_from(&corp, &train.id, price, owner_corp.clone())?;
+        if !self.g1871_can_buy_train(&corp) {
+            self.g1871_step_pass(i);
+        }
+        if from_depot {
+            self.or71m().bought_trains.push(corp.clone());
+            if self.g1871_buyable_trains(&corp).is_empty() {
+                self.g1871_step_pass(i);
+            }
+        }
+        Ok(())
+    }
+
+    /// A train a corporation (or a ghost owner) has: (owner, train).
+    pub(crate) fn g1871_find_owned_train(&self, id: &str) -> Option<(String, Train)> {
+        for c in &self.g71().corporations {
+            if let Some(t) = self.corporations[self.g1871_ci(c)].trains.iter().find(|t| t.id == id) {
+                return Some((c.clone(), t.clone()));
+            }
+        }
+        self.g71().trains.ghosts.iter().find(|(_, t)| t.id == id).cloned()
+    }
+
+    /// Game::Base#buy_train(operator, train, price) and
+    /// `Phase#buying_train!`: the price to the seller (the depot: the bank),
+    /// the train out of its place (the D's next copy when the depot's D is
+    /// bought), to the operator; then the phases, the rusting and the
+    /// events.
+    pub(crate) fn g1871_buy_train_from(&mut self, corp: &str, id: &str, price: i32, from: Option<String>) -> Result<(), GameError> {
+        let payee = match &from {
+            Some(o) => EntityId::corporation(o),
+            None => EntityId::bank(),
+        };
+        self.g1871_spend(&EntityId::corporation(corp), &payee, price, None)?;
+        let mut t = self.g1871_remove_train(id).ok_or_else(|| GameError::new(format!("1871: no train {id}")))?;
+        t.owner = EntityId::corporation(corp);
+        let ci = self.g1871_ci(corp);
+        self.corporations[ci].trains.push(t.clone());
+        self.g1871_phase_buying_train(&t);
+        Ok(())
+    }
+
+    /// Game::Base#remove_train: out of the depot (`delete_from_upcoming`: the
+    /// unlimited D leaves its next copy in its place) or its owner's list.
+    pub(crate) fn g1871_remove_train(&mut self, id: &str) -> Option<Train> {
+        if let Some(k) = self.depot.trains.iter().position(|t| t.id == id) {
+            let t = self.depot.trains.remove(k);
+            let sym = train_sym(id);
+            if data::UNLIMITED_TRAINS.contains(&sym.as_str()) && self.depot.trains.get(k).map_or(true, |n| train_sym(&n.id) != sym) {
+                // (`next_clone_index`: over `@depot.trains`, the train just
+                // bought among them)
+                let next = self.g1871_max_train_index(&sym).max(train_index(id)) + 1;
+                let mut c = t.clone();
+                c.id = format!("{sym}-{next}");
+                c.owner = EntityId::none();
+                c.operated = false;
+                self.depot.trains.insert(k, c);
+            }
+            return Some(t);
+        }
+        for c in self.g71().corporations.clone() {
+            let ci = self.g1871_ci(&c);
+            if let Some(k) = self.corporations[ci].trains.iter().position(|t| t.id == id) {
+                return Some(self.corporations[ci].trains.remove(k));
+            }
+        }
+        if let Some(k) = self.g71().trains.ghosts.iter().position(|(_, t)| t.id == id) {
+            return Some(self.g71m().trains.ghosts.remove(k).1);
+        }
+        None
+    }
+
+    /// The highest index of the trains of a sym anywhere (`next_clone_index`).
+    fn g1871_max_train_index(&self, sym: &str) -> u32 {
+        let mut m = 0;
+        let mut see = |id: &str| {
+            if train_sym(id) == sym {
+                m = m.max(train_index(id));
+            }
+        };
+        for t in &self.depot.trains {
+            see(&t.id);
+        }
+        for c in &self.corporations {
+            for t in &c.trains {
+                see(&t.id);
+            }
+        }
+        for (_, t) in &self.g71().trains.ghosts {
+            see(&t.id);
+        }
+        for t in &self.g71().trains.removed {
+            see(&t.id);
+        }
+        m
+    }
+
+    /// `Phase#buying_train!(entity, train, source)`: the next phases while
+    /// they are `on` the train's sym, `rust_trains!`, the train's events
+    /// (only a type's first train carries them, once).
+    pub(crate) fn g1871_phase_buying_train(&mut self, t: &Train) {
+        let sym = train_sym(&t.id);
+        let phases = data::phases();
+        loop {
+            let next = self.g71().phase_index + 1;
+            let Some(p) = phases.get(next) else { break };
+            if p.on != Some(sym.as_str()) {
+                break;
+            }
+            self.g71m().phase_index = next;
+            self.phase.name = p.name.to_string();
+            self.phase.operating_rounds = p.operating_rounds;
+            self.phase.train_limit = p.train_limit;
+            self.phase.tiles = p.tiles.iter().map(|s| s.to_string()).collect();
+        }
+        self.g1871_rust_trains(&sym);
+        if train_index(&t.id) == 0 && !self.g71().trains.events_done.contains(&sym) {
+            self.g71m().trains.events_done.push(sym.clone());
+            let events = data::trains().iter().find(|d| d.name == sym).map(|d| d.events.to_vec()).unwrap_or_default();
+            for e in events {
+                self.g1871_train_event(e);
+            }
+        }
+    }
+
+    /// A train event: `remove_smv_80` / `_74` / `_65` (the par cells [3, 1],
+    /// [4, 1], [5, 1] removed), `close_companies`.
+    fn g1871_train_event(&mut self, e: &str) {
+        let at = match e {
+            "remove_smv_80" => Some((3usize, 1usize)),
+            "remove_smv_74" => Some((4, 1)),
+            "remove_smv_65" => Some((5, 1)),
+            _ => None,
+        };
+        if let Some(at) = at {
+            self.g71m().market.remove_par(at);
+            return;
+        }
+        if e == "close_companies" {
+            self.g1871_event_close_companies();
+        }
+    }
+
+    /// G1871#event_close_companies!: each open MC, VR and SB is exchanged
+    /// for the Shortline's first reserved share (to its owner, free; the
+    /// share made buyable) and closes; then Game::Base's: every company
+    /// closes but those with a `close` ability `on_phase: never` (the Union
+    /// Bank, the P companies).
+    pub(crate) fn g1871_event_close_companies(&mut self) {
+        let sl = self.g1871_shortline();
+        for co in ["MC", "VR", "SB"] {
+            let Some(i) = self.g1871_co_idx(co) else { continue };
+            if self.companies[i].closed {
+                continue;
+            }
+            let owner = self.companies[i].owner.clone();
+            let me = EntityId::corporation(&sl);
+            let first = self.g71().shares.shares_of(&me, &sl).into_iter().find(|&k| !self.g71().shares.all[k].buyable);
+            if let Some(k) = first {
+                let pct = self.g71().shares.all[k].percent;
+                let b = Bundle { corp: sl.clone(), shares: vec![k], percent: pct };
+                if !owner.is_none() {
+                    let _ = self.g1871_pool_buy(&owner, &b, true, None, true);
+                }
+                self.g71m().shares.all[k].buyable = true;
+            }
+            self.g1871_close_company(co);
+        }
+        let comps = self.g71().companies.clone();
+        for co in comps {
+            let Some(i) = self.g1871_co_idx(&co) else { continue };
+            if self.companies[i].closed {
+                continue;
+            }
+            if co == super::UB_COMPANY || self.g71().peir_companies.contains(&co) {
+                continue;
+            }
+            self.g1871_close_company(&co);
+        }
+    }
+
+    /// Game::Base#rust_trains!(train): every train whose `rusts_on` is the
+    /// bought train's sym rusts (G1871#rust: a 4+ that never ran goes
+    /// obsolete instead).
+    fn g1871_rust_trains(&mut self, sym: &str) {
+        let rusts = |id: &str| -> bool {
+            let s = train_sym(id);
+            data::trains().iter().find(|d| d.name == s).and_then(|d| d.rusts_on) == Some(sym)
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for c in &self.corporations {
+            for t in &c.trains {
+                if rusts(&t.id) {
+                    ids.push(t.id.clone());
+                }
+            }
+        }
+        for (_, t) in &self.g71().trains.ghosts {
+            if rusts(&t.id) {
+                ids.push(t.id.clone());
+            }
+        }
+        for t in &self.g71().trains.removed {
+            if rusts(&t.id) {
+                ids.push(t.id.clone());
+            }
+        }
+        for t in &self.depot.trains {
+            if rusts(&t.id) {
+                ids.push(t.id.clone());
+            }
+        }
+        for id in ids {
+            self.g1871_rust(&id);
+        }
+    }
+
+    /// G1871#rust(train): a 4+ that never ran goes obsolete; any other train
+    /// rusts (out of its owner's list, no owner).
+    pub(crate) fn g1871_rust(&mut self, id: &str) {
+        if train_sym(id) == "4+" && !self.g71().trains.ever_operated.iter().any(|t| t == id) {
+            if !self.g1871_train_obsolete(id) {
+                self.g71m().trains.obsolete.push(id.to_string());
+            }
+            return;
+        }
+        if let Some(k) = self.g71().trains.removed.iter().position(|t| t.id == id) {
+            self.g71m().trains.removed.remove(k);
+            return;
+        }
+        let _ = self.g1871_remove_train(id);
+        self.g71m().trains.obsolete.retain(|t| t != id);
+    }
+
+    /// Dividend#rust_obsolete_trains!(corp).
+    pub(crate) fn g1871_rust_obsolete_trains(&mut self, corp: &str) {
+        let ids: Vec<String> = self.corporations[self.g1871_ci(corp)]
+            .trains
+            .iter()
+            .filter(|t| self.g1871_train_obsolete(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in ids {
+            self.g1871_rust(&id);
+        }
+    }
+
+    /// DiscardTrain#process_discard_train: `Depot#reclaim_train` (DISCARDED_TRAINS
+    /// `:remove`: out of the game, the depot its owner).
+    pub(crate) fn g1871_discard_process(&mut self, ent: &Ent, train: &str) -> Result<(), GameError> {
+        let Ent::Corp(c) = ent else { return err("DiscardTrain: not a corporation") };
+        let ci = self.g1871_ci(c);
+        let Some(k) = self.corporations[ci].trains.iter().position(|t| t.id == train) else {
+            // (Ruby would take any train in the game from its owner)
+            return err(format!("1871: {train} is not {c}'s train"));
+        };
+        let mut t = self.corporations[ci].trains.remove(k);
+        t.owner = EntityId::none();
+        self.g71m().trains.removed.push(t);
+        Ok(())
+    }
+
+    /// A closing PEIR's trains (`remove_train`: out of its list, its owner
+    /// kept).
+    pub(crate) fn g1871_ghost_trains_of(&mut self, corp: &str) {
+        let ci = self.g1871_ci(corp);
+        let ts = std::mem::take(&mut self.corporations[ci].trains);
+        for t in ts {
+            self.g71m().trains.ghosts.push((corp.to_string(), t));
+        }
+    }
+
+    // -- the emergency money --------------------------------------------------
+
+    /// G1871 BuyTrain#can_sell?(entity, bundle): the seller's own bundle,
+    /// its corporation operated, `sellable_bundle?` (`can_dump?`, the pool's
+    /// limit, no presidency swap of the operating corporation), one block a
+    /// corporation, a treasury's any; a player's at most 30% and only what the
+    /// train needs (`selling_minimum_shares?`).
+    pub(crate) fn g1871_ebuy_can_sell(&self, seller: &EntityId, b: &Bundle) -> bool {
+        if b.shares.is_empty() || self.g1871_bundle_owner(b) != *seller {
+            return false;
+        }
+        if !self.g71().corps.get(&b.corp).map_or(false, |c| c.operated) {
+            return false;
+        }
+        if !self.g1871_sellable_bundle(b) {
+            return false;
+        }
+        let ub_order = self.g1871_pdf("ub_emr_order");
+        let sold = if ub_order && *seller == ub_id() { &self.or71().ub_corporations_sold } else { &self.or71().corporations_sold };
+        if sold.contains(&b.corp) {
+            return false;
+        }
+        if *seller == EntityId::corporation(&b.corp) {
+            return true;
+        }
+        if b.percent > data::TURN_SELL_LIMIT {
+            return false;
+        }
+        if ub_order && self.g1871_ub_presides_current() && *seller != ub_id() {
+            // the Union Bank sells all it may first
+            let ub = ub_id();
+            for c in self.g1871_holder_corps_sorted(&ub) {
+                if self.g1871_bundles_for_corporation(&ub, &c).iter().any(|x| self.g1871_ebuy_can_sell(&ub, x)) {
+                    return false;
+                }
+            }
+        }
+        self.g1871_selling_minimum_shares(b)
+    }
+
+    /// Whether the Union Bank presides the operating corporation.
+    pub(crate) fn g1871_ub_presides_current(&self) -> bool {
+        self.g1871_or_entity().and_then(|c| self.g71().corps.get(&c).map(|x| x.owner == ub_id())).unwrap_or(false)
+    }
+
+    /// EmergencyMoney#sellable_bundle?.
+    fn g1871_sellable_bundle(&self, b: &Bundle) -> bool {
+        let seller = self.g1871_bundle_owner(b);
+        if !self.g1871_can_dump(&seller, b) || !self.g1871_fit_in_bank(b) {
+            return false;
+        }
+        let owner = self.g71().corps.get(&b.corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
+        if owner != seller {
+            return true;
+        }
+        if self.g1871_or_entity().as_deref() != Some(b.corp.as_str()) {
+            return true;
+        }
+        // causes_president_swap? (player_share_holders(corporate: true))
+        let me = EntityId::corporation(&b.corp);
+        let holders = self.g71().shares.holders.get(&b.corp).cloned().unwrap_or_default();
+        let mine = holders.iter().find(|(o, _)| *o == seller).map_or(0, |(_, p)| *p);
+        let next = holders
+            .iter()
+            .filter(|(o, _)| *o != seller && (o.is_player() || (o.is_corporation() && *o != me)))
+            .map(|(_, p)| *p)
+            .max()
+            .unwrap_or(0);
+        mine - b.percent >= next
+    }
+
+    /// EmergencyMoney#selling_minimum_shares?: the next smaller bundle would
+    /// not raise what the train needs (`needed_cash`: the cheapest depot
+    /// train; `available_cash`: the seller's and the corporation's).
+    fn g1871_selling_minimum_shares(&self, b: &Bundle) -> bool {
+        let Some(cur) = self.g1871_or_entity() else { return false };
+        let seller = self.g1871_bundle_owner(b);
+        let ccash = self.corporations[self.g1871_ci(&cur)].cash;
+        let mut available = if seller == EntityId::corporation(&cur) { ccash } else { self.g1871_cash_of(&seller) + ccash };
+        if self.g1871_pdf("ub_emr_order") && seller.player_id().is_some() && self.g1871_ub_presides_current() {
+            // (the owner needs only what the Union Bank's cash leaves)
+            available += self.g71().ub_cash;
+        }
+        let additional = self.g1871_min_depot_price() - available;
+        let min_share = b.shares.iter().map(|&i| self.g1871_share_price_of(i)).min().unwrap_or(0);
+        self.g1871_bundle_price(b) - min_share < additional
+    }
+
+    /// Ruby `Share#price` (`(price_per_share * num_shares(ceil: false)).ceil`).
+    fn g1871_share_price_of(&self, i: usize) -> i32 {
+        let s = &self.g71().shares.all[i];
+        let sp = self.g1871_share_percent(&s.corp);
+        if sp == 0 {
+            return 0;
+        }
+        (self.g1871_price_per_share(i) as f64 * (s.percent as f64 / sp as f64)).ceil() as i32
+    }
+
+    /// Game::Base#sellable_bundles(holder, corp): the bundles the memoized
+    /// active step's `can_sell?` allows (BuyTrain's; the stock round's).
+    pub(crate) fn g1871_sellable_bundles(&self, holder: &EntityId, corp: &str) -> Vec<Bundle> {
+        let Some(ai) = self.g1871_active_step() else { return Vec::new() };
+        let bundles = self.g1871_bundles_for_corporation(holder, corp);
+        match self.r71().steps[ai] {
+            Step::BuyTrain => bundles.into_iter().filter(|b| self.g1871_ebuy_can_sell(holder, b)).collect(),
+            Step::BuySellParSplitShares => bundles.into_iter().filter(|b| self.g1871_can_sell(holder, b)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Game::Base#liquidity(holder, emergency:) (SELL_AFTER :operate:
+    /// `sellable_turn?` is true): the cash, and with `emergency` each
+    /// corporation's largest sellable bundle (`value_for_sellable`); without,
+    /// G1871#value_for_dumpable of each operated corporation.
+    pub(crate) fn g1871_liquidity(&self, holder: &EntityId, emergency: bool) -> i32 {
+        let mut v = self.g1871_cash_of(holder);
+        let mut corps: Vec<String> = Vec::new();
+        for s in self.g71().shares.owned_by(holder) {
+            if !corps.contains(&s.corp) {
+                corps.push(s.corp.clone());
+            }
+        }
+        for c in corps {
+            if emergency {
+                v += self.g1871_sellable_bundles(holder, &c).iter().map(|b| self.g1871_bundle_price(b)).max().unwrap_or(0);
+            } else {
+                if !self.g71().corps.get(&c).map_or(false, |x| x.operated) {
+                    continue;
+                }
+                v += self
+                    .g1871_bundles_for_corporation(holder, &c)
+                    .into_iter()
+                    .filter(|b| b.percent <= data::TURN_SELL_LIMIT && self.g1871_can_dump(holder, b) && self.g1871_fit_in_bank(b))
+                    .map(|b| self.g1871_bundle_price(&b))
+                    .max()
+                    .unwrap_or(0);
+            }
+        }
+        v
+    }
+
+    /// `emergency_issuable_cash`.
+    pub(crate) fn g1871_emergency_issuable_cash(&self, corp: &str) -> i32 {
+        self.g1871_emergency_issuable_bundles(corp).iter().map(|b| self.g1871_bundle_price(b)).max().unwrap_or(0)
+    }
+
+    /// Game::Base#total_emr_buying_power(holder, corp).
+    pub(crate) fn g1871_total_emr_buying_power(&self, holder: &EntityId, corp: &str) -> i32 {
+        self.g1871_liquidity(holder, true) + self.corporations[self.g1871_ci(corp)].cash + self.g1871_emergency_issuable_cash(corp)
+    }
+
+    /// G1871#can_go_bankrupt?(player, corp): never the Union Bank; for a
+    /// corporation the Union Bank presides, its owner's and the Union Bank's
+    /// buying power together (each with the corporation's cash); else
+    /// Game::Base's.
+    pub(crate) fn g1871_can_go_bankrupt(&self, pid: u32, corp: &str) -> bool {
+        let owner = self.g71().corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
+        let me = EntityId::player(pid);
+        let need = self.g1871_min_depot_price();
+        if owner == ub_id() && self.g1871_ub_owner() == Some(pid) {
+            if self.g1871_pdf("ub_emr_order") {
+                return self.g1871_ub_bankrupt_once(pid, corp);
+            }
+            return self.g1871_total_emr_buying_power(&me, corp) + self.g1871_total_emr_buying_power(&ub_id(), corp) < need;
+        }
+        self.g1871_total_emr_buying_power(&me, corp) < need
+    }
+
+    /// The printed rules' money test for a corporation the Union Bank
+    /// presides: its owner's, the Union Bank's and the corporation's money,
+    /// each once (Ruby's counts the corporation's cash and emergency issue
+    /// twice, upstream #8831), under the cheapest depot train.
+    pub(crate) fn g1871_ub_bankrupt_once(&self, pid: u32, corp: &str) -> bool {
+        let owner = self.g71().corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
+        owner == ub_id()
+            && self.g1871_ub_owner() == Some(pid)
+            && self.g1871_total_emr_buying_power(&EntityId::player(pid), corp) + self.g1871_liquidity(&ub_id(), true)
+                < self.g1871_min_depot_price()
+    }
+
+    /// Ruby's dead end at a forced train buy: Ruby takes no move here (the
+    /// generator's moves under Ruby's whole set, `policy="rules"`, the
+    /// bankruptcy left out, applied to a clone where no printed-rules way
+    /// out applies, `no_relief`). The two Union Bank bugs of the code
+    /// (upstream #8831 / #11197, open PR #12685) leave a corporation the
+    /// Union Bank presides there: a bankruptcy test that counts the
+    /// corporation's money twice, and a $0 Union Bank contribution that
+    /// Ruby's `spend(0)` refuses. Where Ruby is stuck the engine follows the
+    /// printed rules (the Union Bank card's order: each party's money once,
+    /// a $0 share skipped) and notes it in `ruby_dead_ends`; everywhere
+    /// else it is Ruby's.
+    pub(crate) fn g1871_emr_dead_end(&self) -> bool {
+        if self.g71().no_relief || !self.g1871_ub_presides_current() {
+            return false;
+        }
+        let mut g = self.clone_for_search_without_log();
+        g.g71m().no_relief = true;
+        g.g1871_legal_moves_with(crate::title::CrossPlayerPolicy::RULES)
+            .iter()
+            .all(|m| matches!(m.action, Action::Bankrupt { .. }))
+    }
+
+    /// BuyTrain#process_sell_shares (G1871's, Train's, EmergencyMoney's): the
+    /// bundle `can_sell?`, sold with the price's move, the order
+    /// recalculated; a player's sale sets `@last_share_sold_price` and
+    /// marks the corporation sold; a sale of the operating corporation's
+    /// shares sets `@last_share_issued_price`.
+    pub(crate) fn g1871_ebuy_sell_process(
+        &mut self,
+        ent: &Ent,
+        corp: &str,
+        idx: &[usize],
+        pending: &Pending,
+    ) -> Result<(), GameError> {
+        let seller = match ent {
+            Ent::Player(p) => EntityId::player(*p),
+            Ent::UnionBank => ub_id(),
+            Ent::Corp(c) => EntityId::corporation(c),
+            Ent::Company(_) => return err("1871: a company sells no shares"),
+        };
+        let b = self.g1871_action_bundle(corp, idx, pending.percent)?;
+        let cur = self.g1871_or_entity().unwrap_or_default();
+        let is_current = matches!(ent, Ent::Corp(c) if *c == cur);
+        let pps = b.shares.first().map_or(0, |&i| self.g1871_price_per_share(i));
+        if !is_current {
+            self.or71m().last_share_sold_price = Some(pps);
+        }
+        if !self.g1871_ebuy_can_sell(&seller, &b) {
+            return err(format!("Cannot sell shares of {}", b.corp));
+        }
+        self.g1871_sell_and_change_price(&b)?;
+        self.g1871_or_recalculate_order();
+        if !is_current {
+            if self.g1871_pdf("ub_emr_order") && seller == ub_id() {
+                self.or71m().ub_corporations_sold.push(b.corp.clone());
+            } else {
+                self.or71m().corporations_sold.push(b.corp.clone());
+            }
+        }
+        if b.corp == cur {
+            self.or71m().last_share_issued_price = Some(pps);
+        }
+        Ok(())
+    }
+}
