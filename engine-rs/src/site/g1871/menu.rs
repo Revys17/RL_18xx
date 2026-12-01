@@ -14,7 +14,7 @@
 //! changing hands, the Union Bank's pooled money) is spelled out on the move's fact.
 
 use super::super::game::SiteGame;
-use super::super::menu::{company_name, player_name};
+use super::super::menu::player_name;
 use super::act::sval;
 use crate::actions::{Action, DividendKind};
 use crate::entities::EntityId;
@@ -64,6 +64,12 @@ fn of<'a>(list: &'a [Offer], t: &'a str) -> impl Iterator<Item = &'a Offer> + 'a
 
 fn corp_name(g: &SiteGame, sym: &str) -> String {
     super::full_name(&g.game, sym)
+}
+
+/// A company's name: the game's (Ruby `Company#name`), so the PEIR's P companies made at the setup ("PEIR - Georgetown -
+/// 6") are named too, not only the title's companies.
+fn company_name(g: &SiteGame, sym: &str) -> String {
+    g.game.g1871_company_name(sym)
 }
 
 /// The move applied on a copy (previews: exact by construction).
@@ -930,8 +936,10 @@ fn train_parts(g: &mut SiteGame, corp: &str, mine: &[Offer]) -> (Value, Value) {
         } else {
             let owner_p = super::corp_player(game, &owner);
             let (min, max) = o.m.price.map_or((*price, *price), |r| (r.lo, r.hi));
+            // the train's face value (the depot's price for its type)
+            let face = game.g1871_find_owned_train(train_name).map(|(_, t)| t.price);
             others.push(json!({"train": train_name, "name": name, "variant": variant, "count": 1, "from": owner, "owner": owner_p.map(|p| g.site_id(p)),
-                               "ownerName": owner_p.map(|p| pname(g, p)), "min": min, "max": max, "action": o.action, "range": o.range()}));
+                               "ownerName": owner_p.map(|p| pname(g, p)), "min": min, "max": max, "faceValue": face, "action": o.action, "range": o.range()}));
         }
     }
     let can_issue = of(mine, "sell_shares").any(|o| sval(o.action.get("entity")) == corp);

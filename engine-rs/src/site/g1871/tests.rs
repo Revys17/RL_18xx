@@ -413,3 +413,58 @@ fn a_flipped_default_offers_the_code_reading_under_its_own_name() {
     }
 }
 
+/// The P companies (the PEIR's, made at the setup) and the item up are named in the menus (the bankrupt fixture @3 had
+/// `{sym: "P2", name: ""}` and a forced buy reading "must buy  at its face value"); another company's train carries its
+/// face value; StaticInfo says what RA, RF, ML and SL come with (the drawn Mainline's and Shortline's shares).
+#[test]
+fn companies_are_named_and_say_what_they_come_with() {
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        let mut piles = 0;
+        for _ in 0..40 {
+            if g.done() {
+                break;
+            }
+            for p in super::menu_players(&g) {
+                let m = super::menu::menu(&mut g, p);
+                for c in m["offer"]["pile"].as_array().into_iter().flatten() {
+                    piles += 1;
+                    assert!(!c["name"].as_str().unwrap_or("").is_empty(), "{name}: {c}");
+                }
+                let s = m.to_string();
+                assert!(!s.contains("  at its face value") && !s.contains("buy  for") && !s.contains("\"name\":\"\""), "{name} @{}: {s}", g.current_action_id);
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+        assert!(piles > 0, "{name}");
+        let info = super::super::view::static_info(&g);
+        let ml = g.game.g1871_mainline();
+        let sl = g.game.g1871_shortline();
+        let comes = |sym: &str| info["companies"].as_array().unwrap().iter().find(|c| c["sym"] == json!(sym)).unwrap()["comesWith"].clone();
+        assert_eq!(comes("RA"), json!([{"corp": ml, "pct": 10, "president": false}]), "{name}");
+        assert_eq!(comes("RF"), json!([{"corp": ml, "pct": 10, "president": false}]), "{name}");
+        assert_eq!(comes("ML"), json!([{"corp": ml, "pct": 20, "president": true}]), "{name}");
+        assert_eq!(comes("SL"), json!([{"corp": sl, "pct": 20, "president": true}]), "{name}");
+        assert_eq!(comes("MC"), json!([]), "{name}");
+    }
+    // another company's train: its face value
+    let mut seen = 0;
+    for (_, data) in fixtures().into_iter().chain(generated()) {
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if let Some((_, crate::g1871::Step::BuyTrain, _)) = super::active(&g.game) {
+                for p in super::menu_players(&g) {
+                    let m = super::menu::menu(&mut g, p);
+                    for o in m["trainBuy"]["others"].as_array().into_iter().flatten() {
+                        seen += 1;
+                        assert!(o["faceValue"].as_i64().is_some_and(|v| v > 0), "{o}");
+                    }
+                }
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+    }
+    assert!(seen > 0);
+}

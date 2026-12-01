@@ -619,7 +619,7 @@ pub fn static_info(g: &SiteGame) -> Value {
             let i = game.g1871_co_idx(sym)?;
             let c = &game.companies[i];
             let peir = st.peir_companies.contains(sym);
-            Some(json!({"sym": c.sym, "name": c.name, "value": c.value, "revenue": c.revenue, "blocks": [], "comesWith": [],
+            Some(json!({"sym": c.sym, "name": c.name, "value": c.value, "revenue": c.revenue, "blocks": [], "comesWith": comes_with(game, sym),
                         "peir": peir, "minPrice": game.g1871_company_min_price(sym), "maxPrice": game.g1871_company_max_price(sym)}))
         })
         .collect();
@@ -770,3 +770,21 @@ pub fn program_info(g: &SiteGame, pid: u32) -> Value {
         "buyable": buyable,
     })
 }
+
+/// The shares a company comes with (Ruby's `shares` ability, companies.rb): RA the Mainline's `mainline_1`, RF its
+/// `mainline_2`, ML the Mainline's president's certificate, SL the Shortline's -- the Mainline and the Shortline being
+/// the companies the seed drew (G1871#share_by_id). `[{corp, pct, president}]`, as the other titles' StaticInfo.
+pub fn comes_with(game: &BaseGame, sym: &str) -> Vec<Value> {
+    let abilities = crate::title::g1871_data::COMPANY_ABILITIES.iter().find(|(s, _)| *s == sym).map(|(_, a)| *a).unwrap_or(&[]);
+    abilities
+        .iter()
+        .filter(|a| a.iter().any(|(k, v)| *k == "type" && *v == "shares"))
+        .filter_map(|a| a.iter().find(|(k, _)| *k == "shares").map(|(_, v)| *v))
+        .filter_map(|id| game.g1871_share_by_id(id))
+        .map(|i| {
+            let sh = &game.g71().shares.all[i];
+            json!({"corp": sh.corp, "pct": sh.percent, "president": sh.president})
+        })
+        .collect()
+}
+
