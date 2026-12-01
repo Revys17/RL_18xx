@@ -409,7 +409,7 @@ fn scan_1871_long_seeds() {
 // move's index, its 18xx.games dict and its price range), then the index and the move chosen from the walk's policy.
 // Unlike the pins above (one list, random play), the pick keeps corporations alive (routes run, dividends mostly
 // paid, depot trains bought, few sales), so the walks reach the late game. Every player count (3, 4) and every rule
-// set (the code's readings; all ten printed-rules options; `pdf_emr_treasury_first`, the newest, alone) is walked
+// set (the code's readings; all twelve printed-rules options; `pdf_emr_treasury_first` alone) is walked
 // under both policies. A change to what any round offers under either policy, to the order the generator lists it
 // in, or to what a move does moves the digests.
 //
@@ -429,6 +429,8 @@ const RULES_1871_LEGAL: [&[&str]; 3] = [
         "pdf_vr_owner_only",
         "pdf_ub_emr_order",
         "pdf_emr_treasury_first",
+        "pdf_starting_cash",
+        "pdf_private_values",
     ],
     &["pdf_emr_treasury_first"],
 ];
@@ -619,17 +621,19 @@ fn cases_1871_legal() -> Vec<(u32, u64, usize, bool)> {
 }
 
 /// (players, seed, rule set (RULES_1871_LEGAL), rules policy?, digest): pinned on branch port/g1871 when the port
-/// was finished for review (the engine of the port's last engine commit, 42b7c42).
+/// was finished for review (first with ten printed-rules options; the all-options walks re-pinned, intended, when
+/// `pdf_starting_cash` and `pdf_private_values` joined the set: the code's and `pdf_emr_treasury_first`'s walks
+/// unchanged).
 #[rustfmt::skip]
 const PINNED_1871_LEGAL: &[(u32, u64, usize, bool, u64)] = &[
     (3, 5871, 0, false, 0xf0c25014b3509a9e), // 831 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 118 positions
     (4, 5872, 0, false, 0xef6494feb93dfb57), // 667 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 130 positions
     (3, 5873, 0, true, 0xeea7ef7cae13b394), // 779 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 87 positions
     (4, 5874, 0, true, 0x4d0859b10478fd67), // 635 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 110 positions
-    (3, 5875, 1, false, 0x1943e92d6a963a26), // 613 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 94 positions
-    (4, 5876, 1, false, 0x2d175f0f9e0e1857), // 717 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 232 positions
-    (3, 5877, 1, true, 0xeb3c0c5f7d45dd43), // 618 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 84 positions
-    (4, 5878, 1, true, 0x8c0a759f183f7fa3), // 663 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 135 positions
+    (3, 5875, 1, false, 0xf1fbf7d23d259f94), // 916 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 177 positions
+    (4, 5876, 1, false, 0x714f88b87917a662), // 758 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 278 positions
+    (3, 5877, 1, true, 0x412914c99183c860), // 822 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 108 positions
+    (4, 5878, 1, true, 0x0b3ac8153bdbe564), // 703 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 85 positions
     (3, 5879, 2, false, 0xbec136516bc4498e), // 623 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 102 positions
     (4, 5880, 2, false, 0x6945a42f828e5fc8), // 771 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 206 positions
     (3, 5881, 2, true, 0x8a0a2b7df1bc4af7), // 847 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 108 positions

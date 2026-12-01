@@ -654,6 +654,22 @@ impl BaseGame {
                 c.revenue = 60;
             }
         }
+        if self.g1871_pdf("private_values") {
+            // the PDF's company cards (11.3): the face values before the
+            // designer's 2023 change
+            for (sym, value) in rules::PDF_PRIVATE_VALUES {
+                if let Some(c) = self.companies.iter_mut().find(|c| c.sym == *sym) {
+                    c.value = *value;
+                }
+            }
+        }
+        if n == 4 && self.g1871_pdf("starting_cash") {
+            // the PDF's setup chart: $460 at 4 players (the code's 480)
+            for p in &mut self.players {
+                p.cash = rules::PDF_STARTING_CASH_4P;
+            }
+            self.starting_cash = rules::PDF_STARTING_CASH_4P;
+        }
 
         // init_corporations (CORPORATIONS order; the shares of each in its
         // own treasury, `share_holders[corp] = 100`).

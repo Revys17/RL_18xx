@@ -182,6 +182,66 @@ fn optional_rules_named_and_checked() {
     assert_eq!(g.companies[g.g1871_co_idx("KM").unwrap()].revenue, 60);
 }
 
+/// `pdf_starting_cash` and `pdf_private_values`: the PDF's setup chart and company cards (the values before the
+/// designer's 2023 change, e9dd351ea).
+#[test]
+fn pdf_starting_cash_and_private_values() {
+    let values = |g: &BaseGame| -> Vec<(String, i32)> {
+        ["MC", "VR", "IB", "RA", "RF", "SB", "HSE", "ML", "SBC", "SL", "UB"]
+            .iter()
+            .filter_map(|s| g.g1871_co_idx(s).map(|i| (s.to_string(), g.companies[i].value)))
+            .collect()
+    };
+    let code: Vec<(String, i32)> = [("MC", 40), ("VR", 40), ("IB", 40), ("RA", 110), ("RF", 120), ("SB", 90), ("HSE", 110), ("ML", 160), ("SBC", 100), ("SL", 160), ("UB", 120)]
+        .iter()
+        .map(|(s, v)| (s.to_string(), *v))
+        .collect();
+    let pdf: Vec<(String, i32)> = [("MC", 40), ("VR", 40), ("IB", 40), ("RA", 110), ("RF", 140), ("SB", 70), ("HSE", 130), ("ML", 160), ("SBC", 120), ("SL", 160), ("UB", 160)]
+        .iter()
+        .map(|(s, v)| (s.to_string(), *v))
+        .collect();
+    for players in [3u32, 4] {
+        let cash = |g: &BaseGame| g.players.iter().map(|p| p.cash).collect::<Vec<_>>();
+        let n = players as usize;
+        let strip_ib = |v: &Vec<(String, i32)>| -> Vec<(String, i32)> {
+            v.iter().filter(|(s, _)| n == 4 || s != "IB").cloned().collect()
+        };
+        // the code's readings (the default, and named)
+        for rules in [&[][..], &["code_starting_cash", "code_private_values"][..]] {
+            let g = game(players, 9, rules);
+            assert_eq!(values(&g), strip_ib(&code));
+            assert_eq!(cash(&g), vec![if n == 4 { 480 } else { 580 }; n]);
+            assert_eq!(g.bank.cash, -cash(&g).iter().sum::<i32>() - 200, "the unlimited bank paid the players and the PEIR's $200");
+        }
+        // the PDF's
+        let g = game(players, 9, &["pdf_starting_cash"]);
+        assert_eq!(cash(&g), vec![if n == 4 { 460 } else { 580 }; n]);
+        assert_eq!(g.bank.cash, -cash(&g).iter().sum::<i32>() - 200, "the unlimited bank paid the players and the PEIR's $200");
+        assert_eq!(values(&g), strip_ib(&code));
+        let g = game(players, 9, &["pdf_private_values"]);
+        assert_eq!(values(&g), strip_ib(&pdf));
+        assert_eq!(cash(&g), vec![if n == 4 { 480 } else { 580 }; n]);
+        // the auction reads them: an offered company's minimum bid is its face value + 5
+        let mut g = game(players, 9, &["pdf_private_values"]);
+        for _ in 0..40 {
+            if g.r71().kind != RoundKind::Auction {
+                break;
+            }
+            if let Some(c) = g.r71().auction.auctioning.clone() {
+                let face = pdf.iter().find(|(s, _)| *s == c).map(|(_, v)| *v);
+                if let (Some(face), None) = (face, g.r71().auction.highest(&c)) {
+                    assert_eq!(g.g1871_min_bid(&c), face + 5, "{c}");
+                }
+            }
+            let m = g.g1871_legal_moves_with(crate::title::CrossPlayerPolicy::RULES)[0].clone();
+            g.g1871_apply_move(&m).unwrap();
+        }
+    }
+    use super::rules::check_construction;
+    assert!(check_construction(4, &["pdf_starting_cash".into(), "code_starting_cash".into()]).is_err());
+    assert!(check_construction(4, &["pdf_private_values".into(), "pdf_starting_cash".into()]).is_ok());
+}
+
 #[test]
 fn bid_multiple_of_5_rule() {
     for (rules, ok) in [(&[][..], true), (&["pdf_bid_multiple_of_5"][..], false)] {

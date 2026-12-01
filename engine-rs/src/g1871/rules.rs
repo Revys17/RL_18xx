@@ -95,7 +95,28 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // president's (or the Union Bank's) sales, the contribution and the
     // bankruptcy wait for it. (`trains.rs` `g1871_emr_treasury_due`.)
     ("emr_treasury_first", false, true),
+    // The 4-player starting cash: $460 (PDF 3, the setup chart, and the
+    // cheat sheet: "$580 | $460"); the code's STARTING_CASH is 480 since
+    // the designer's own e9dd351ea (2023-02-15, "4 player starting cash ->
+    // 480", PR #8847), after the PDF (2022-03-15). 3 players: $580 both.
+    // (`mod.rs` `g1871_setup`.)
+    ("starting_cash", false, true),
+    // The private companies' face values: Railcar Ferry $140, Shipbuilding
+    // $70, Hunslet Steam Engine $130, Schreiber and Burpee Construction
+    // $120, Union Bank $160 (PDF 11.3, the company cards); the code's are
+    // 120 / 90 / 110 / 100 / 120 since the same commit ("Minor changes to
+    // private face values"; the code's first version had the PDF's but the
+    // Union Bank's 140). The others agree. A face value is the auction's
+    // floor (a bid at least $5 over it), the forced buy's price, and a
+    // player's worth until the company closes. (`mod.rs` `g1871_setup`.)
+    ("private_values", false, true),
 ];
+
+/// The PDF's private face values (`pdf_private_values`): (company, value).
+pub const PDF_PRIVATE_VALUES: &[(&str, i32)] = &[("RF", 140), ("SB", 70), ("HSE", 130), ("SBC", 120), ("UB", 160)];
+
+/// The PDF's 4-player starting cash (`pdf_starting_cash`).
+pub const PDF_STARTING_CASH_4P: i32 = 460;
 
 /// The auction's forced buy that no player can ever pay: every player's
 /// cash is under the item's face value and the privates in players' hands
