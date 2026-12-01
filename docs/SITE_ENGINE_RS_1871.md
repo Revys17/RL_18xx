@@ -24,7 +24,7 @@ from engine-rs, Ruby's words, the title pack's notes). Scratch: `$A=/tmp/claude-
 |---|---|
 | What the site plays | `The Old Prince 1871` (Ruby `G1871`, the site's `games.title`), **3-4 players** (Ruby's PLAYER_RANGE). Optional rules: the engine's twelve printed-rules switches (`pdf_<x>` / `code_<x>`; upstream's meta has none of its own). The lobby offers each as the reading that is **not** the default (today every default is the code's, so the lobby offers the twelve `pdf_<x>`, named and described: `rule_options`, §4.1); flipping a default is its one line in `src/g1871/rules.rs` `PDF_RULES`, and the lobby's list and default words follow it with no other edit. `unsupported:` for 2 or 5+ players, an unknown rule, a switch named both ways. Ruby's seed (`settings.seed`, else the id's digits): the company shuffle (Mainline, Shortline, the Union Bank's share) and the piles. |
 | Own companies only | Menus = the generator's own-only moves (Ruby's set, `RULES`, less the cross-player ones: a train from a corporation another player acts for, the Hunslet from another player; exactly the generator's RESTRICTED filter), **no fallback** to Ruby's set (`deadEnd`, `othersLeftOut`, as 1822 / 1817 / 1846). The Union Bank's purchases are its owner's only (both sets). `act` / `check` take Ruby's set, so an Opal page posting a cross-player move is accepted, as Ruby accepts it. |
-| The Union Bank | Ruby's `Player.new(-1, 'Union Bank')`: never a player of the snapshot, the order, `activePlayers` or the result; `g1871.unionBank`, a pseudo-seat of its owner (cash, value, shares, the companies it presides, its once-a-round purchase); a corporation it presides has `president: -1` and `actingPlayer` its owner. Ruby names nobody at that corporation's turn (G1871#active_players rejects the UB); the site names the owner (`site_acting`), the key keeps Ruby's. §5. |
+| The Union Bank | Ruby's `Player.new(-1, 'Union Bank')`: never a player of the snapshot, the order, `activePlayers` or the result; `g1871.unionBank`, a pseudo-seat of its owner (cash, value, shares, the companies it presides, its once-a-round purchase); a corporation it presides has `president: -1` and `actingPlayer` its owner. At that corporation's turn Ruby's `active_players` names the owner (Base's `acting_for_player`, which G1871 maps from the UB to its owner; corrected by package B, §12: package A had it empty), and so do the site, the key and the bot view's `acting`; the bot view's `entity.player` is Ruby's -1. §5. |
 | The Vernon River Bridge (N18) | As upstream's site: a lay on N18 while VR is open and another player owns it carries a `consent` fact; the page asks the laying player to confirm they have the owner's permission and posts the log first ("• confirmed receiving consent from X", upstream's words and shape), then the lay. With `pdf_vr_owner_only` only VR's owner's companies may lay there (the engine offers nothing else). §6. |
 | Ruby's dead ends | The engine's printed rules (port §13.48's three): never a crash; the site's words are the engine's. |
 | Runs | The router's only (H trains by hex edges, + trains with free towns), stored in a form Ruby rebuilds, with Ruby's `revenue_str` (Game::Base's: the stops' hexes joined by "-"). |
@@ -225,10 +225,15 @@ already dumps (the port compared them action by action), so B's `lib/engine_shad
   `ruby_shape` keeps the action's `user` (Ruby's `from_h` compares it with `entity.player.id`, -1).
 - **Seats and turns**: never in `players[]`, the order, `activePlayers`, the result or the bot view's `acting`
   (checked at every scrape position: `unionBankLeaks` 0). At the turn of a corporation it presides Ruby's
-  `active_players` is empty (G1871#active_players rejects it); the site's `acting` (`authority::state`) and the
-  snapshot's `activePlayers` are the owner (`g1871::site_acting`), who has the menu; the shadow key keeps Ruby's empty
-  list, so Ruby's check is unchanged. Test: `the_acting_list_is_the_menus_and_the_key_keeps_rubys` (every fixture and
-  generated position: the state's acting = the menus' players; where it differs from the key's, the UB presides).
+  `active_players` is **its owner**: Base#active_players maps each active entity's player through
+  `acting_for_player`, which G1871 maps from the UB to the UB company's owner, before G1871#active_players rejects the
+  UB itself. The site's `acting` (`authority::state`), the snapshot's `activePlayers`, the key's `acting` and the bot
+  view's `acting` are that list (`g1871::active_players`; `site_acting` is None in 1871), and the owner has the menu.
+  The bot view's `entity.player` is Ruby's `entity.player&.id`: -1 for a corporation the UB presides
+  (`ruby_player_site`). (Package A had Ruby's list empty there and the bot view's player the owner; rl18xx-next's Ruby
+  side of the key and its bot-view comparison found both: package B's `6d61bfb`, §12.) Test:
+  `the_acting_list_is_the_menus_and_rubys` (every fixture and generated position: the key's acting = the state's = the
+  menus' players; at the UB's turns [owner], and the bot view's player -1).
 - **Shown**: `g1871.unionBank` (owner, cash, value, shares, certificates, the companies it presides, its purchase this
   round), `corps[].president -1` / `actingPlayer`, `corps[].unionBankPct`, the dividend previews' `unionBank` amount,
   the menu's `actor.for` ("The Union Bank presides X: you act for it as the Union Bank's owner"). **C**: a pseudo-seat
@@ -417,3 +422,40 @@ The pins never moved: the branch changes no file they read (§2), and `src/neutr
   run (`routes.routerOnly`); phones per `docs/MOBILE.md`.
 - **Training session**: E1 (the merge's `rules_titles` doc comment, 4f3dbdb), E2 (site tooling, ad1924e); no rules
   change, no engine edit; the pins unchanged.
+
+## 12. Package B (the server, rl18xx-next `next/rust-1871`; 2026-12-01)
+
+rl18xx-next's record is its `docs/rl18xx-next/ENGINE_RS.md` "The Old Prince 1871, package B". On this branch:
+
+| Commit | What |
+|---|---|
+| 960637e | merge `rules/raw-1846-1817` (6bdfa16: Caleb's printed-rule defaults for 1846 and 1817, the pin rl18xx-next had since its CLIENT.md §37) into `site/engine-rs-1871`, so the server pins one engine with both. engine-rs merged cleanly (`g1846/**`, `g1817/**`, their site layers and title files against `g1871` and `src/site/g1871`); the one conflict was `docs/RUST_PORT_1817_1871_1846.md` (§12.53 and §13 both kept, in that order). The 1846 / 1817 pins are the raw branch's (re-pinned there, intended); the 1830, 1867, 1822 and 1871 pins unchanged |
+| 6d61bfb | `src/site/g1871` only (and two comments in `authority.rs`): Ruby's `active_players` at a corporation the Union Bank presides is its owner (`active_players`, `finished_acting`: `ruby_acting`; `site_acting` None); the bot view's `entity.player` Ruby's (`ruby_player_site`: -1); the key's `operating.last_sale` `[sold, issued?]` (G1871's BuyTrain sets `@last_share_issued_price` from the bundle after the sale, the engine from before it; both read only whether it is set: the final-phase fixture @547-548). Found by rl18xx-next's Ruby side of the key (`capture_1871`) against `site_engine keys` (gen-1871-7106: 51 positions, Ruby [owner] against []) and its bot-view comparison. The test `the_acting_list_is_the_menus_and_rubys` (was `..._and_the_key_keeps_rubys`) |
+| 34b12bf | `src/site/g1871` only: a stored run's `revenue_str` is the site's Ruby's, rl18xx-next's fork's `Route#visited_hexes` (c57803b: the stops in the order the train reaches them), not the route's hexes joined as stored (upstream's `route.hexes`): "F14-D14", not "D14-F14" (`act::revenue_str_of`, the 1822 family's `g1822::act::visited`). Found by rl18xx-next's Ruby check of a live re-post (two `action.routes` rows). The test `a_stored_runs_revenue_str_follows_the_stops` |
+| 5449f8e | `src/site/g1871` only: a share move keeps the certificates posted when the engine takes them as posted on a copy (no Ruby leniency noted), where the generator's matching move names others of the same holder, size, president's certificate and percent (`act::posted_certificates`). Found by rl18xx-next's authority replay of the scrape: 254771 @280, a Shortline treasury sale of three buyable shares stored as the generator's cumulative bundle with a reserved exchange share (the key's `ipo` / `reserved` apart from there), and 235425 @148, an exchange's reserved share stored as another. The test `a_share_move_keeps_the_certificates_posted` |
+| (this) | this section and the corrections in §0 and §5 |
+
+**Edits outside `src/site`**: none (960637e is a merge of two reviewed branches; 6d61bfb, 34b12bf and 5449f8e are
+`src/site` only). **No rules change.** Menus, the snapshot and the log are unchanged by the three.
+
+**Checks** (rl18xx-next's record has them all): on `6d61bfb`, Ruby's key (rl18xx-next `capture_1871`) = engine-rs's at
+**every position of the 2 fixtures, the 2 generated games of the code's readings and 95 scrape games (62,976
+positions)** (the generated game of all twelve switches is apart by design: Ruby has none of them); the bot API's view
+(`bot_view_compare.rb`) byte for byte Ruby's at **2,748 / 2,748** positions (the Union Bank's turns among them); the
+authority replay of 100 games (86,376 recorded moves): every refusal a run that isn't the router's (1,792), the key
+after each = Ruby's but 5449f8e's two moves; a live re-post of 21 games (14,458 moves) with Ruby's check equal but
+34b12bf's two rows. On `5449f8e`: the authority replay of the fixtures, gen-1871-7101 / 7106, 235425 and 254771 has no key difference
+left (4,389 moves, every refusal a run); a second live re-post (21 games, 13,697 moves) with **Ruby's check equal at
+every move but the expected classes** (13,812 `equal`, 54 R10 refusals, the twelve-switch game `raw_1871_pdf_rules`,
+0 `unclassified`); engine time per move in the requests p50 46 ms, p95 102, max 247 (load ~30-40).
+
+**The gate** (`$B=…/scratchpad/site1871/b`, `gate_full.sh`: every row under `taskset -c 24-31,56-63 nice -n 19`, no
+GPU): after the merge (960637e) and at the code head (`5449f8e`):
+
+| Gate | 960637e | 5449f8e |
+|---|---|---|
+| `cargo test --release --no-default-features --features python` | **383 passed, 0 failed, 13 ignored** (A's 371 + the raw branch's 12) | **383 / 0 / 13** |
+| `cargo test --release --no-default-features --features site` | **479 passed, 0 failed, 16 ignored** (A's 464 + the raw branch's 15) | **481 / 0 / 16** (+ B's two tests) |
+| The pins | the 1830, 1867, 1822 pins and their determinism tests, the three 1817 and three 1846 pins (the raw branch's re-pinned ones), the four 1871 pins, G1's `the_flat_walk_equals_the_reference_on_generated_1867_games`: ok | the same, ok |
+| wasm32 `--features wasm` and `wasm,site-titles`, default `cargo check` | clean (the known warnings) | clean |
+| `uv sync` + `pytest tests/ -q -x` (the worktree's venv) | **2,158 passed, 7 skipped, 2 deselected, 0 failed** | **2,158 passed, 7 skipped, 2 deselected, 0 failed** |
