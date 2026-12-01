@@ -574,3 +574,36 @@ fn dear_lays_are_the_rules_lays_the_treasury_cant_pay() {
     assert!(positions > 100 && dear_n > 0, "{positions} positions, {dear_n} dear lays");
 }
 
+
+/// The stations' cities (`stations.rs`): at every position of every fixture each company's token in use has a recorded
+/// city on its hex, the city holds as many of the company's tokens as records name it, and the key's places are the
+/// records' (no guess left).
+#[test]
+fn every_station_has_its_recorded_city() {
+    let mut checked = 0usize;
+    for name in FIXTURES {
+        let data = fixture(name);
+        let mut g = SiteGame::load(&data).unwrap();
+        g.site_log = false;
+        while !g.done() {
+            if g.process_next().is_none() {
+                continue;
+            }
+            let game = &g.game;
+            for c in &game.corporations {
+                let mut named: std::collections::BTreeMap<(String, usize), usize> = Default::default();
+                for (i, t) in c.tokens.iter().enumerate().filter(|(_, t)| t.used) {
+                    let ci = g.g1822.stations.city(&c.sym, i, &t.city_hex_id).unwrap_or_else(|| panic!("{name}: {} token {i} on {} has no city", c.sym, t.city_hex_id));
+                    *named.entry((t.city_hex_id.clone(), ci)).or_default() += 1;
+                    checked += 1;
+                }
+                for ((hex, ci), n) in named {
+                    let city = &game.hex_ref(&hex).unwrap().tile.cities[ci];
+                    let held = city.tokens.iter().flatten().chain(city.extra_tokens.iter()).filter(|t| t.corporation_id == c.sym).count();
+                    assert!(held >= n, "{name}: {} names {hex}-{ci} {n} times, it holds {held}", c.sym);
+                }
+            }
+        }
+    }
+    assert!(checked > 10_000, "{checked}");
+}

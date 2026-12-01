@@ -19,6 +19,7 @@ pub mod generate;
 pub mod key;
 pub mod log;
 pub mod menu;
+pub mod stations;
 pub mod view;
 #[cfg(test)]
 mod tests;
@@ -80,6 +81,8 @@ pub struct Records {
     /// with the stock round (its turn) they belong to
     pub stored_winning: BTreeMap<u32, Vec<String>>,
     pub stored_round: Option<u32>,
+    /// The city of each station (Ruby's `token.city`; the engine's tokens name the hex only): the key's tokens
+    pub stations: stations::Stations,
 }
 
 /// `update_stored_winning_bids(player)`: the bid-box lots whose highest bid is the player's (site id).

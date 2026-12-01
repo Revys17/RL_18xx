@@ -20,16 +20,27 @@ use crate::entities::EntityId;
 use crate::g1822::RoundKind;
 use serde_json::{json, Map, Value};
 
-/// A station's place "<hex>-<city index>" (Ruby `token_place`: `token.city.hex.id`, `token.city.index`).
+/// A station's place "<hex>-<city index>" (Ruby `token_place`: `token.city.hex.id`, `token.city.index`): the city the
+/// site layer recorded for the token (`stations.rs`); a token it has none for (none yet: the opening position) takes
+/// the next city of its hex holding one of the company's tokens.
 fn token_places(g: &SiteGame, sym: &str) -> Vec<String> {
     let game = &g.game;
     let Some(&ci) = game.corp_idx.get(sym) else { return Vec::new() };
     let mut out = Vec::new();
-    // (two of a corporation's tokens can share a hex but not a city: each used token takes the next city of its hex
-    // holding one of its tokens)
-    let mut seen: Vec<(String, usize)> = Vec::new();
-    for t in game.corporations[ci].tokens.iter().filter(|t| t.used) {
+    // (two of a corporation's tokens can share a hex but not a city)
+    let mut seen: Vec<(String, usize)> = game.corporations[ci]
+        .tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.used)
+        .filter_map(|(i, t)| g.g1822.stations.city(sym, i, &t.city_hex_id).map(|c| (t.city_hex_id.clone(), c)))
+        .collect();
+    for (i, t) in game.corporations[ci].tokens.iter().enumerate().filter(|(_, t)| t.used) {
         let hex = &t.city_hex_id;
+        if let Some(k) = g.g1822.stations.city(sym, i, hex) {
+            out.push(format!("{hex}-{k}"));
+            continue;
+        }
         let Some(h) = game.hex_ref(hex) else {
             out.push(format!("{hex}-?"));
             continue;
