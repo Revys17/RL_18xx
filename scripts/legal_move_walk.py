@@ -21,10 +21,10 @@ is first on ``sys.path``, and hashes every position:
   rule, ``first_ed`` and ``second_ed_co``, each at 3-5 players under both policies. A wheel without 1846 reports it
   ``absent``.
 * **1871** ("The Old Prince 1871", a rules title, walked as 1817): ``g1871_legal_moves_json(policy)`` under both
-  policies, through the auction and the stock rounds its generator covers; the walk stops where the port has not
-  reached yet (``g1871_round_ported`` false: the engine parks at the operating round's start,
-  ``g1871_park_at_operating_round``); the code's rules and the printed rules' auction and stock-round options, 3-4
-  players. A wheel without 1871 reports it ``absent``; its digest moves as the port's stages extend the walks.
+  policies, whole games (the auction, the stock rounds with the split, the operating rounds, to the game's end or
+  the move cap); the code's rules and every printed-rules option, 3-4 players. A wheel without 1871 reports it
+  ``absent``; one whose 1871 generator stops at the operating round (stage 2) stops there (``g1871_round_ported``
+  false), so its digest differs from a whole-game wheel's.
 
 Every walk is one sha256 over its canonical per-position lines plus the end (finished, the action log, the
 result); a title's digest is the sha256 of its walks' digests in order, and ``all`` the sha256 of the RL titles'
@@ -78,13 +78,14 @@ RULES_1817 = (
 )
 # 1846's optional rules (they exclude each other)
 RULES_1846 = ((), ("first_ed",), ("second_ed_co",))
-# 1871's: the code's readings, and the printed rules' that the auction and the stock round read
-RULES_1871 = ((), ("pdf_bid_multiple_of_5", "pdf_forced_buy_ties_from_auctioneer",
-                   "pdf_first_sr_ties_from_last_auctioneer", "pdf_unlimited_pool"))
+# 1871's: the code's readings, and every printed-rules option
+RULES_1871 = ((), ("pdf_km_revenue", "pdf_bid_multiple_of_5", "pdf_forced_buy_ties_from_auctioneer",
+                   "pdf_first_sr_ties_from_last_auctioneer", "pdf_unlimited_pool", "pdf_no_presidents_certificate_sale",
+                   "pdf_presidency_ties_in_turn_order", "pdf_vr_owner_only", "pdf_ub_emr_order"))
 RULES_1830 = ("multiple_brown_from_ipo", "optional_6_train")
 
 MAX_MOVES = {"1830": 2500, "1867": 3000, "1822": 1800, "1822PNW": 1800, "1822MX": 1800, "1822CA": 1800, "1817": 1500,
-             "1846": 2000, "1871": 2000}
+             "1846": 2000, "1871": 3000}
 
 
 def cases(title: str) -> list[dict]:
@@ -151,11 +152,8 @@ def new_game(title: str, case: dict):
             g.set_auction_unlock(True)
             g.set_no_buyback_rule(True)
         return g
-    g = engine_rs.BaseGame.new_titled(ENGINE_TITLE.get(title, title), names, list(case["rules"]) or None, case["seed"])
-    if title == "1871":
-        # the operating round is not ported yet: the engine takes the stock round's last move and stops there
-        g.g1871_park_at_operating_round(True)
-    return g
+    return engine_rs.BaseGame.new_titled(ENGINE_TITLE.get(title, title), names, list(case["rules"]) or None,
+                                         case["seed"])
 
 
 def pick_index(rng: random.Random, n: int, passes: list[bool], pick: str) -> int:
