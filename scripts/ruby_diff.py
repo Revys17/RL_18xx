@@ -131,7 +131,8 @@ def rust_dump(game: dict) -> list[dict]:
         fid = action.pop("_fid")
         action = dict(action)
         if action.get("entity_type") == "player":
-            action["entity"] = action["user"] = base + seat[action["entity"]]
+            # (1871's Union Bank, id -1, is no seat and keeps its id)
+            action["entity"] = action["user"] = -1 if action["entity"] == -1 else base + seat[action["entity"]]
         # (the players `purchase_for` / `borrow_from` name, renumbered as the entity is: 1871's Union Bank purchases)
         for key in ("purchase_for", "borrow_from"):
             if action.get(f"{key}_type") == "player" and action.get(key) in seat:
@@ -277,6 +278,17 @@ def rust_dump(game: dict) -> list[dict]:
                 "depot": snap["depot"][:3],
                 "finished": snap["finished"],
                 "bank": snap["bank"],
+                # (the operating round's stage)
+                "tiles": snap["tiles"],
+                "tokens": snap["city_tokens"],
+                "train_ids": snap["train_ids"],
+                "corp_tokens": {s: v["tokens"] for s, v in snap["corps"].items()},
+                "corp_companies": {s: v["companies"] for s, v in snap["corps"].items() if v["companies"]},
+                "closed": [s for s in snap["corporations"] if snap["corps"][s]["closed"]],
+                "operated": [s for s in snap["corporations"] if snap["corps"][s]["operated"]],
+                "depot_n": len(snap["depot"]),
+                "bankrupt": [p - base for p in snap["bankrupt"]],
+                "split": snap["split"],
             }
         else:
             rt, _, step, _ = rust.debug_state()
@@ -396,7 +408,10 @@ def diffs(a: dict, b: dict, title: str) -> list[str]:
             if cb is not None and sorted(ca["tr"]) != sorted(cb["tr"]):
                 out.append(f"{sym} trains rs={ca['tr']} rb={cb['tr']}")
         for k in ("rand", "piles", "auction", "companies", "values", "order", "passed", "pass_order", "ub", "shares",
-                  "holders", "corp_owner", "ipoed", "cells", "peir_shares", "tranches", "par_prices", "depot", "phase"):
+                  "holders", "corp_owner", "ipoed", "cells", "peir_shares", "tranches", "par_prices", "depot", "phase",
+                  # (the operating round's stage; a dump made before it has none of these)
+                  "tiles", "tokens", "train_ids", "corp_tokens", "corp_companies", "closed", "operated", "depot_n",
+                  "bankrupt", "split"):
             if k in b and a.get(k) != b.get(k):
                 if isinstance(b[k], dict):
                     d = {c: (a.get(k, {}).get(c), v) for c, v in b[k].items() if a.get(k, {}).get(c) != v}

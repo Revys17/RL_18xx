@@ -182,6 +182,27 @@ def snap(g, id, seat, title)
     row['tranches'] = g.tranches.map { |t| t.map { |c| c&.id } }
     row['par_prices'] = g.stock_market.par_prices.map { |p| [p.price, p.coordinates[0], p.coordinates[1]] }
     row['depot'] = g.depot.upcoming.first(3).map(&:id)
+    # the operating round's stage: the laid tiles (name and rotation), every city's tokens by slot, each
+    # corporation's trains by id (an obsolete one starred), its tokens and its companies, the closed and the
+    # operated corporations, the depot's size, the bankrupt players, the stock round's split state
+    row['tiles'] = g.hexes.reject { |h| h.tile.preprinted }.to_h { |h| [h.id, "#{h.tile.name}@#{h.tile.rotation}"] }
+    tok = {}
+    g.hexes.each do |h|
+      cities = h.tile.cities.map { |c| c.tokens.map { |t| t&.corporation&.id } }
+      tok[h.id] = cities unless cities.flatten.compact.empty?
+    end
+    row['tokens'] = tok
+    row['train_ids'] = g.corporations.to_h { |c| [c.name, c.trains.map { |t| t.obsolete ? "#{t.id}*" : t.id }] }
+    row['corp_tokens'] = g.corporations.to_h do |c|
+      [c.name, c.tokens.map { |t| t.city ? "#{t.city.hex.id}-#{t.city.index}" : nil }]
+    end
+    row['corp_companies'] = g.corporations.reject { |c| c.companies.empty? }.to_h { |c| [c.name, c.companies.map(&:id)] }
+    row['closed'] = g.corporations.select(&:closed?).map(&:name)
+    row['operated'] = g.corporations.select(&:operated?).map(&:name)
+    row['depot_n'] = g.depot.upcoming.size
+    row['bankrupt'] = real.select(&:bankrupt).map { |p| seat[p.id] }
+    sr = g.round.is_a?(Engine::Game::G1871::Round::Stock) ? g.round : nil
+    row['split'] = sr ? [sr.instance_variable_get(:@split) || 0, sr.split_corporation&.id, sr.split_branch&.id] : nil
   end
   if title.start_with?('1822')
     row['debt'] = g.players.to_h { |p| [seat[p.id] || p.id, p.debt] }

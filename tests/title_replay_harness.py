@@ -199,7 +199,8 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
         for au in action.get("auto_actions") or []:
             au.pop("_fid", None)
         if action.get("entity_type") == "player":
-            mapped = player_mapping.get(action.get("entity"))
+            # (1871's Union Bank, id -1, sells shares for a train it must help buy: it is no seat and keeps its id)
+            mapped = player_mapping.get(action.get("entity"), -1 if action.get("entity") == -1 else None)
             if mapped is None:
                 raise ReplayError(
                     f"action {i}: unknown player entity {action.get('entity')!r}",
@@ -225,7 +226,7 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
             if auto.get("type") == "message":
                 continue
             if auto.get("entity_type") == "player":
-                mapped = player_mapping.get(auto.get("entity"))
+                mapped = player_mapping.get(auto.get("entity"), -1 if auto.get("entity") == -1 else None)
                 if mapped is None:
                     raise ReplayError(
                         f"action {i} auto[{j}]: unknown player entity" f" {auto.get('entity')!r}",
