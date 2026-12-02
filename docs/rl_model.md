@@ -2513,6 +2513,19 @@ The site session's dev check (`docs/rl18xx-next/DEPLOY.md` "1822's bots"): four 
 
 Switch / rollback: `~/longrun/experiments/bots_1822u300_20261129/switch.sh apply|rollback <unit>`.
 
+**u800 since 2026-12-02** (the user's yes, "dev then prod", after the test below): the same deployment and options
+with `--title-policy 1822=~/longrun/work/bots/gpg1822_a4_20261127/learner/800.pth` (T 0.5); dev 12:29, production
+12:30.
+- The test (`~/longrun/experiments/bots_1822u800_test_20261202`): u800 vs the served u300, 4p 2v2, 240 games, both
+  at T 0.5, every game from the opening, the run's chain-eval settings (eval_generic's 1822 rules mix, cap 2200):
+  **u800 .750 +- .028** (fair .50), worth share .543, ahead under every rules combination (.64-.83, 12-54 games
+  each). u800's own round: panel mean .772 (u700 .773), 4p 2v2 vs u600 .585 +- .025.
+- Checked before production: the deployment's `test_titled_1822.check_move` with the real u800 at 14 positions of
+  the two 1822 fixtures (legal, the site's format, replayed once posted back; 0.02-0.16 s a move).
+- Switch / rollback (to u300): `~/longrun/experiments/bots_1822u800_20261202/switch.sh apply|rollback <unit>`.
+- The site's 1822 analysis (:5012) still uses policy u300 + critic u480 (a separate service; changes need the
+  user's OK).
+
 ### The site's analysis of 1867 and 1822 games (2026-11-30)
 
 The advisor's `/api/analysis*` (the site's lichess-style analysis of finished games, `docs/advisor_analysis.md`)
