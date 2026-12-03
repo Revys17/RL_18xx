@@ -139,6 +139,34 @@ fn index_of_matches_the_descriptors() {
     );
 }
 
+/// 1822CA's attachment names, left on a train, name its card's type: the
+/// pullman's "+<2 × distance>" and the grain's suffixes, in either order;
+/// other titles keep the name as it is.
+#[test]
+fn ca_attachment_names_give_the_type() {
+    let ca = new_game_titled("1822CA", 4, 1, &[]);
+    for (name, ty) in [
+        ("5P+10", "5P"),
+        ("3+6", "3"),
+        ("7+14", "7"),
+        ("5P+10+10", "5P"),
+        ("5P+10G", "5P"),
+        ("5P-G+10", "5P"),
+        ("3G+6", "3"),
+        ("LP-G", "LP"),
+        ("LG", "L"),
+        ("5P", "5P"),
+        ("P", "P"),
+        ("G", "G"),
+        ("E", "E"),
+    ] {
+        assert_eq!(super::train_type(&ca, name), ty, "{name}");
+    }
+    let base = new_game_titled("1822", 4, 1, &[]);
+    assert_eq!(super::train_type(&base, "5P+"), "5P+");
+    assert_eq!(super::train_type(&base, "3G"), "3G");
+}
+
 /// The 1830 factored path refuses the family; the generator API takes it.
 #[test]
 fn the_index_paths_stay_apart() {
