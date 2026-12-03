@@ -595,6 +595,10 @@ impl BaseGame {
         if self.g1822_is_ca() && self.g1822_ca_left_grain_name(&self.corporations[ci].trains[pos]) {
             return err("a train left with the grain train's name has no variant in the pool (Ruby raises)");
         }
+        // ... and a pullman name left behind ("5+10"), likewise.
+        if self.g1822_is_ca() && self.g1822_ca_left_pullman_name(&self.corporations[ci].trains[pos]) {
+            return err("a train left with the pullman's name has no variant in the pool (Ruby raises)");
+        }
         let mut t = self.corporations[ci].trains.remove(pos);
         // (Game#remove_train / Depot#reclaim_train: the crowded_corps memo resets)
         self.g1822_trains_moved();
@@ -667,8 +671,9 @@ impl BaseGame {
         let rusts = |t: &Train| -> bool {
             let base = Self::g1822_base_name(t);
             // (Ruby reads the train's rusts_on, not its name: an 1822CA L
-            // left named "LG" by the grain train rusts as an L)
-            let name = Self::g1822_ca_ungrained(&t.name);
+            // left named "LG" by the grain train rusts as an L, a 3 left
+            // named "3+6" by the pullman as a 3)
+            let name = Self::g1822_ca_base_type(&t.name);
             let rusts_on = if name == base {
                 (fam.trains)().into_iter().find(|d| d.name == base).and_then(|d| d.rusts_on)
             } else {

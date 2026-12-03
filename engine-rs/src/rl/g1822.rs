@@ -642,28 +642,9 @@ pub(crate) fn tile_name(id: &str) -> &str {
 /// layout").
 pub(crate) fn train_type(g: &BaseGame, name: &str) -> String {
     if g.g1822_is_ca() {
-        ca_base_type(name).to_string()
+        BaseGame::g1822_ca_base_type(name).to_string()
     } else {
         name.to_string()
-    }
-}
-
-/// An 1822CA train name without its attachments' suffixes, in any order and
-/// repeated: the grain's ([`BaseGame::g1822_ca_ungrained`]) and the
-/// pullman's "+<digits>" ("5P+10" -> "5P", "5P+10G" -> "5P", "5P-G+10" ->
-/// "5P", "5P+10+10" -> "5P"). No CA train type has a '+' in its name.
-pub(crate) fn ca_base_type(name: &str) -> &str {
-    let mut n = name;
-    loop {
-        let m = BaseGame::g1822_ca_ungrained(n);
-        let m = match m.rsplit_once('+') {
-            Some((base, d)) if !base.is_empty() && !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) => base,
-            _ => m,
-        };
-        if m == n {
-            return n;
-        }
-        n = m;
     }
 }
 

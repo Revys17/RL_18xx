@@ -1144,11 +1144,13 @@ impl BaseGame {
             if seen.contains(&t.name) {
                 continue;
             }
-            // 1822CA: a train left with the grain train's name goes to the
-            // pool without a variant, and Ruby breaks at its next price
-            // (`g1822_process_discard_train`); the crowded corporation has
-            // another train to discard (it holds more than its limit).
-            if self.g1822_is_ca() && self.g1822_ca_left_grain_name(t) {
+            // 1822CA: a train left with the grain train's or the pullman's
+            // name goes to the pool without a variant, and Ruby breaks at its
+            // next price (`g1822_process_discard_train`); the crowded
+            // corporation has another train to discard (it holds more than
+            // its limit, and at most one train carries a left-over name of
+            // each kind).
+            if self.g1822_is_ca() && (self.g1822_ca_left_grain_name(t) || self.g1822_ca_left_pullman_name(t)) {
                 continue;
             }
             seen.push(t.name.clone());
@@ -2039,12 +2041,18 @@ impl BaseGame {
                     if self.phase_has_status("can_buy_trains") {
                         let cash = self.corporations[self.ci(c)].cash;
                         if cash >= 1 {
+                            // one offer per seller and train type: 1822CA's
+                            // left-over attachment names ("5+10", "LG") are
+                            // their card's type, as the RL layout keys them
+                            // (`rl::g1822::train_type`)
+                            let ca = self.g1822_is_ca();
                             let mut seen: Vec<(String, String)> = Vec::new();
                             for (seller, t) in self.g1822_other_trains(c) {
-                                if seen.contains(&(seller.clone(), t.name.clone())) {
+                                let ty = if ca { Self::g1822_ca_base_type(&t.name) } else { t.name.as_str() }.to_string();
+                                if seen.contains(&(seller.clone(), ty.clone())) {
                                     continue;
                                 }
-                                seen.push((seller.clone(), t.name.clone()));
+                                seen.push((seller.clone(), ty));
                                 let mut m = Move::plain(Action::BuyTrain {
                                     entity_id: c.clone(),
                                     train_name: t.id.clone(),

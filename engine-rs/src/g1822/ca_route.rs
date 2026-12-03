@@ -51,6 +51,41 @@ impl BaseGame {
         Self::g1822_ca_ungrained(&t.name) != t.name && self.rnd().ca.grain_train.as_deref() != Some(t.id.as_str())
     }
 
+    /// The pullman's suffix off a name: CA `attach_pullman` appends
+    /// "+<2 × distance>" ("5P" -> "5P+10"); every other name unchanged.
+    fn g1822_ca_unpullmanned(name: &str) -> &str {
+        match name.rsplit_once('+') {
+            Some((base, d)) if !base.is_empty() && !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) => base,
+            _ => name,
+        }
+    }
+
+    /// A train name's card type: the grain's suffixes
+    /// ([`Self::g1822_ca_ungrained`]) and the pullman's "+<digits>" off, in
+    /// any order and repeated ("5P+10" -> "5P", "5P+10G" -> "5P", "5P-G+10"
+    /// -> "5P"). No CA train type has a '+' in its name.
+    pub(crate) fn g1822_ca_base_type(name: &str) -> &str {
+        let mut n = name;
+        loop {
+            let m = Self::g1822_ca_unpullmanned(Self::g1822_ca_ungrained(n));
+            if m == n {
+                return n;
+            }
+            n = m;
+        }
+    }
+
+    /// A pullman name left on a train that is not (any more) the Route
+    /// step's pullman-attached train: Ruby's CA Route#setup drops
+    /// `@pullman_train` without `detach_pullman`, as it drops the grain
+    /// train, so the name (and its distance) can outlive the attachment
+    /// (gpg1822CA_a4_20261203, 2026-12-03). Like a left-over grain name: its
+    /// card has no variant of that name in the pool, it rusts as its type.
+    pub(crate) fn g1822_ca_left_pullman_name(&self, t: &Train) -> bool {
+        Self::g1822_ca_unpullmanned(Self::g1822_ca_ungrained(&t.name)) != Self::g1822_ca_ungrained(&t.name)
+            && self.rnd().pullman_train.as_deref() != Some(t.id.as_str())
+    }
+
     /// CA Route#grain_train_choices: route trains but the E-train and the
     /// pullman-attached one (train ids).
     pub(crate) fn g1822_ca_grain_choices(&self, c: &str) -> Vec<String> {
@@ -249,5 +284,49 @@ mod tests {
         ] {
             assert_eq!(BaseGame::g1822_ca_ungrained(name), base, "{name}");
         }
+    }
+
+    /// The card type under both attachments' suffixes, in either order.
+    #[test]
+    fn base_type_takes_both_suffixes_off() {
+        for (name, base) in [
+            ("5P+10", "5P"),
+            ("3+6", "3"),
+            ("7+14", "7"),
+            ("5P+10+10", "5P"),
+            ("5P+10G", "5P"),
+            ("5P-G+10", "5P"),
+            ("3G+6", "3"),
+            ("LP-G", "LP"),
+            ("LG", "L"),
+            ("P+", "P+"),
+            ("2P+", "2P+"),
+            ("5P", "5P"),
+            ("G", "G"),
+            ("E", "E"),
+        ] {
+            assert_eq!(BaseGame::g1822_ca_base_type(name), base, "{name}");
+        }
+    }
+
+    /// A pullman name left on a train (not the Route step's attached one):
+    /// discarding it is refused, as for a left-over grain name (Ruby raises
+    /// at the pool's next price); the attached train is no left-over.
+    #[test]
+    fn a_left_over_pullman_name_is_not_discarded() {
+        let mut g = crate::g1822::fuzz::new_game_titled("1822CA", 4, 1, &[]);
+        let c = g.corporations.iter().find(|c| !g.is_minor(&c.id)).unwrap().id.clone();
+        let ci = g.ci(&c);
+        let mut t = g.depot.trains.iter().find(|t| t.name == "3").unwrap().clone();
+        t.name = "3+6".into();
+        let id = t.id.clone();
+        g.depot.trains.retain(|d| d.id != id);
+        g.corporations[ci].trains.push(t);
+        assert!(g.g1822_ca_left_pullman_name(&g.corporations[ci].trains[0]));
+        let e = g.g1822_process_discard_train(&c, &id).unwrap_err();
+        assert!(e.message.contains("pullman"), "{}", e.message);
+        g.rndm().pullman_train = Some(id.clone());
+        assert!(!g.g1822_ca_left_pullman_name(&g.corporations[ci].trains[0]));
+        assert!(!g.g1822_ca_left_grain_name(&g.corporations[ci].trains[0]));
     }
 }
