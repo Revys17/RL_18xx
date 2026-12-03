@@ -1022,6 +1022,26 @@ filtered).
   test `ca_route::tests::grain_suffixes_come_off`. A self-play-only alternative -- not offering a
   grain attachment that takes away the corporation's run -- would keep agents out of the state; not
   done (the move is legal on the site and merely bad).
+* **Fixed 2026-12-03: a pullman name left on a train** (1822CA's PG `gpg1822CA_a4_20261203` died twice
+  in update 3: `Choose.pullman ["route:pullman", "5P+10", "0"] is not in the layout`, then, after the
+  first fix, `index 3524 names two legal moves: DiscardTrain NTR 5-0 and 5-1`). The same skipped Route
+  step strands the pullman: a corporation with the pullman, the grain train, one L / LP and another
+  train, and no route on the graph, attaches the pullman (CA `attach_pullman`: "5P" -> "5P+10") and then
+  the grain train to its last local train; its Route step has no action left and is skipped, so neither
+  `detach_pullman` nor `detach_grain_train` runs, and Ruby's next `Route#setup` drops `@pullman_train`
+  as it drops `@grain_train` -- the "+10" name and the pullman's distance stay on the train for the rest
+  of the game (and the pullman card can be attached again: two pullman'd trains). Random walks: 17
+  stranded grain attachments in 3,000 CA games (19,218 attachments), none with the pullman as well;
+  the policy found one in ~2,000-3,500 games. Handled as the grain's left-over (b157558, 3ad1389): the
+  RL type is the card's ("5P+10" -> 5P, `BaseGame::g1822_ca_base_type`), discarding it is refused and
+  not generated (Ruby raises at the pool's next price), it rusts as its type, and other corporations'
+  trains are offered once per seller and type (closes the residual above, for "LG" too).
+  **Open: the engine does not mirror Ruby here.** `g1822_ca_route_setup` drops the grain attachment but
+  keeps `pullman_train`, so a later operator's `run_routes` in the same OR restores the stranded train's
+  name ("whoever owns it"), where Ruby keeps it; only when no later operator runs does the name stay,
+  as in Ruby (and until then no other corporation can choose a pullman, where Ruby lets it). Two ways
+  to close it, the user's call: mirror Ruby (drop `pullman_train` at setup too, the name stays) or the
+  printed rules (an attachment lasts one run: detach both at setup when the step ended without one).
 * **Fixed 2026-11-14: other corporations' P / G trains were offered for purchase.** Ruby creates
   every company train with `buyable: false` (each title's EXTRA_TRAINS: 2P, P+ / CA's pullman P, LP,
   MX's 3/2P, CA's grain train G) and its BuyTrain view never shows them from another corporation. The
