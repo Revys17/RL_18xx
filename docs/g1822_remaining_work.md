@@ -979,7 +979,9 @@ filtered).
 
 * **Fixed 2026-11-14: a grain name left on a train** (a policy game, the SL smoke checkpoint at T 0.5,
   died on `Choose.grain ["route:grain", "LP-G", "0"] is not in the layout`: GT was offered the grain
-  train for a train still named "LP-G"). **The cause is Ruby's, and the engine mirrors it.**
+  train for a train still named "LP-G"). **The cause is Ruby's; the engine mirrored it until 2026-12-03 and
+  follows the printed rules since** (the next entry: the attached L / LP stays a local train, so the Route
+  step is not skipped; anything attached at the end of a turn comes off).
   `attach_grain_train` renames the train ("LP" -> "LP-G", "L" -> "LG", `no_local` on), and G1822's
   `can_run_route?` asks for a LOCAL_TRAINS name (L / LP) or a route on the graph. So when the grain
   train goes onto a corporation's last L / LP and the corporation has no route on the graph
@@ -1036,12 +1038,17 @@ filtered).
   RL type is the card's ("5P+10" -> 5P, `BaseGame::g1822_ca_base_type`), discarding it is refused and
   not generated (Ruby raises at the pool's next price), it rusts as its type, and other corporations'
   trains are offered once per seller and type (closes the residual above, for "LG" too).
-  **Open: the engine does not mirror Ruby here.** `g1822_ca_route_setup` drops the grain attachment but
-  keeps `pullman_train`, so a later operator's `run_routes` in the same OR restores the stranded train's
-  name ("whoever owns it"), where Ruby keeps it; only when no later operator runs does the name stay,
-  as in Ruby (and until then no other corporation can choose a pullman, where Ruby lets it). Two ways
-  to close it, the user's call: mirror Ruby (drop `pullman_train` at setup too, the name stays) or the
-  printed rules (an attachment lasts one run: detach both at setup when the step ended without one).
+  The engine did not mirror Ruby either: `g1822_ca_route_setup` dropped the grain attachment but kept
+  `pullman_train`, so a later operator's `run_routes` in the same OR restored the stranded train's name.
+  **The printed rules since 2026-12-03 (the user's call, "Printed rules"):** an attachment lasts one run.
+  `g1822_can_run_route` counts the Route step's grain-attached L / LP as a local train (Ruby asks for the
+  name), so the step is not skipped: the corporation runs (with no route on the graph, an empty run) and
+  `run_routes` takes the pullman and the grain train off; `g1822_ca_detach_stranded`, at the end of every
+  operator's turn, takes off anything still attached (a net). No name is left over in a game this engine
+  plays; the left-over handling stays for recorded positions. A divergence from Ruby only where Ruby
+  strands (never in the 148 human CA games): `tests/test_g1822ca_legal_moves.py::test_grain_attachment_keeps_the_run`
+  (the ICR walk now stops replaying at action 594, Ruby's next step). Fixed-seed legal-move walks equal
+  before / after for every RL title.
 * **Fixed 2026-11-14: other corporations' P / G trains were offered for purchase.** Ruby creates
   every company train with `buyable: false` (each title's EXTRA_TRAINS: 2P, P+ / CA's pullman P, LP,
   MX's 3/2P, CA's grain train G) and its BuyTrain view never shows them from another corporation. The

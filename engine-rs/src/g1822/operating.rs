@@ -205,6 +205,10 @@ impl BaseGame {
 
     /// Operating#next_entity!.
     pub(crate) fn g1822_or_next_entity(&mut self) -> Result<(), GameError> {
+        // 1822CA, the printed rules: an attachment lasts one run -- nothing
+        // stays attached past the operator's turn (a safety net: with
+        // `g1822_can_run_route` the Route step no longer ends without a run).
+        self.g1822_ca_detach_stranded();
         let r = self.rnd();
         if r.entity_index + 1 >= r.entities.len() {
             return Ok(());
@@ -670,14 +674,21 @@ impl BaseGame {
     }
 
     /// G1822 `can_run_route?`: any local train, else the graph's
-    /// route_available.
+    /// route_available. 1822CA, the printed rules over Ruby (the user,
+    /// 2026-12-03): an L / LP with the grain train attached is still a local
+    /// train. Ruby asks for a LOCAL_TRAINS *name*, so attaching the grain
+    /// train to a corporation's last L / LP ("LG" / "LP-G") with no route on
+    /// the graph took away its run: the Route step was skipped, neither
+    /// attachment came off, and the names stayed for the rest of the game
+    /// (`docs/g1822_remaining_work.md` "CA known issues").
     pub(crate) fn g1822_can_run_route(&self, c: &str) -> bool {
         let ci = self.ci(c);
-        if self.corporations[ci]
-            .trains
-            .iter()
-            .any(|t| self.fam().local_trains.contains(&t.name.as_str()))
-        {
+        let grain = if self.g1822_is_ca() { self.rnd().ca.grain_train.as_deref() } else { None };
+        if self.corporations[ci].trains.iter().any(|t| {
+            self.fam().local_trains.contains(&t.name.as_str())
+                || (grain == Some(t.id.as_str())
+                    && self.fam().local_trains.contains(&Self::g1822_ca_ungrained(&t.name)))
+        }) {
             return true;
         }
         // Graph#route_info: a cached purchase-grade route survives

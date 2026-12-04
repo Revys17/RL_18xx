@@ -196,16 +196,41 @@ impl BaseGame {
             .map_or(t.name.as_str(), |(_, n)| n.as_str())
     }
 
+    /// The printed rules (the user, 2026-12-03): an attachment lasts one run.
+    /// Whatever is still attached when an operator's turn ends comes off --
+    /// the pullman (as `detach_pullman`) and the grain train (as
+    /// `detach_grain_train`). Ruby's Route#setup drops them with the names
+    /// left on instead, when the Route step ended without `run_routes`
+    /// (`g1822_can_run_route` no longer lets that happen; this is the net).
+    pub(crate) fn g1822_ca_detach_stranded(&mut self) {
+        if !self.g1822_is_ca() {
+            return;
+        }
+        if let (Some(tid), Some((name, _))) = (self.rnd().pullman_train.clone(), self.rnd().pullman_original.clone()) {
+            if let Some(t) = self.corporations.iter_mut().flat_map(|co| co.trains.iter_mut()).find(|t| t.id == tid) {
+                t.name = name;
+            }
+        }
+        self.rndm().pullman_train = None;
+        self.rndm().pullman_original = None;
+        self.g1822_ca_detach_grain();
+    }
+
     /// CA Route#setup (each operator). Ruby drops `@grain_train` here
     /// without `detach_grain_train`: when attaching the grain train took a
     /// corporation's last local train (L / LP -> "LG" / "LP-G";
     /// `can_run_route?` asks for a LOCAL_TRAINS name) and it has no route on
     /// the graph, its Route step has nothing left to offer and is skipped —
     /// no `run_routes`, so no detach — and the train keeps the grain name
-    /// (with `no_local`) for the rest of the game. Mirrored: the name stays;
-    /// the router runs such a train as Ruby does (an L / LP that is not
-    /// local, `g1822_train_kind_of`), the RL descriptors name its base type
-    /// (`rl::g1822::train_type`), and it rusts as its base type.
+    /// (with `no_local`) for the rest of the game. The engine follows the
+    /// printed rules instead (2026-12-03): the attached L / LP stays local
+    /// (`g1822_can_run_route`), and anything attached at the end of a turn
+    /// comes off (`g1822_ca_detach_stranded`), so no name is left over in a
+    /// game this engine plays. The left-over handling stays for recorded
+    /// positions: the router runs such a train as Ruby does (an L / LP that
+    /// is not local, `g1822_train_kind_of`), the RL descriptors name its
+    /// base type (`rl::g1822::train_type`), it rusts as its base type, and it
+    /// is not discarded.
     pub(crate) fn g1822_ca_route_setup(&mut self) {
         let r = &mut self.rndm().ca;
         r.skipped_pullman = false;
