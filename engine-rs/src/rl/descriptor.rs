@@ -73,10 +73,19 @@ pub enum Family {
     /// (company); no price kind: what the card costs is the state's (its
     /// face, or the last card's discounted price), never a decision.
     Draft,
+    /// A company put up for auction from the acting player's own pile
+    /// (since `1871-v1`: 1871's pile-and-offer auction). `ent0` = the
+    /// company; no price kind (the bids that follow are `Bid.company`).
+    Offer,
+    /// A corporation split into a branch (since `1871-v1`: 1871's `split`).
+    /// `ent0` = the corporation split; the branch, its stations, par,
+    /// trains, money and the Hunslet are the `Choose` steps that follow
+    /// (choices `split:*`).
+    Split,
 }
 
 /// Every family in id order (the id is the position).
-pub const FAMILIES: [Family; 32] = [
+pub const FAMILIES: [Family; 34] = [
     Family::Pass,
     Family::BidCompany,
     Family::BidCorporation,
@@ -109,6 +118,8 @@ pub const FAMILIES: [Family; 32] = [
     Family::PayoffPlayerDebtPartial,
     Family::BidToken,
     Family::Draft,
+    Family::Offer,
+    Family::Split,
 ];
 
 impl Family {
@@ -153,6 +164,8 @@ impl Family {
             Family::PayoffPlayerDebtPartial => "PayoffPlayerDebtPartial",
             Family::BidToken => "Bid.token",
             Family::Draft => "Draft",
+            Family::Offer => "Offer",
+            Family::Split => "Split",
         }
     }
 
@@ -272,7 +285,7 @@ impl PriceKind {
 /// Categorical options of a family, one global vocabulary (append-only):
 /// share sources, dividend kinds, named choices, a trade-in's train
 /// source. A family uses at most one.
-pub const CHOICES: [&str; 33] = [
+pub const CHOICES: [&str; 42] = [
     "source:ipo",
     "source:market",
     "dividend:payout",
@@ -331,6 +344,21 @@ pub const CHOICES: [&str; 33] = [
     // its N/M pair (Ruby lets the buyer pick either variant: a 4 bought as a
     // 3/5, a 3/5 as a 4); the train field names the type the buyer gets.
     "train_variant:other",
+    // -- 1871 (`1871-v1`, docs/rl_descriptors.md §11): the split's choices
+    // (`Choose` after a `Split`): the branch (ent0), a parent's station
+    // swapped for the branch's (hex / city), the stations done, the
+    // branch's par (param $), a parent's train to the branch (ent0 = its
+    // type), the trains done, the money given (price kind `amount`), the
+    // Hunslet to the branch or not.
+    "split:branch",
+    "split:token",
+    "split:tokens_done",
+    "split:par",
+    "split:train",
+    "split:trains_done",
+    "split:money",
+    "split:hunslet_yes",
+    "split:hunslet_no",
 ];
 
 /// The choice id of a vocabulary string (panics on an unknown one: the
@@ -356,9 +384,18 @@ pub mod flags {
     /// `1822MX-v1`: the presidentless NdeM's first certificate is a 10%
     /// share the market offers beside its plain ones, two distinct moves).
     pub const PRESIDENT_CERT: i32 = 4;
+    /// The train picked is one that has never run (since `1871-v1`: a 4+,
+    /// which goes obsolete instead of rusting when the D comes), told apart
+    /// from a train of its type that has run where a move picks one train of
+    /// a type (a discard, another corporation's train, a split's train).
+    pub const UNRAN_TRAIN: i32 = 8;
 
-    pub const ALL: [(&str, i32); 3] =
-        [("dead", DEAD), ("train_from_state", TRAIN_FROM_STATE), ("president_cert", PRESIDENT_CERT)];
+    pub const ALL: [(&str, i32); 4] = [
+        ("dead", DEAD),
+        ("train_from_state", TRAIN_FROM_STATE),
+        ("president_cert", PRESIDENT_CERT),
+        ("unran_train", UNRAN_TRAIN),
+    ];
 }
 
 /// One index's meaning. Every field is [`NONE`] unless the family uses it.
@@ -485,6 +522,9 @@ mod tests {
                 "Bid.token",
                 // since `1846-v1`
                 "Draft",
+                // since `1871-v1`
+                "Offer",
+                "Split",
             ]
         );
         for (i, f) in FAMILIES.iter().enumerate() {
@@ -532,13 +572,29 @@ mod tests {
                 "token:destination",
                 // since `1846-v1`
                 "train_variant:other",
+                // since `1871-v1`
+                "split:branch",
+                "split:token",
+                "split:tokens_done",
+                "split:par",
+                "split:train",
+                "split:trains_done",
+                "split:money",
+                "split:hunslet_yes",
+                "split:hunslet_no",
             ]
         );
         assert_eq!(choice_id("train_variant:other"), 32);
+        assert_eq!(choice_id("split:branch"), 33);
+        assert_eq!(choice_id("split:hunslet_no"), 41);
         assert_eq!(Family::Draft.id(), 31);
+        assert_eq!(Family::Offer.id(), 32);
+        assert_eq!(Family::Split.id(), 33);
         assert_eq!(flags::DEAD, 1);
         assert_eq!(flags::TRAIN_FROM_STATE, 2);
         assert_eq!(flags::PRESIDENT_CERT, 4);
+        // since `1871-v1`
+        assert_eq!(flags::UNRAN_TRAIN, 8);
         // Every price kind used by a layout prices through price_pmf cells.
         for k in PRICE_KINDS {
             assert!(crate::price_pmf::layout(k.cell_type().unwrap()).is_some(), "{k:?}");
