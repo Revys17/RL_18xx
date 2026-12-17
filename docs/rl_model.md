@@ -2110,7 +2110,7 @@ imports it and gained `--ruby-timing`), `generic_data.py` (registered), `generic
 `g1846_legal_moves_json`, the replay loader, and the draft-aware opening: `OPENS_WITH_DRAFT`, `opening_rounds`,
 `opening_ends_after_sr1`), `scripts/bench_generic_model_fit.py` (1846 walks),
 `scripts/launch/2026-11/bridge/title_1846.sh`. Tests: `tests/agent/alphazero/test_generic_1846.py` (29 tests),
-`tests/test_rl_g1846_index.py` (+1), `tests/test_rl_titles.py` (1846 left `RULES_ONLY_TITLES`); cargo
+`tests/test_rl_g1846_index.py` (+1), `tests/test_rl_titles.py` (1846 left `RULES_ONLY_TITLES`) -- the full suite 2,228 passed, 7 skipped (21 min); cargo
 `rl::g1846::tests::shared_company_abilities_stay_empty_for_1846` (test only: 1846's `CompanyDef::abilities` -- hence
 `crate::abilities`' maps, built over `all_titles()` -- stay empty while 1846 is in the native RL registry but not in the
 site's wasm one; `docs/SITE_ENGINE_RS_1846.md` §10). Scratch area: `<g1846>` =
@@ -2234,7 +2234,8 @@ threads, shuffle buffer 8,192, validation on the first 20 validation games, valu
 | s1500 | 1,500 (96k, 0.08) | 3.4 min | 0.609 / 0.880 (0.278) | 1.264 | 0.949 (1.399) / 0.550 | top-1 0.609, win CE 0.973 (1.409) |
 | s8000 | 8,000 (512k, 0.41) | 11.2 min | 0.649 / 0.908 (0.278) | 1.128 | 0.841 (1.399) / 0.594 | top-1 0.645, win CE 0.927 (1.409) |
 
-s8000's top-1 by count 3p 0.632, 4p 0.655, 5p 0.633; per family on validation (`generic_sl_report.py`), top-1 vs chance:
+s8000 is kept as `model_checkpoints_generic/smoke_1846_sl_s8000_20261217` (the caps' reference model). Its top-1
+by count 3p 0.632, 4p 0.655, 5p 0.633; per family on validation (`generic_sl_report.py`), top-1 vs chance:
 Pass 0.900 vs 0.363 (1,898), LayTile 0.273 vs 0.039 (1,351), RunRoutes 1.000 vs 0.770, BuyShares 0.659 vs 0.064,
 Dividend 0.761 vs 0.285, BuyTrain.depot 0.783 vs 0.339, PlaceToken 0.303 vs 0.105, **Draft 0.381 vs 0.238** (236),
 IssueShares 0.175 vs 0.135, BuyCompany 0.278 vs 0.226, Par 0.080 vs 0.030, RedeemShares 0.182 vs 0.090, Assign 0.628 vs
