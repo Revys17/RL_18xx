@@ -20,8 +20,8 @@
 //! code (`crate::g1871::rules`: `pdf_<x>` / `code_<x>`).
 //!
 //! 1871 is in the RL registry (`title::all_titles`) with the generator
-//! layout `1871-v1` (`crate::rl::g1871`, docs/rl_descriptors.md "1871"); its
-//! token encoder is not there yet (`rl_token_encoder_ready` false), and the
+//! layout `1871-v1` (`crate::rl::g1871`, docs/rl_descriptors.md "1871") and
+//! the token encoder since its version 5 (docs/rl_encoder.md "Version 5"); the
 //! legacy flat encoder never will be. The site's trimmed wasm package keeps
 //! it a rules title (`title::rules_titles`).
 
@@ -157,11 +157,6 @@ impl GameTitle for G1871 {
     /// the generator's moves (`g1871/legal.rs`, `legal_or.rs`).
     fn rl_layout_kind(&self) -> super::RlLayoutKind {
         super::RlLayoutKind::Generator
-    }
-    /// The token encoder comes with the next step (its spec, vocabularies,
-    /// the Union Bank as a holder).
-    fn rl_token_encoder_ready(&self) -> bool {
-        false
     }
     /// COMPANIES, then the PEIR companies P1-P7 `setup_preround` creates (one
     /// for each town company but the Mainline and the Shortline: five a

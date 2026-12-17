@@ -192,6 +192,13 @@ pub const GLOBAL_FEATURES: &[&str] = &[
     "rule_issue_until_dividends", // 1846: issue / redeem at any point before Dividend (Ruby's timing; else rules 6.2: step A only)
     "issue_window_open",          // 1846: the operating corporation may still issue or redeem this turn
     "draft_cards_left",           // 1846: cards left in the blind draft's deck / 20 (public: the deck's size)
+    // -- version 5 (1871; 0 for every other title) ---------------------------
+    "tranche_open",       // 1871: a company may be started (par, split) now: a free tranche slot, the tranche before done
+    "tranche_slots_free", // 1871: free slots in the current tranche / 3
+    "tranches_filled",    // 1871: tranches filled / 4
+    "split_state",        // 1871: the split's choice under way / 6 (branch, stations, par, trains, money, Hunslet)
+    "ub_bought",          // 1871: the Union Bank's one purchase of the stock round is made
+    "par_prices_left",    // 1871: par cells still on the market / 4 (the 5H, the 3+ and the 7 each remove one)
 ];
 
 /// Version 4's rule flags: 1846's optional rules (global feature, rule), 1 when the game's optional rules hold
@@ -239,6 +246,10 @@ pub const PLAYER_FEATURES: &[&str] = &[
     "tax_haven_value", // the tax haven this player owns: its cash + shares / sc
     // -- version 4 (1846; 0 for every other title) ---------------------------
     "draft_picks",     // cards this player has taken in 1846's blind draft (public: one a turn) / 4
+    // -- version 5 (1871; 0 for every other title) ---------------------------
+    "auctioneer",      // 1871: offers the lot up (or, with none up, is to offer next)
+    "receiver",        // 1871: must buy the lot at face if both bidders pass
+    "pile_left",       // 1871: companies left in the player's auction pile / 5
 ];
 
 pub const CORPORATION_FEATURES: &[&str] = &[
@@ -344,6 +355,8 @@ pub const COMPANY_FEATURES: &[&str] = &[
     "holds_train",     // reserves a train for its buyer (`trains` relation to the type)
     // -- version 4 (1846; 0 for every other title) ---------------------------
     "hidden",          // its holder is hidden from the mover: 1846's blind draft (the deck, another player's picks)
+    // -- version 5 (1871; 0 for every other title) ---------------------------
+    "in_pile",         // 1871: in a player's auction pile, not yet offered (the seat: a `pile` relation)
 ];
 
 pub const TRAIN_FEATURES: &[&str] = &[
@@ -366,6 +379,9 @@ pub const TRAIN_FEATURES: &[&str] = &[
     "variant",         // a variant without cards of its own (1822 '2', 'E')
     // -- version 4 (1846; 0 for every other title) ---------------------------
     "visit",           // an N/M train's stops visited / 8 (1846's 3/5, 4/6, 7/8: pays N of M); 0 for a plain train
+    // -- version 5 (1871; 0 for every other title) ---------------------------
+    "hex_distance",    // 1871's H trains: the distance counts hex edges crossed, every stop on the way scores
+    "towns_free",      // 1871's + trains: towns do not count toward the distance (cities and offboards do)
 ];
 
 pub const PHASE_FEATURES: &[&str] = &[

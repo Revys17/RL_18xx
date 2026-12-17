@@ -2,7 +2,8 @@
 indices over 1871's legal-move generator, decode / apply by index (against ``process_action`` of the decoded dict,
 the Union Bank's ``purchase_for`` / ``borrow_from`` and a company's ``entity_type`` included), price ranges, the
 logged action dicts, the train key, and the 1830 index path refusing the title. The exhaustive checks are the
-in-crate fuzz (``rl::g1871::tests``) and ``scripts/g1871_completeness.py`` on the corpus.
+in-crate fuzz (``rl::g1871::tests``) and ``scripts/g1871_completeness.py`` on the corpus; the token encoder's 1871
+tests are ``tests/agent/alphazero/test_generic_tokens.py`` and ``test_model_generic.py``.
 
 Games are built with ``BaseGame.new_titled`` here (the code's rules: the printed-rules options off, as RL trains
 and imports 1871); the pipeline's ``TitleSpec`` is a later step.
@@ -93,9 +94,11 @@ def test_layout():
     assert (row["family"], row["choice"], row["price_kind"]) == ("Choose", "split:money", "amount")
     split = next(b for b in d.blocks if b["name"] == "Split")
     assert d.describe(split["offset"])["family"] == "Split"
-    # the token encoder is the next step
-    with pytest.raises(Exception):
-        engine_rs.rl_spec_info(TITLE)
+    # The token encoder covers 1871 (version 5): its entity tokens are the layout's vocabularies.
+    info = engine_rs.rl_spec_info(TITLE)
+    trains = [n.split(":", 1)[1] for n in info["entity_names"] if n.startswith("train:")]
+    companies = [n.split(":", 1)[1] for n in info["entity_names"] if n.startswith("company:")]
+    assert trains == list(d.vocab["train"]) and companies == list(d.vocab["company"])
 
 
 def test_the_1830_path_refuses_1871():

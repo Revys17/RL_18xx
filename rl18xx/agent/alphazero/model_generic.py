@@ -63,8 +63,11 @@ NUM_CELLS = price_pmf.NUM_CELLS
 #: adds 1846 (a title, the Draft round, two step kinds and three labels appended to the vocabularies; columns
 #: appended to the global, player, company and train tokens, 0 for every other title; F_ENT and F_HEX unchanged):
 #: a version 2 or 3 network sees exactly its old inputs on its titles, and refuses 1846 positions (``check_inputs``:
-#: the title id is past its vocabulary) until it is extended and trained on them.
-COMPATIBLE_ENCODER_VERSIONS = {4: (2, 3)}
+#: the title id is past its vocabulary) until it is extended and trained on them. Version 5 adds 1871 ("The Old Prince
+#: 1871": a title, three step kinds, two labels and the relation kind ``pile`` appended; columns appended to the
+#: global, player, company and train tokens, 0 for every other title, whose encodings are version 4's bit for bit; F_ENT
+#: and F_HEX unchanged): version 2-4 networks see exactly their old inputs on their titles and refuse 1871 positions.
+COMPATIBLE_ENCODER_VERSIONS = {5: (2, 3, 4)}
 #: Large negative logit for masked entries: finite under bf16 / fp16, ``exp`` underflows to 0 in fp32.
 MASKED = -1e4
 

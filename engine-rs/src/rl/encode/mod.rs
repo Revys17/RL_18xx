@@ -73,7 +73,23 @@ pub use spec::{rl_spec_for, RlSpec};
 ///   for every other title, whose encodings are version 3's bit for bit;
 ///   `F_ENT` and `F_HEX` unchanged (`docs/rl_encoder.md` "Version 4").
 ///   Version 2 and 3 checkpoints load (`model_generic.COMPATIBLE_ENCODER_VERSIONS`).
-pub const ENCODER_VERSION: u32 = 4;
+/// * 5 (2026-12-17): 1871 ("The Old Prince 1871"). Its state is read from
+///   `G1871State` (the share pool with the Union Bank's certificates, the 2-D
+///   market, the tranches, the piles and the auction, the split, the PEIR's
+///   shrinking shares, the city reservations, VR's block); the Union Bank
+///   (Ruby's pseudo-player -1, not a seat) is its company's token, a holder
+///   as 1822's tax haven is (`shares` relations from the company, its cash
+///   and holdings, a `president` relation from it to a corporation it
+///   presides); the mover of a Union Bank move is its owner. The vocabularies
+///   gain the title, 1871's own steps (`Auction`, `SplitCorporation`,
+///   `HunsletPurchaseTrain`), the labels X and CX, and the relation `pile`
+///   (a seat's auction pile). Appended columns -- global 6 (tranches, the
+///   split's choice, the Union Bank's purchase, the par prices left), player 3
+///   (the auction's roles, the pile), company 1 (`in_pile`), train 2 (H and +
+///   trains) -- are 0 for every other title, whose encodings are version 4's
+///   bit for bit; `F_ENT` and `F_HEX` unchanged (`docs/rl_encoder.md`
+///   "Version 5"). Version 2-4 checkpoints load.
+pub const ENCODER_VERSION: u32 = 5;
 
 /// Seat tokens per position (= the value head's width, `encoder::MAX_PLAYERS`).
 pub const MAX_SEATS: usize = crate::encoder::MAX_PLAYERS;
@@ -146,14 +162,18 @@ pub const REL_TRAINS: i32 = 4;
 pub const REL_BID: i32 = 5;
 /// seat -> corporation it sold this stock round: 1 this turn, 0.5 earlier.
 pub const REL_SOLD: i32 = 6;
-pub const RELATION_KINDS: &[&str] = &["pad", "shares", "president", "owns_company", "trains", "bid", "sold"];
+/// seat -> company in its auction pile, not yet offered (v5: 1871's
+/// pile-and-offer auction): 1.
+pub const REL_PILE: i32 = 7;
+pub const RELATION_KINDS: &[&str] = &["pad", "shares", "president", "owns_company", "trains", "bid", "sold", "pile"];
 
 // ---------------------------------------------------------------------------
 // Global vocabularies (append-only: ids are embedded by trained models)
 // ---------------------------------------------------------------------------
 
 /// Title ids (`meta[0]`): index in this list + 1; 0 = unknown.
-pub const TITLES: &[&str] = &["1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846"];
+pub const TITLES: &[&str] =
+    &["1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846", crate::title::g1871_data::TITLE];
 
 /// Round kinds (`meta[1]`). 1822's merger round (PNW) shares 1867's id;
 /// `Draft` is 1846's blind private draft (v4).
@@ -163,7 +183,9 @@ pub const ROUND_KINDS: &[&str] = &["none", "Auction", "Stock", "Operating", "Mer
 /// family's `g1822::Step` names (a name both use is one id), plus
 /// `BuySellParSharesViaBid` (1867's in-stock-round minor auction), then
 /// 1846's own (v4: `DraftDistribution`, `TrackAndToken`; its other steps
-/// share the existing names).
+/// share the existing names), then 1871's (v5: its pile-and-offer `Auction`,
+/// `SplitCorporation`, `HunsletPurchaseTrain`; `BuySellParSplitShares` is
+/// `BuySellParShares`, its other steps share the existing names).
 pub const STEP_KINDS: &[&str] = &[
     "none",
     "WaterfallAuction",
@@ -206,6 +228,10 @@ pub const STEP_KINDS: &[&str] = &[
     // 1846 (v4)
     "DraftDistribution",
     "TrackAndToken",
+    // 1871 (v5)
+    "Auction",
+    "SplitCorporation",
+    "HunsletPurchaseTrain",
 ];
 
 /// Tile / hex labels (`hex_ids[..., 0]`): 0 = no label, 1 = a label not in
@@ -219,6 +245,8 @@ pub const LABELS: &[&str] = &[
     "BM", "C", "EC", "L", "S", "Por", "Sea", "MC", "A", "CP", "Q", "W", "YP",
     // 1846 (v4; its W is 1822CA's)
     "Chi", "E", "Z",
+    // 1871 (v5; its T is 1867's)
+    "X", "CX",
 ];
 
 /// Terrain kinds of tile upgrade costs (hex features `terrain_*`).

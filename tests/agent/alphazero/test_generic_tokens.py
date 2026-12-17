@@ -156,7 +156,7 @@ def test_schema_widths():
     assert s["f_ent"] == max(len(v) for v in s["entity_features"].values())
     assert s["max_seats"] == 6
     assert len(s["meta_columns"]) == s["meta_len"]
-    for title in ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846"):
+    for title in ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846", T1871):
         info = spec_info(title)
         assert len(info["hex_coords"]) == info["num_hexes"] == info["hex_axial"].shape[0]
         assert len(info["entity_names"]) == info["num_entities"] == len(info["entity_types"])
@@ -200,6 +200,8 @@ def test_mixed_batch_pads_to_the_largest(positions):
     assert arrays["ent_feat"].shape[1] == spec_info("1867")["num_entities"]
 
 
+T1871 = "The Old Prince 1871"
+
 # Encoder version 1's widths: version 2's appended columns are the 1822 family's state (docs/rl_encoder.md).
 V1_WIDTHS = {"hex": 106, "global": 29, "player": 16, "major": 53, "minor": 53, "national": 53, "private": 28,
              "concession": 28, "minor_proxy": 28, "train_type": 17, "phase": 22}  # fmt: skip
@@ -208,8 +210,8 @@ V1_WIDTHS = {"hex": 106, "global": 29, "player": 16, "major": 53, "minor": 53, "
 def test_v2_columns_are_zero_for_1830_and_1867(positions):
     """Version 2 appends the 1822 family's state, version 3 1822's rule flags; for 1830 and 1867 every appended
     column is 0 (their version-1 columns are pinned bit for bit by the cargo test
-    ``v1_columns_of_1830_and_1867_unchanged``); version 4's 1846 columns too."""
-    assert SCHEMA["version"] == 4
+    ``v1_columns_of_1830_and_1867_unchanged``); version 4's 1846 columns and version 5's 1871 columns too."""
+    assert SCHEMA["version"] == 5
     games = [g for key in sorted(positions) for g in positions[key][::7]]
     arrays = encode_batch(games)
     assert not arrays["hex_feat"][..., V1_WIDTHS["hex"] :].any()
@@ -385,6 +387,92 @@ def test_v4_rule_flags_name_the_1846_options():
     for rules, want in cases.items():
         game = engine_rs.BaseGame.new_titled("1846", players, list(rules) or None, 3)
         assert tuple(encode_batch([game])["ent_feat"][0, 0, cols].tolist()) == want, rules
+
+
+# Encoder version 4's widths: version 5's appended columns are 1871's (docs/rl_encoder.md "Version 5").
+V4_WIDTHS = {"hex": 117, "global": 46, "player": 23, "major": 58, "minor": 58, "national": 58, "private": 38,
+             "concession": 38, "minor_proxy": 38, "train_type": 18, "phase": 22}  # fmt: skip
+
+
+def walk_1871(num_players: int, seed: int, steps: int = 900, every: int = 4) -> list:
+    """1871 positions through the index API (``rl_legal_moves_json`` / ``rl_apply_index``), the auction's first."""
+    rng = random.Random(seed * 1_000_003 + num_players)
+    ids = {i + 1: f"Player {i + 1}" for i in range(num_players)}
+    game = engine_rs.BaseGame.new_titled(T1871, ids, None, seed)
+    out = []
+    for step in range(steps):
+        if game.finished:
+            break
+        moves = json.loads(game.rl_legal_moves_json(None))
+        if not moves:
+            break
+        if step % every == 0:
+            out.append(game.pickle_clone())
+        non_pass = [m for m in moves if m["wire"]["type"] not in ("pass", "bankrupt")]
+        m = rng.choice(non_pass if non_pass and rng.random() < 0.75 else moves)
+        price = None
+        if m["range"]:
+            lo, hi, st = m["range"]
+            price = lo + st * rng.randint(0, (hi - lo) // max(st, 1))
+        game.rl_apply_index(m["index"], price, None)
+    return out
+
+
+def test_v5_columns_are_zero_for_other_titles(positions):
+    """Version 5 appends 1871's columns (global, player, company, train); every other title's are 0 (1846's too),
+    the packed widths do not grow, and the relation kind ``pile`` is 1871's alone."""
+    assert SCHEMA["version"] == 5 and (SCHEMA["f_ent"], SCHEMA["f_hex"]) == (58, 117)
+    family = [g for k, t in enumerate(("1822", "1822PNW", "1822MX", "1822CA")) for g in walk_1822_family(t, 4, k + 1)]
+    games = [g for key in sorted(positions) for g in positions[key][::7]] + family + walk_1846(4, 2)[::3]
+    arrays = encode_batch(games)
+    assert not arrays["hex_feat"][..., V4_WIDTHS["hex"] :].any()
+    for t, name in enumerate(SCHEMA["entity_types"]):
+        if t == 0:
+            continue
+        sel = arrays["ent_type"] == t
+        assert not arrays["ent_feat"][sel][:, V4_WIDTHS[name] :].any(), name
+    pile = SCHEMA["relation_kinds"].index("pile")
+    assert not (arrays["rel"][..., 2] == pile).any()
+
+
+def test_g1871_encodes(positions):
+    """1871 (encoder v5) at 3 and 4 players batches with 1830's: shapes, masks, pointers, determinism; its own
+    rounds and steps; seat 0 is ``rl_mover()``; the auction's piles as ``pile`` relations; the Union Bank as its
+    company's token (the shares it holds, a president's relation where it presides); the train types."""
+    games = [g for n in (3, 4) for seed in (1, 2) for g in walk_1871(n, seed=seed)]
+    assert len(games) > 100
+    mixed = games + positions[("1830", 4)][:3]
+    for dedupe in (False, True):
+        check_batch(encode_batch(mixed, dedupe_maps=dedupe), mixed)
+    arrays = encode_batch(games)
+    again = encode_batch(games)
+    for key, value in arrays.items():
+        if value is not None:
+            assert np.array_equal(value, again[key]), key
+    assert set(arrays["meta"][:, 0].tolist()) == {SCHEMA["titles"].index(T1871) + 1}
+    rounds = [SCHEMA["round_kinds"][r] for r in arrays["meta"][:, 1]]
+    steps = {SCHEMA["step_kinds"][k] for k in arrays["meta"][:, 2]}
+    assert rounds[0] == "Auction" and {"Auction", "Stock", "Operating"} <= set(rounds)
+    assert SCHEMA["step_kinds"][arrays["meta"][0, 2]] == "Auction"
+    assert {"Auction", "BuySellParShares", "Track", "BuyTrain"} <= steps, steps
+    info = spec_info(T1871)
+    names = info["entity_names"]
+    ub = names.index("company:UB")
+    kinds = SCHEMA["relation_kinds"]
+    pile, shares = kinds.index("pile"), kinds.index("shares")
+    piles = ub_shares = 0
+    for i, g in enumerate(games):
+        mover = g.rl_mover()
+        if mover is not None:
+            assert g.players[int(arrays["meta"][i, 5])].id == mover
+        rel = arrays["rel"][i][arrays["rel_mask"][i]]
+        piles += int((rel[:, 2] == pile).sum())
+        ub_shares += int(((rel[:, 0] == ub) & (rel[:, 2] == shares)).sum())
+    assert piles > 0 and ub_shares > 0, (piles, ub_shares)
+    trains = [n.split(":", 1)[1] for n in names if n.startswith("train:")]
+    assert trains == ["2H", "3H", "4H", "5H", "6H", "2+", "3+", "4+", "7", "D"]
+    companies = [n.split(":", 1)[1] for n in names if n.startswith("company:")]
+    assert companies[-7:] == ["P1", "P2", "P3", "P4", "P5", "P6", "P7"]
 
 
 def test_descriptors_address_tokens(positions):

@@ -53,6 +53,10 @@ pub struct TrainSpec {
     pub n_events: usize,
     /// An N/M train's stops visited (1846's 3/5, 4/6, 7/8: `distance` is the N it pays); 0 for a plain train.
     pub visit: u32,
+    /// 1871's H trains: `distance` counts hex edges crossed (v5).
+    pub hex_distance: bool,
+    /// 1871's + trains: towns do not count toward `distance` (v5).
+    pub towns_free: bool,
 }
 
 pub struct PhaseSpec {
@@ -75,6 +79,8 @@ pub struct RlSpec {
     pub is_g1822_family: bool,
     /// The 1846 family (`crate::g1846`; encoder v4).
     pub is_g1846: bool,
+    /// 1871 (`crate::g1871`; encoder v5).
+    pub is_g1871: bool,
 
     // -- map ---------------------------------------------------------------
     /// Hex coordinates in map order (`hex_definitions()` = `BaseGame.hexes`
@@ -203,6 +209,7 @@ impl RlSpec {
         let is_g1822_family = title.is_g1822_family();
         let family = title.g1822_family();
         let fam46 = crate::g1846::family::family_of(name);
+        let is_g1871 = name == crate::title::g1871_data::TITLE;
 
         // Entity, hex and tile orders are the descriptor vocabularies'
         // (`rl::Vocab`, docs/rl_descriptors.md §4), so a descriptor's
@@ -327,13 +334,17 @@ impl RlSpec {
             n.and_then(|n| phase_index.get(n).copied().or_else(|| phase_defs.iter().position(|p| p.on == Some(n))))
                 .map_or(PTR_NONE, |i| i as i32)
         };
+        // 1871 (v5): its unlimited D (one card in the data, as Ruby's `train_rank_count` builds it), its H trains
+        // (a name ending in H: the distance counts hex edges) and + trains (`TRAIN_DISTANCES`' towns at 99: free)
+        let unlimited_1871 = |n: &str| is_g1871 && crate::title::g1871_data::UNLIMITED_TRAINS.contains(&n);
+        let plus_1871 = |n: &str| is_g1871 && crate::title::g1871_data::TRAIN_DISTANCES.iter().any(|(t, _)| *t == n);
         let trains: Vec<TrainSpec> = train_defs
             .iter()
             .map(|&(t, name, price, distance, count, visit)| TrainSpec {
                 name,
                 distance,
                 price,
-                count,
+                count: if unlimited_1871(name) { u32::MAX } else { count },
                 multiplier: t.multiplier.max(1),
                 rusts_on: phase_of(t.rusts_on),
                 obsolete_on: phase_of(t.obsolete_on),
@@ -341,6 +352,8 @@ impl RlSpec {
                 max_discount: t.discount.iter().map(|(_, d)| *d).max().unwrap_or(0),
                 n_events: t.events.len(),
                 visit,
+                hex_distance: is_g1871 && name.ends_with('H'),
+                towns_free: plus_1871(name),
             })
             .collect();
         let phases: Vec<PhaseSpec> = phase_defs
@@ -401,7 +414,8 @@ impl RlSpec {
         let national = corps.iter().position(|c| c.corp_type == CorpType::National);
 
         // -- companies ---------------------------------------------------------
-        let company_defs = title.companies();
+        // (`rl_companies`: the vocabulary's companies, 1871's P1-P7 the setup creates included)
+        let company_defs = title.rl_companies();
         let company_index: HashMap<&'static str, usize> =
             company_defs.iter().enumerate().map(|(i, c)| (c.sym, i)).collect();
         let family_abilities = family.map(|f| (f.abilities)());
@@ -467,6 +481,34 @@ impl RlSpec {
                         }
                     }
                 }
+                // 1871 (v5): its own ability table (`COMPANY_ABILITIES`; its `CompanyDef::abilities` are empty): VR
+                // blocks N18 (`blocks_hexes_consent`), MC / VR / SB exchange for a reserved Shortline share and the Ice
+                // Boats for a market share (game.rb's own), the concessions' and RA's / RF's shares, the closes
+                if is_g1871 {
+                    if c.sym == "IB" {
+                        ab[3] = true;
+                    }
+                    let abs = crate::title::g1871_data::COMPANY_ABILITIES.iter().find(|(sym, _)| *sym == c.sym);
+                    for a in abs.map_or(&[][..], |(_, a)| *a) {
+                        let get = |k: &str| a.iter().find(|(key, _)| *key == k).map(|(_, v)| *v);
+                        match get("type").unwrap_or("") {
+                            "blocks_hexes" | "blocks_hexes_consent" => {
+                                ab[0] = true;
+                                let hexes: Vec<String> = serde_json::from_str(get("hexes").unwrap_or("[]")).unwrap_or_default();
+                                if ability_hex < 0 {
+                                    if let Some(&i) = hexes.first().and_then(|h| hex_index.get(h.as_str())) {
+                                        ability_hex = i as i32;
+                                    }
+                                }
+                            }
+                            "exchange" => ab[3] = true,
+                            "no_buy" => ab[4] = true,
+                            "shares" => ab[5] = true,
+                            "close" => ab[7] = true,
+                            _ => {}
+                        }
+                    }
+                }
                 if let Some(abs) = family_abilities.as_ref().and_then(|m| m.get(c.sym)) {
                     for a in abs {
                         match a.kind {
@@ -493,6 +535,13 @@ impl RlSpec {
                         ),
                         _ => (ENT_PRIVATE, None),
                     }
+                } else if is_g1871 {
+                    // a PEIR company P<n> carries the PEIR share of town company <n> (closing when it floats)
+                    let town = c.sym.strip_prefix('P').and_then(|n| {
+                        let n: u8 = n.parse().ok()?;
+                        crate::title::g1871_data::NUMBERS.iter().find(|(_, k)| *k == n).map(|(t, _)| t.to_string())
+                    });
+                    (ENT_PRIVATE, town)
                 } else {
                     (ENT_PRIVATE, None)
                 };
@@ -610,6 +659,7 @@ impl RlSpec {
             layout,
             is_g1822_family,
             is_g1846: fam46.is_some(),
+            is_g1871,
             hex_coords,
             hex_index,
             hex_pos,
@@ -649,7 +699,12 @@ impl RlSpec {
             loan_interest: title.loan_interest_rate() as f32,
             max_loans_major: title.max_loans(CorpType::Major) as f32,
             max_loans_minor: title.max_loans(CorpType::Minor) as f32,
-            market_pool_limit: title.market_pool_limit() as f32,
+            // (1871: MARKET_SHARE_LIMIT, which its own step machine reads; the title's shared limit is the default's)
+            market_pool_limit: if is_g1871 {
+                crate::title::g1871_data::MARKET_SHARE_LIMIT as f32
+            } else {
+                title.market_pool_limit() as f32
+            },
             e_corp0,
             e_company0,
             e_train0,
