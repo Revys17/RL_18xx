@@ -817,9 +817,10 @@ MX 7.6 -> 3.7, CA 10.5 -> 4.1.
 
 ## 10. 1846's layout (`1846-v1`) -- draft
 
-*Step 1 of making 1846 an RL title (2026-12-17, branch `claude/rl-1846`; the pipeline's `TitleSpec`,
-start files, recipes, bots and search are later steps; step 2, the token encoder, is `docs/rl_encoder.md`
-"Version 4").* 1846 moved from the rules
+*Step 1 of making 1846 an RL title (2026-12-17, branch `claude/rl-1846`; step 2, the token encoder, is
+`docs/rl_encoder.md` "Version 4"; steps 3-7 -- the pipeline's `TitleSpec`, the importer, the dataset, start files, the
+recipe and its CPU dry run -- are `docs/rl_model.md` "1846: data, starts, caps and the CPU dry run"; bots and search
+are later steps).* 1846 moved from the rules
 titles (`title::rules_titles`) into the RL registry (`title::all_titles`) with `rl_layout_kind`
 `Generator`; the site's trimmed wasm package (`site-titles`) keeps it a rules title, so the site plays
 it exactly as before. A registry layout from title data (`rl/g1846.rs::block_specs`: the 1846 family

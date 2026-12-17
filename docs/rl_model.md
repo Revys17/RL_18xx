@@ -2089,6 +2089,277 @@ which put the current 2,000 at 1.34x. The family's other caps are unchanged by t
    `higher_cert_limit`, 51 MX games) stay out; the same machinery (a `rules_mix`, flags appended to
    `schema::RULE_FLAGS`) would take them.
 
+## 1846: data, starts, caps and the CPU dry run (2026-12-17)
+
+Steps 3-7 of making 1846 an RL title (branch `claude/rl-1846-enc`; step 1, the layout `1846-v1`:
+`docs/rl_descriptors.md` §10; step 2, the token encoder version 4: `docs/rl_encoder.md` "Version 4"). The user's
+decisions: **base 1846 only** (no `first_ed` / `second_ed_co` in PG or SL data), **3-5 players**, finished games only,
+the PG mix by the finished human games' shares (with `title_recipe.sh`'s 10% floor), the cross-player policy
+`RESTRICTED` as every title, and the issue timing: **self-play plays the engine's default, the printed rule 6.2** (issue
+/ redeem only as step A), while the human games, played on 18xx.games under Ruby's timing (any time before Dividend),
+are **replayed with the engine's optional rule `issue_until_dividends`** (the encoder's global flag
+`rule_issue_until_dividends`, and `issue_window_open`, tell the network which timing a position is under). Who acts is
+`BaseGame.rl_mover()` (the receivership rule: the first non-bankrupt player in the current order decides a receivership
+corporation's moves).
+
+Code: `titles.py` (1846's `TitleSpec`: 3-5 players, `first_player_id` 1, no `optional_rules`, the new **`import_rules`**
+= `("issue_until_dividends",)` -- engine rules every imported human game is replayed under and self-play never plays --,
+finished-only, the start-file templates `human_games/{start,midgame}_positions_1846_{n}p.jsonl`),
+`generic_import_1846.py` (the importer; step 1's index matching moved there from `scripts/g1846_completeness.py`, which
+imports it and gained `--ruby-timing`), `generic_data.py` (registered), `generic_play.py` (`GeneratorTitlePlay` over
+`g1846_legal_moves_json`, the replay loader, and the draft-aware opening: `OPENS_WITH_DRAFT`, `opening_rounds`,
+`opening_ends_after_sr1`), `scripts/bench_generic_model_fit.py` (1846 walks),
+`scripts/launch/2026-11/bridge/title_1846.sh`. Tests: `tests/agent/alphazero/test_generic_1846.py` (29 tests),
+`tests/test_rl_g1846_index.py` (+1), `tests/test_rl_titles.py` (1846 left `RULES_ONLY_TITLES`); cargo
+`rl::g1846::tests::shared_company_abilities_stay_empty_for_1846` (test only: 1846's `CompanyDef::abilities` -- hence
+`crate::abilities`' maps, built over `all_titles()` -- stay empty while 1846 is in the native RL registry but not in the
+site's wasm one; `docs/SITE_ENGINE_RS_1846.md` §10). Scratch area: `<g1846>` =
+`/tmp/claude-1000/-home-revys-workspace/8bf70ebd-5a9a-5035-ba90-5a6e5b5292a1/scratchpad/g1846` (runs, evals, dry runs,
+logs, the driver scripts in `scripts/`).
+
+### The importer (`generic_import_1846.Importer1846`)
+
+* **Input**: the 2026-10 scrape's raw exports (`human_games/scrape_2026_10/1846`, 4,180 files, all `finished`), replayed
+  as the corpus audits replay them (`tests/title_replay_harness`: Ruby's filtered actions, recorded auto-actions
+  processed right after their parent, seats renumbered 1..N, the engine seed of `settings.seed`), under the game's rules
+  plus the import rule. The record's `optional_rules` are the replay's (`["issue_until_dividends"]`), its `rules` the
+  game's own combination (`base`), `import_rules` the added ones.
+* **Scope**: finished or archived games at 3-5 players under the base rules; dropped and counted: `optional_rules`
+  (`first_ed` 81, `second_ed_co` 136), `no_actions`, `players_<n>`, `status_<s>`, `title`; then, finished games only,
+  `unfinished_record_ends` (manually ended games) and `unfinished_replay_rejected`. `--allow-optional-rules` converts
+  the `first_ed` / `second_ed_co` games too (a measurement).
+* **Labels**: every decision (auto-actions and actions after the end are not decisions) is matched among the **rules'**
+  indexed moves (`index_matches`: type, entity, the outcome's parameters, trains by type, a variant-less record as the
+  train's own variant, prices by range; `run_routes` to the RunRoutes index by type and entity); exactly one hit is the
+  label, the stored legal list is the title policy's (`RESTRICTED`), and a human move outside it is skipped as `policy`.
+  `RESTRICTED` removes only `buy_train` / `buy_company` moves, so other types are matched on the policy's own list (one
+  generator run per decision; the same labels as matching on the rules' list, tested). Misses: `replay_only:out_of_turn`
+  (the rules offer the human's entity nothing), else `unmatched`; several hits `ambiguous` (never guessed).
+* **Prices**: `BuyCompany` (`company_purchase`) and `BuyTrain.corp` (`train_transfer`), $1 steps; the draft's price is
+  the state's (its block has no price).
+
+**Match rates** (the whole conversion): 1,311,393 decisions in the kept games: **1,311,300 labelled with exactly one
+index (99.993%)**, **0 ambiguous, 0 unmatched**, 86 rules-only (`policy`: 58 `buy_company` -- a corporation buying
+another player's private --, 28 `buy_train` from another player's corporation; step 1 had found 21 in 600 games), 7
+`replay_only:out_of_turn` (a pass by a corporation that is not operating, in another corporation's BuyTrain step: Ruby
+accepts it); 69,022 recorded auto-actions applied as non-decisions. Under the default issue timing the same records
+leave every issue or redemption after the corporation's lay, station or run unmatched (step 1's generator level: 3,338
+in 600 games; on the 5-player test fixture 5 of 504 decisions, all issues): the import rule is what labels them. Per
+game the importer's counts equal `scripts/g1846_completeness.py --index --ruby-timing`'s
+(`test_counts_equal_index_completeness`).
+
+### The dataset (`human_games/generic_1846_finished_v1`)
+
+```bash
+CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 nice -n 10 uv run python main.py convert-generic --title 1846 \
+    --data-dir human_games/scrape_2026_10/1846 --output human_games/generic_1846_finished_v1 --workers 12
+```
+
+12.5 min with 12 workers at machine load ~45 (~5 ms of CPU per action: the generator, the match and the encoder's meta).
+Layout `1846-v1` (`a8c43a968b2bfa9e`), encoder version 4 at conversion, git 78e19ce.
+
+| | games (train / val) | positions (train / val) | 3p | 4p | 5p |
+|---|---|---|---|---|---|
+| kept | 3,361 (3,207 / 154) | 1,311,300 (1,250,688 / 60,612) | 430 (142,183) | 2,203 (848,106) | 728 (321,011) |
+
+Dropped (4,180 files): `unfinished_record_ends` 520 (3p 59, 4p 346, 5p 115), `optional_rules` 217, `no_actions` 81,
+`unfinished_replay_rejected` 1. Forced positions kept (one legal row): 180,383 (13.8%). Price targets: 30,215, none
+outside its range. Matched positions by family: Pass 327,217; LayTile 235,698; RunRoutes 169,181; Dividend 155,653;
+BuyShares 152,771; BuyTrain.depot 67,672; PlaceToken 44,782; Draft 40,430; IssueShares 28,712; BuyCompany 26,112;
+SellShares 19,667; Par 19,149; RedeemShares 13,143; Assign 6,773; BuyTrain.corp 4,142; Bankrupt 95; DiscardTrain 60;
+BuyTrain.pool 43.
+
+**Legal lists**: mean 19.5 rows, median 6, p90 57, p99 140, max 234 (LayTile positions mean 56.7, p99 163, max 229):
+shorter than 1867's (mean 19.4, max 336) at the top end and far shorter than the 1822 family's. **Human decisions per
+game** (several legal rows or an open price; median / p90 / p99 / max): 3p 290 / 348 / 397 / 441, 4p 328 / 382 / 426 /
+483, 5p 370 / 428 / 492 / 546 -- a third of the 1822 family's and below 1867's.
+
+### Where a game starts: the opening is the draft and the first Stock Round
+
+1846 opens with its blind draft (round type `Draft`; the encoder hides the other players' picks), then its first Stock
+Round. The family's start kinds carry over (`generic_play.opening_rounds("1846")` = {Draft, Stock}):
+
+| start | 1846 |
+|---|---|
+| `auction` | the fresh game: the draft played by the policy, the deck (and the removals) shuffled by a drawn seed |
+| `human:<id>` | **the end of SR1** -- OR1's first position -- with the humans' draft and SR1 (`"start": "sr1_end"`) |
+| `random` | the draft and SR1 played by uniformly random generator moves (9-75 actions at 3-5 players) |
+| `midgame:<id>:sr<k>` | the start of Stock Round k = 2..6 (`stock_round_cuts`: SR1 begins where the draft ends) |
+
+`opening_done` is past the draft and SR1; the 1822 family's all-pass redraw never applies (1846 has no such ending). The
+start lines carry no rules: the recorded late issues of a cut's prefix replay under the default rules too (the engine
+records an issue after step A as Ruby took it), and the states are the same as under the import rule
+(`test_mid_game_cuts_replay_under_the_default_rules`), so the PG games continue under the printed timing.
+
+```bash
+CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 nice -n 10 uv run python scripts/build_generic_start_positions.py --title 1846 \
+    --source human_games/scrape_2026_10/1846 --out-dir human_games --jobs 4 --strip-meta      # 2.4 min
+```
+
+| players | SR1-end starts | mid-game games | cuts SR2 / SR3 / SR4 / SR5 / SR6 | files (start / mid-game) |
+|---|---|---|---|---|
+| 3 | 468 | 460 | 460 / 455 / 452 / 441 / 399 | 0.8 / 18.6 MB |
+| 4 | 2,342 | 2,321 | 2,321 / 2,280 / 2,258 / 2,231 / 1,119 | 5.6 / 110 MB |
+| 5 | 779 | 773 | 773 / 763 / 754 / 734 / 242 | 2.4 / 42.6 MB |
+
+Excluded: `no_stock_round` 267 (records that stop in the draft), `optional_rules` 217, `no_actions` 81, `no_sr1_end` 25
+(stop in SR1), `replay_failed` 1. Half the 4- and 5-player games end before SR6 (1846's games are short). **Every line
+replays** through the PG workers' own path (`load_start_file` / `load_midgame_file`, `new_title_game`, `apply_actions`):
+all 3,589 SR1-end starts to an unfinished OR1 and all 15,682 cuts to an unfinished Stock Round k
+(`<g1846>/scripts/check_starts.py`), so `skipped_starts` stays 0 (it did in every PG run below).
+
+### Model fit
+
+`scripts/bench_generic_model_fit.py --titles 1846 1830 1867 1822PNW --modes value real --batch 32 --threads 2` (the
+default-size model, CPU, the same run): **1846 has 76 hexes and 44 entities** -- an 1830-sized position:
+
+| title | H | E | train ms / pos (value; real legal rows) | infer ms / pos | saved MB / pos |
+|---|---|---|---|---|---|
+| 1846 | 76 | 44 | 16.2; 17.1 (137 rows) | 5.4; 5.5 | 11.5; 11.6 |
+| 1830 | 93 | 33 | 17.1; 17.4 (109 rows) | 5.8; 5.7 | 12.4; 12.5 |
+| 1867 | 94 | 54 | 21.2; 20.9 (84 rows) | 6.7; 6.8 | 14.7; 14.7 |
+| 1822PNW | 163 | 102 | 44.6 | 14.2 | 29.2 |
+
+So 1846 takes 1867's microbatch and server batch (1,024 each). One loader process replays and encodes ~3.1k 1846
+positions/s (measured at load ~50); the GPU needs ~1.4k/s.
+
+### CPU smoke and the dry run (2026-12-17, `CUDA_VISIBLE_DEVICES=`, `nice -n 10`, machine load 40-57 beside a GPU PG run)
+
+**Supervised smoke** (`pretrain-generic --model-preset small`, 157,054 parameters, batch 64, 3 loader workers, 4
+threads, shuffle buffer 8,192, validation on the first 20 validation games, value refit 400 steps;
+`<g1846>/runs/sl_s1500`, `sl_s8000`):
+
+| run | steps (positions, epochs) | wall | val top-1 / top-5 (chance) | policy CE | win CE (equal odds) / winner | final eval, all 154 val games |
+|---|---|---|---|---|---|---|
+| s1500 | 1,500 (96k, 0.08) | 3.4 min | 0.609 / 0.880 (0.278) | 1.264 | 0.949 (1.399) / 0.550 | top-1 0.609, win CE 0.973 (1.409) |
+| s8000 | 8,000 (512k, 0.41) | 11.2 min | 0.649 / 0.908 (0.278) | 1.128 | 0.841 (1.399) / 0.594 | top-1 0.645, win CE 0.927 (1.409) |
+
+s8000's top-1 by count 3p 0.632, 4p 0.655, 5p 0.633; per family on validation (`generic_sl_report.py`), top-1 vs chance:
+Pass 0.900 vs 0.363 (1,898), LayTile 0.273 vs 0.039 (1,351), RunRoutes 1.000 vs 0.770, BuyShares 0.659 vs 0.064,
+Dividend 0.761 vs 0.285, BuyTrain.depot 0.783 vs 0.339, PlaceToken 0.303 vs 0.105, **Draft 0.381 vs 0.238** (236),
+IssueShares 0.175 vs 0.135, BuyCompany 0.278 vs 0.226, Par 0.080 vs 0.030, RedeemShares 0.182 vs 0.090, Assign 0.628 vs
+0.159; below chance: SellShares 0.018 vs 0.110 (112) and BuyTrain.corp 0.042 vs 0.224 (24) -- rare families, as the
+family smokes' AcquireCompany / PlaceToken. The value head learns (win CE 0.84-0.93 against 1.40).
+
+**Policy-only self-play** (`scripts/eval_generic.py --title 1846 --match S@T S@T --a-seats 1 --auction-start
+--max-decisions 8000 --auction-stall-decisions 0`, S = s8000, every game from the fresh game -- the draft played by the
+model --, in-process CPU inference, 8 workers x 4 games, every game saved; `<g1846>/evals/big_t<T>_<n>p`):
+
+| T | players | games | wall | decisions: median / p90 / p99 / max | terminations | end reasons | A alone (fair) |
+|---|---|---|---|---|---|---|---|
+| 0.5 | 3 | 96 | 36 s | 324 / 396 / 435 / 437 | finished 96 | bank 96 | 0.302 +- 0.047 (0.33) |
+| 0.5 | 4 | 96 | 40 s | 358 / 404 / 450 / 475 | finished 96 | bank 96 | 0.219 +- 0.042 (0.25) |
+| 0.5 | 5 | 100 | 57 s | 426 / 488 / 549 / 550 | finished 100 | bank (96 saved) | 0.260 +- 0.044 (0.20) |
+| 1.0 | 3 | 96 | 39 s | 413 / 518 / 598 / 624 | finished 96 | bank 84, bankrupt 12 | 0.365 +- 0.049 (0.33) |
+| 1.0 | 4 | 96 | 43 s | 506 / 622 / 759 / 765 | finished 96 | bank 95, bankrupt 1 | 0.250 +- 0.044 (0.25) |
+| 1.0 | 5 | 100 | 62 s | 704 / 871 / 1,037 / 1,052 | finished 100 | bank (96 saved) | 0.190 +- 0.039 (0.20) |
+
+At T 0.5 the model's games are as long as the humans' (maxima 437 / 475 / 550 vs 441 / 483 / 546); no game stalled, none
+hit a dead end, every one ended by the bank (or a bankruptcy at T 1.0). Scores sit at the fair share within noise.
+
+**Generator and worker CPU on self-play positions** (`<g1846>/scripts/gen_cost.py`: the T 0.5 games above replayed,
+thread CPU, load ~50, so high):
+
+| players | positions (decisions) | generator per position: mean / p50 / p90 / p99 / max ms | worker CPU per decision | where |
+|---|---|---|---|---|
+| 3 | 37,545 (31,375) | 3.61 / 0.75 / 9.8 / 42 / 99 | **4.5 ms** | Operating 90% (4.4 ms each), Stock 9% (1.5), Draft 0.3 ms |
+| 4 | 41,316 (34,256) | 3.79 / 0.81 / 11.4 / 38 / 137 | **4.8 ms** | Operating 89% (4.7 ms), Stock 10% (1.7) |
+| 5 | 49,498 (40,703) | 4.20 / 0.88 / 12.8 / 42 / 147 | **5.3 ms** | Operating 88% (5.2 ms), Stock 11% (1.9) |
+
+(Worker CPU = the legal list at every position, forced ones included, + the encoding and the move at decisions; the
+encoding is ~0.07 ms, the move ~0.08 ms.) Against the other titles' ~0.03 (1830), ~1.4 (1867), 5.7-10.2 ms (the 1822
+family, after its generator speed-ups): 1846 is ~3.5x 1867 per decision but its games are short.
+
+**Policy-gradient smoke** (`policy-gradient-generic --title 1846`, the s8000 model as policy, critic and the A1 league
+-- SL at T 1.0 and 0.5, each pinned at 12.5% --, the recipe's mix, caps, starts (auction 0.5 / mid-game 0.3 / random
+0.2) and prioritized starts, 8 workers x 4 games, 16 rows per seat, 1,200 rows per update, CPU servers with 2 threads; 3
+updates, then a **resume** to update 4; `<g1846>/pg/smoke1`): 180 games, all finished; starts auction 78 / human 60 /
+mid-game 29 / random 13; **decisions per game 309-380 per update (mean ~350)**, by count 263-344 (3p), 278-393 (4p),
+379-524 (5p), longest 609 / 618 / 639 (the SL@1.0 seats lengthen games); `skipped_starts` 0; approx_kl <= 4.5e-4, the
+mean absolute log ratio <= 0.0053, KL to the anchor <= 2e-4, critic CE 0.79-0.90; 4.5-7.5k games/h (409-788 decisions/s)
+with the workers waiting on the CPU servers ~85% of the time. The resume continued from snapshot 3.
+
+**The recipe's DRY run** (`DRY=1 DRY_ROOT=<g1846>/dry_final HG=<main checkout>/human_games bash
+scripts/launch/2026-11/bridge/title_1846.sh pretrain`, then `critic`, `pg`, `RESUME_MAX_UPDATES=3 ... pg`, `evals`: the
+same commands with a tiny model -- the small preset for 60 / 30 steps on the first 30 training games --, CPU servers, 3
+workers x 2 games, 200 rows per update; the real dataset, start files, mix and caps): every step ran: `pretrain` (60
+steps; validation top-1 0.530 vs chance 0.273, `family_report.txt` written), `critic` (30 steps, refit), `pg` updates
+1-2 (28 games), the resume from `state.json` to update 3 (16 games; all 44 PG games finished, starts auction 22 / human
+11 / mid-game 7 / random 4, `skipped_starts` 0, approx_kl <= 1.3e-4, the mean absolute log ratio <= 0.0011, the league =
+the SL at T 1.0 and 0.5 + own snapshots, 26 games saved), and one `evals` round of update 3 (8 matches, 36 games, all
+finished: the panel's four, 3p 1v2 / 4p 2v2 / 5p 1v4 vs the SL, the 2v2 chain vs u2; the panel's u1 / u2 frozen into
+`panels/`, `panel_status.txt` written). Wall (load 50-57): pretrain 221 s (with the report), critic 34 s, pg 195 s,
+resume 111 s, evals 282 s. The 60-step model's games ran to 816 decisions, under the caps. `ECHO=1` prints the real
+commands; the PG command, parsed by `main.py`'s parser and run through `generic_pg.check_config` (title, counts, start
+files of every count, rules, reward, cadences, the policy / critic / league checkpoints; the dry run's checkpoints
+standing in), passes.
+
+### Decision caps
+
+| players | human max | self-play T 0.5 max (x1.5) | PG smoke max | T 1.0 max | cap |
+|---|---|---|---|---|---|
+| 3 | 441 | 437 (656) | 609 | 624 | **800** |
+| 4 | 483 | 475 (713) | 618 | 765 | **900** |
+| 5 | 546 | 550 (825) | 639 | 1,052 | **1,100** |
+
+Each cap is at least 1.5x the longest T 0.5 self-play game, 1.6x the human maximum, 1.2x the longest PG smoke game, and
+above the longest all-T 1.0 game (the league holds the SL at T 1.0). A cap that fires on more than a few games per
+update means a degenerate policy, not a short cap. No auction stall exists (no Auction round: `--auction-stall-decisions
+0`), and no all-pass ending.
+
+### The recipe (`scripts/launch/2026-11/bridge/title_1846.sh`, NOT LAUNCHED)
+
+`title_recipe.sh`'s steps with: `DATA_NAME=generic_1846_finished_v1`, `PLAYER_MIX=3:12.8,4:65.5,5:21.7` (430 / 2,203 /
+728 finished games; every count above the 10% floor, so the PG mix is the human mix), `CAPS=3:800,4:900,5:1100`,
+`MICROBATCH=1024`, `INFER_BATCH=1024` (an 1830-sized position: as 1867), `GAMES_PER_TASK=64` (as 1867: short games at ~5
+ms of worker CPU a decision; 32 workers x 64 games in flight fill the two learner replicas' batches of 1,024; a task is
+~2 min of worker CPU), `TITLE_MAX_UPDATES=1000` (backstop), `EVAL_EVERY=100`, `PANEL_UPDATES="100 250"` (the 1822
+family's cadence), `TAG=20261217` (`model_checkpoints_generic/bridge_1846_sl_20261217`, `..._critic1ep_20261217`,
+`model_checkpoints_generic_pg/gpg1846_20261217`). Everything else is the shared recipe (gen6 + arm A4: the SL at T 1.0
+and 0.5 in the league, prioritized starts). The header names every departure.
+
+```bash
+bash scripts/launch/2026-11/bridge/title_1846.sh pretrain critic      # ~2.7 + ~0.4 GPU h
+nohup bash scripts/launch/2026-11/bridge/title_1846.sh pg > logs/gpg1846.log 2>&1 &         # resumes when re-run
+nohup bash scripts/launch/2026-11/bridge/title_1846.sh evalloop > logs/gpg1846_evals.log 2>&1 &
+```
+
+### GPU estimates (not measured: the GPU is busy)
+
+The "GPU run queue" method: SL at 1830's 0.735 ms per position-pass scaled by the CPU training cost (1846 16.2 vs 1830
+17.1 ms in the same run: x0.95 -> 0.70 ms); PG inference at 0.096 ms per position x the inference ratio (5.4 / 5.8 ->
+0.089 ms); the update at 65,536 rows x 0.72 x 0.70 ms. Games per update = 65,536 / (32 x 1.79 mean learner seats at this
+mix) = ~1,140; decisions per game ~350 (the PG smoke, mixed starts) -> ~400k decisions per update.
+
+| | 1846 | for scale: 1867 / 1822 / 1822PNW ("GPU run queue") |
+|---|---|---|
+| SL, 10 epochs (1.25M train positions) | **~2.7 h** (2.4 h of passes + validation and the refit) | 1.4 / 4.2 / 2.3 h |
+| critic, 1 epoch + refit | **~0.4 h** | |
+| PG GPU s per update (inference + update) | 36 + 33 = **~69 s** | 115 / 460 / 318 s |
+| PG worker CPU s per update | 400k x 4.9 ms = **~1,960 s** (at load ~50; ~1,200 s on a free machine at ~3 ms) | 906 / 10,745 / 10,532 s |
+| 100 updates, whole machine (~28 core-equivalents) | **~2 h** (workers ~70 s / update: GPU and CPU about balanced; GPU-bound on a free machine) | 3.2 / 12.8 / 10.4 h |
+| 100 updates, pinned cores 24-31,56-63 (~9) | **~6 h (CPU-bound)** | 3.2 / 33 / 32 h |
+| games/h, whole machine | ~59k | ~37k / ~9k / ~12k |
+
+So 1846's PG is cheap: about 1867's GPU cost per update or less, with a worker load 2x 1867's per update (a generator
+3.5x dearer per decision, games 0.6x as long). On the pinned cores it is CPU-bound: give it the machine (`CPUS=0-63
+WORKERS=48`) when the GPU is ours. Read the real rates off the first updates (`games_per_hour_run`, `worker_seconds`)
+and rescale. A first pass to u300 is ~6 GPU h with the machine's CPUs (~18 h pinned); to the 1,000 backstop ~20 h (~60
+h).
+
+### Open points
+
+* **Search and bots**: the Rust tree's `TreeMoves::Generator` does not know 1846's move type (a searched 1846 root errs
+  until its branch is added), and searching the blind draft needs determinization (the encoder hides the other picks; a
+  tree clones the true state). The advisor / bots (`titled.py`) do not serve 1846 yet; policy-only play (evals, PG)
+  works.
+* **Generator speed**: 88-90% of 1846's generator time is in operating rounds (4.4-5.2 ms a position, p99 ~40 ms, max
+  ~150 ms; mostly track); a speed-up there would make the pinned-core PG GPU-bound.
+* **The issue timing in the data**: the SL learns Ruby-timed issues with the rule flag on; self-play's positions carry
+  it off. Whether the network transfers the human issue habits to the printed timing is for the first SL / PG runs to
+  show (the family report has IssueShares / RedeemShares; 28,712 / 13,143 human positions).
+* **Thin counts**: 3 players has 430 games (142k positions) -- more than any 1822-family count.
+
 ## GPU run queue (2026-11-14: recipes for 1867 and the 1822 family, NOT LAUNCHED)
 
 Ready-to-run GPU recipes for every new title, each dry-run on the CPU (below), and the order to run them in when the
@@ -2096,7 +2367,7 @@ GPU frees up. Scripts in `scripts/launch/2026-11/bridge/`:
 
 | script | what |
 |---|---|
-| `title_1867.sh`, `title_1822.sh` (the 1822+ rules mix), `title_1822PNW.sh`, `title_1822MX.sh`, `title_1822CA.sh` | the per-title settings (the header names every departure from gen6), then the shared steps |
+| `title_1867.sh`, `title_1822.sh` (the 1822+ rules mix), `title_1822PNW.sh`, `title_1822MX.sh`, `title_1822CA.sh`, `title_1846.sh` (2026-12-17: "1846: data, starts, caps and the CPU dry run") | the per-title settings (the header names every departure from gen6), then the shared steps |
 | `title_recipe.sh` | the shared steps, sourced: `pretrain`, `critic` (the same recipe for 1 epoch, value heads refit: the PG critic's start, `VALUE`; since 2026-11-18, `docs/training_runs_2026_11.md` "The generic 1830 check"), `pg`, `evals`, `evalloop` (no step = `pretrain critic pg`) |
 | `panel_status.py` | panel means per eval round and the plateau rule (printed, never acted on) |
 | `search_value_gen6.sh` | the pending gen6 search-value check (legacy engine and models, `scripts/eval_head_to_head.py`) |
@@ -2110,6 +2381,8 @@ nohup bash scripts/launch/2026-11/bridge/title_1867.sh evalloop > logs/gpg1867_e
 # PG runs land in model_checkpoints_generic_pg/gpg<title>_20261114/ (STOP file to stop, as the legacy runs)
 DRY=1 DRY_ROOT=<scratch> HG=<main checkout>/human_games bash scripts/launch/2026-11/bridge/title_1867.sh pretrain pg evals
 ECHO=1 SL_OUT=<scratch>/sl OUT_DIR=<scratch>/pg bash scripts/launch/2026-11/bridge/title_1867.sh pretrain pg  # print the commands
+# 1846 (2026-12-17; TAG defaults to 20261217 there): SL ~2.7 h + critic ~0.4 h, PG ~2 h per 100 updates with the machine
+bash scripts/launch/2026-11/bridge/title_1846.sh pretrain critic && nohup bash scripts/launch/2026-11/bridge/title_1846.sh pg > logs/gpg1846.log 2>&1 &
 ```
 
 The real (non-dry) commands of every title were also printed with `ECHO=1`, parsed by `main.py`'s own parser and run
@@ -2187,6 +2460,7 @@ too). The resulting PG mixes are in the table; the evals' per-count matches are 
 | 1822PNW | `generic_1822PNW_v1` (413,741 / 23,293) | 3:36,4:49,5:15 (150 / 204 / 63 of 417) | as is | base | 1,800 (family proposal) | 512 / 512 / 32 |
 | 1822MX | `generic_1822MX_v1` (214,582 / 10,937) | 3:34,4:50,5:16 (78 / 114 / 37 of 229) | as is | base | **1,650** (re-measured, below) | 512 / 512 / 32 |
 | 1822CA | `generic_1822CA_v1` (145,928 / 12,896) | 3:21,4:55,5:19,6:5 (26 / 68 / 23 / 7 of 124) | **3:19.9,4:52.1,5:18,6:10** | base | 3,000 (family proposal) | 256 / 512 / 24 |
+| 1846 (2026-12-17) | `generic_1846_finished_v1` (1,250,688 / 60,612) | 3:12.8,4:65.5,5:21.7 (430 / 2,203 / 728 of 3,361) | as is | base (human data with `issue_until_dividends`) | 3:800,4:900,5:1100 | 1024 / 1024 / 64 |
 
 Max updates (a backstop; the plateau rule decides): 1867 3,000, the family 1,000 each. Every line of every start file
 replays on the current engine (checked 2026-11-14: each SR1 / SR1-end start to its end and each mid-game game to its
@@ -2287,7 +2561,9 @@ Total to the end of step 6's first pass: **~205 GPU hours (~8.5 days) with the m
 pinned cores**; the four family runs to ~600 updates each instead: ~305 GPU h for step 6 (~360 in all). The SL runs
 are cheap and independent: they can also go back to back right after step 1 (steps 3 + 5, ~11 h), so every title's
 family report is in before PG time is spent. The generic 1830 PG (`pg_generic_1830.sh`, ~2.4 h per 100 updates) is not
-in this queue: it waits for step 1's verdict and the user's call.
+in this queue: it waits for step 1's verdict and the user's call. **1846** (2026-12-17, `title_1846.sh`; "1846: data,
+starts, caps and the CPU dry run"): SL ~2.7 h + critic ~0.4 h, then PG at ~2 GPU h per 100 updates with the machine's
+CPUs (~6 h on the pinned cores: CPU-bound) -- a first pass to u300 ~6 h (~18 h pinned).
 
 ### Decisions for the user
 
