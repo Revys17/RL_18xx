@@ -6,7 +6,7 @@ positions of each registered title, so the 1822 family (1822CA: 279 hexes, 138 e
 Modes:
 
 * ``value``: the value path alone (``value_only=True``): map encoder, entities, fusion, trunk, value heads;
-* ``real``: the full forward with the position's real legal actions (titles with an RL layout: 1830, 1867);
+* ``real``: the full forward with the position's real legal actions (1830, 1867, 1846);
 * ``lays``: the full forward with a stub legal list of ``--lays`` tile lays per position -- every legal
   rotation-free (hex, tile, rotation) triple of random hexes, as a lay-heavy position's list would hold --
   plus a pass (no RL layout is needed: the rows are well-formed descriptors, not legal moves). It measures
@@ -75,6 +75,11 @@ def walk_positions(title: str, players: int, count: int, seed: int) -> list:
                 from scripts.g1867_fuzz import pick
 
                 moves = json.loads(g.g1867_legal_moves_json(None))
+            elif title == "1846":
+                from scripts.g1846_fuzz import pick as pick46
+
+                moves = json.loads(g.g1846_legal_moves_json(None))
+                pick = lambda ms, r: pick46(ms, r, "busy")  # noqa: E731
             else:
                 from scripts.g1822_fuzz import pick
 
@@ -235,7 +240,7 @@ def main() -> None:
         return
     for title in args.titles:
         for mode in args.modes:
-            if mode == "real" and title not in ("1830", "1867"):
+            if mode == "real" and title not in ("1830", "1867", "1846"):
                 continue
             cmd = [sys.executable, __file__, "--child", title, mode] + [
                 a for k, v in vars(args).items() if k not in ("child", "titles", "modes", "out", "dedupe", "checkpoint")
