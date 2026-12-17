@@ -343,12 +343,13 @@ const PINNED_1871_FULL: &[(u32, u64, usize, bool, u64)] = &[
     (4, 2877, 1, false, 0x5a12013e31114c76), // 531 moves, finished (bankrupt)
     (4, 2878, 1, true, 0xfec5651797684972),  // 639 moves, finished (bankrupt)
 ];
-/// The same for CASES_1871_LONG.
+/// The same for CASES_1871_LONG. (4, 3879) re-pinned, intended, when the treasury's sale took its buyable shares only
+/// (`g1871_treasury_bundles`: was 0x8434586fb7331ba0, the same 854 moves and end).
 const PINNED_1871_LONG: &[(u32, u64, usize, bool, u64)] = &[
     (3, 3874, 1, false, 0xcf8e3624ae9b8016), // 865 moves, finished (final_phase)
     (3, 3930, 1, true, 0xe239d3d448f79afa),  // 1347 moves, finished (final_phase)
     (4, 3873, 0, true, 0x39df962b3412b740),  // 655 moves, finished (bankrupt)
-    (4, 3879, 1, true, 0x8434586fb7331ba0),  // 854 moves, finished (bankrupt)
+    (4, 3879, 1, true, 0x652e0ce4ebe9fdee),  // 854 moves, finished (bankrupt)
 ];
 
 #[test]
