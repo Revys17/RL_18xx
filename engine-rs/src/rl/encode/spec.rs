@@ -51,6 +51,8 @@ pub struct TrainSpec {
     pub available_on: i32,
     pub max_discount: i32,
     pub n_events: usize,
+    /// An N/M train's stops visited (1846's 3/5, 4/6, 7/8: `distance` is the N it pays); 0 for a plain train.
+    pub visit: u32,
 }
 
 pub struct PhaseSpec {
@@ -71,6 +73,8 @@ pub struct RlSpec {
     pub title_id: i32,
     pub layout: HexLayout,
     pub is_g1822_family: bool,
+    /// The 1846 family (`crate::g1846`; encoder v4).
+    pub is_g1846: bool,
 
     // -- map ---------------------------------------------------------------
     /// Hex coordinates in map order (`hex_definitions()` = `BaseGame.hexes`
@@ -198,6 +202,7 @@ impl RlSpec {
         let layout = title.hex_layout();
         let is_g1822_family = title.is_g1822_family();
         let family = title.g1822_family();
+        let fam46 = crate::g1846::family::family_of(name);
 
         // Entity, hex and tile orders are the descriptor vocabularies'
         // (`rl::Vocab`, docs/rl_descriptors.md §4), so a descriptor's
@@ -272,38 +277,70 @@ impl RlSpec {
                         }
                     }
                 }
+                // 1846's east-west bonus (v4): the `E` group's offboards and the `W` hexes (St. Louis, Chicago
+                // Connections), whose icons a route joining the two is paid (`g1846::route`'s StopFacts)
+                if let Some(f) = fam46 {
+                    if let Some((_, dsl, _)) = f.hex_dsl_all.iter().find(|(h, _, _)| h == c) {
+                        let parts = dsl.split(';').map(str::trim);
+                        for part in parts {
+                            if part == "label=W" {
+                                m |= MARK_PORT_WEST;
+                            }
+                            let groups = part.split(',').find_map(|kv| kv.trim().strip_prefix("groups:"));
+                            if groups.map_or(false, |g| g.split('|').any(|x| x.trim() == "E")) {
+                                m |= MARK_PORT_EAST;
+                            }
+                        }
+                    }
+                }
                 m
             })
             .collect();
 
         // -- phases and trains -------------------------------------------------
         let phase_defs = title.phases();
-        let mut train_defs = title.trains();
-        // one type per name, first definition kept (the vocabulary's rule)
-        let mut seen_names: Vec<&'static str> = Vec::new();
-        train_defs.retain(|t| {
-            let new = !seen_names.contains(&t.name);
-            seen_names.push(t.name);
-            new
-        });
+        let all_train_defs = title.trains();
+        // The vocabulary's train types (`GameTitle::rl_train_types`: the `trains()` names, first definition kept;
+        // 1846's N/M variants after their train, v4): (definition, name, price, distance, count, visit) -- a
+        // variant's from its train's definition with the variant's name, price and distance and no cards of its own
+        // (Ruby's `Train#variant=` merges the variant into its train's options).
+        let train_defs: Vec<(&crate::title::TrainDef, &'static str, i32, u32, u32, u32)> = title
+            .rl_train_types()
+            .into_iter()
+            .map(|name| {
+                if let Some(t) = all_train_defs.iter().find(|t| t.name == name) {
+                    return (t, name, t.price, t.distance, t.count, 0);
+                }
+                let (base, _, price, pay, reach) = fam46
+                    .and_then(|f| f.train_variants.iter().find(|(_, v, _, _, _)| *v == name))
+                    .unwrap_or_else(|| panic!("{name}: train type without a definition"));
+                let t = all_train_defs.iter().find(|t| t.name == *base).expect("1846 variant's train");
+                (t, name, *price, *pay, 0, *reach)
+            })
+            .collect();
         let phase_index: HashMap<&'static str, usize> =
             phase_defs.iter().enumerate().map(|(i, p)| (p.name, i)).collect();
         let train_index: HashMap<&'static str, usize> =
-            train_defs.iter().enumerate().map(|(i, t)| (t.name, i)).collect();
-        let phase_of = |n: Option<&str>| n.and_then(|n| phase_index.get(n)).map_or(PTR_NONE, |&i| i as i32);
+            train_defs.iter().enumerate().map(|(i, t)| (t.1, i)).collect();
+        // a trigger names a phase, or (1846, whose phases are I-IV) the train whose purchase starts one
+        let phase_of = |n: Option<&str>| {
+            n.and_then(|n| phase_index.get(n).copied().or_else(|| phase_defs.iter().position(|p| p.on == Some(n))))
+                .map_or(PTR_NONE, |i| i as i32)
+        };
         let trains: Vec<TrainSpec> = train_defs
             .iter()
-            .map(|t| TrainSpec {
-                name: t.name,
-                distance: t.distance,
-                price: t.price,
-                count: t.count,
+            .map(|&(t, name, price, distance, count, visit)| TrainSpec {
+                name,
+                distance,
+                price,
+                count,
                 multiplier: t.multiplier.max(1),
                 rusts_on: phase_of(t.rusts_on),
                 obsolete_on: phase_of(t.obsolete_on),
                 available_on: phase_of(t.available_on),
                 max_discount: t.discount.iter().map(|(_, d)| *d).max().unwrap_or(0),
                 n_events: t.events.len(),
+                visit,
             })
             .collect();
         let phases: Vec<PhaseSpec> = phase_defs
@@ -408,6 +445,26 @@ impl RlSpec {
                             }
                         }
                         AbilityDef::Close { .. } => ab[7] = true,
+                    }
+                }
+                // 1846 (v4): the family's ability table (its `CompanyDef::abilities` are empty)
+                if let Some(f) = fam46 {
+                    for a in f.company_abilities_of(c.sym) {
+                        match a.kind {
+                            "blocks_hexes" => ab[0] = true,
+                            "tile_lay" => ab[1] = true,
+                            // C&WI's token in Chicago, anywhere its corporation is (teleport price $0)
+                            "token" if a.teleport_price.is_some() => ab[2] = true,
+                            // MPC, the Steamboat, Boomtown: a route bonus where they are assigned
+                            "assign_hexes" => ab[6] = true,
+                            "close" => ab[7] = true,
+                            _ => {}
+                        }
+                        if ability_hex < 0 {
+                            if let Some(&i) = a.hexes.first().or(Some(&a.hex)).and_then(|h| hex_index.get(h)) {
+                                ability_hex = i as i32;
+                            }
+                        }
                     }
                 }
                 if let Some(abs) = family_abilities.as_ref().and_then(|m| m.get(c.sym)) {
@@ -552,6 +609,7 @@ impl RlSpec {
             title_id: title_id(name),
             layout,
             is_g1822_family,
+            is_g1846: fam46.is_some(),
             hex_coords,
             hex_index,
             hex_pos,
@@ -577,7 +635,7 @@ impl RlSpec {
             market_cols,
             max_stop_revenue,
             max_lay_cost,
-            max_train_price: train_defs.iter().map(|t| t.price).max().unwrap_or(1).max(1) as f32,
+            max_train_price: train_defs.iter().map(|t| t.2).max().unwrap_or(1).max(1) as f32,
             max_company_value: company_defs.iter().map(|c| c.value).max().unwrap_or(1).max(1) as f32,
             max_company_revenue: company_defs.iter().map(|c| c.revenue).max().unwrap_or(1).max(1) as f32,
             max_token_price: corp_defs
