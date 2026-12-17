@@ -68,10 +68,15 @@ pub enum Family {
     /// token auction: `bid` names no company). `hex` / `city` = the token's
     /// city; price `bid`. Not a map family: one such index is legal at a time.
     BidToken,
+    /// A card taken in a draft (since `1846-v1`: 1846's blind draft of the
+    /// privates, the minors' cards and the Pass cards). `ent0` = the card
+    /// (company); no price kind: what the card costs is the state's (its
+    /// face, or the last card's discounted price), never a decision.
+    Draft,
 }
 
 /// Every family in id order (the id is the position).
-pub const FAMILIES: [Family; 31] = [
+pub const FAMILIES: [Family; 32] = [
     Family::Pass,
     Family::BidCompany,
     Family::BidCorporation,
@@ -103,6 +108,7 @@ pub const FAMILIES: [Family; 31] = [
     Family::PayoffPlayerDebt,
     Family::PayoffPlayerDebtPartial,
     Family::BidToken,
+    Family::Draft,
 ];
 
 impl Family {
@@ -146,6 +152,7 @@ impl Family {
             Family::PayoffPlayerDebt => "PayoffPlayerDebt",
             Family::PayoffPlayerDebtPartial => "PayoffPlayerDebtPartial",
             Family::BidToken => "Bid.token",
+            Family::Draft => "Draft",
         }
     }
 
@@ -265,7 +272,7 @@ impl PriceKind {
 /// Categorical options of a family, one global vocabulary (append-only):
 /// share sources, dividend kinds, named choices, a trade-in's train
 /// source. A family uses at most one.
-pub const CHOICES: [&str; 32] = [
+pub const CHOICES: [&str; 33] = [
     "source:ipo",
     "source:market",
     "dividend:payout",
@@ -319,6 +326,11 @@ pub const CHOICES: [&str; 32] = [
     "sawmill:closed",
     // A destination token (1822 `hex_token`, 1822CA's city choice).
     "token:destination",
+    // -- 1846 (`1846-v1`, docs/rl_descriptors.md §10): a train another
+    // corporation holds, or the discard pool, bought as the OTHER variant of
+    // its N/M pair (Ruby lets the buyer pick either variant: a 4 bought as a
+    // 3/5, a 3/5 as a 4); the train field names the type the buyer gets.
+    "train_variant:other",
 ];
 
 /// The choice id of a vocabulary string (panics on an unknown one: the
@@ -471,6 +483,8 @@ mod tests {
                 "PayoffPlayerDebt",
                 "PayoffPlayerDebtPartial",
                 "Bid.token",
+                // since `1846-v1`
+                "Draft",
             ]
         );
         for (i, f) in FAMILIES.iter().enumerate() {
@@ -516,8 +530,12 @@ mod tests {
                 "sawmill:open",
                 "sawmill:closed",
                 "token:destination",
+                // since `1846-v1`
+                "train_variant:other",
             ]
         );
+        assert_eq!(choice_id("train_variant:other"), 32);
+        assert_eq!(Family::Draft.id(), 31);
         assert_eq!(flags::DEAD, 1);
         assert_eq!(flags::TRAIN_FROM_STATE, 2);
         assert_eq!(flags::PRESIDENT_CERT, 4);
