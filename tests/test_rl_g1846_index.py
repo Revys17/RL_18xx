@@ -3,8 +3,8 @@ indices over 1846's legal-move generator, decode / apply by index (against ``pro
 price ranges, the logged action dicts, and the 1830 index path refusing the title. The exhaustive checks are the
 in-crate fuzz (``rl::g1846::tests``) and ``scripts/g1846_completeness.py --index`` on the corpus.
 
-1846 has no pipeline ``TitleSpec`` yet (the encoder, start files and recipes are later steps): games are built with
-``BaseGame.new_titled``.
+1846 has no pipeline ``TitleSpec`` yet (start files and recipes are later steps; the token encoder covers it since
+its version 4): games are built with ``BaseGame.new_titled``.
 """
 
 import json
@@ -82,9 +82,10 @@ def test_layout():
         "train_variant:other",
         "train_transfer",
     )
-    # The token encoder does not cover 1846 yet.
-    with pytest.raises(ValueError, match="token-encoder"):
-        engine_rs.rl_spec_info("1846")
+    # The token encoder covers 1846 (version 4): its train-type tokens are the layout's train vocabulary.
+    info = engine_rs.rl_spec_info("1846")
+    trains = [n.split(":", 1)[1] for n in info["entity_names"] if n.startswith("train:")]
+    assert trains == list(d.vocab["train"])
 
 
 def test_the_1830_path_refuses_1846():

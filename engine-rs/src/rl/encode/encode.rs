@@ -166,6 +166,29 @@ struct FamilyState {
     mill_amount: i32,
 }
 
+/// 1846's per-position view (encoder version 4), gathered once per encoding:
+/// what the mover may see of the blind draft, and the family's state the
+/// shared fields do not hold.
+struct G46View {
+    /// game company index -> its owner as the mover sees it: during the draft
+    /// another player's pick has none (the picks are blind; Ruby sets
+    /// `company.owner` at once), after it every owner is public.
+    co_owner: Vec<EntityId>,
+    /// game company index -> its holder is hidden from the mover (the draft's
+    /// deck below the offered cards, another player's pick).
+    co_hidden: Vec<bool>,
+    /// game company index -> one of the cards offered to the mover now.
+    co_offered: Vec<bool>,
+    /// The draft's last company (its price falls by $10 a pass), game index.
+    draft_lot: Option<usize>,
+    /// The mover's own draft picks' price (paid at the draft's end).
+    draft_committed: i32,
+    /// (player id, cards taken in the draft so far): public, one a turn.
+    draft_picks: Vec<(u32, usize)>,
+    /// spec hex index -> a company's `blocks_hexes` holds it (MC, O&I).
+    blocked: Vec<bool>,
+}
+
 struct Ctx<'a> {
     g: &'a BaseGame,
     spec: &'static RlSpec,
@@ -183,6 +206,11 @@ struct Ctx<'a> {
     phase_idx: i32,
     /// The 1822 family's extra state (None for other titles).
     fam: Option<FamilyState>,
+    /// game corporation index -> its president (1846: `Corporation#owner`'s
+    /// player, a minor's owner; none in receivership).
+    presidents: Vec<Option<u32>>,
+    /// 1846's view (None for other titles).
+    g46: Option<G46View>,
 }
 
 impl<'a> Ctx<'a> {
@@ -198,6 +226,14 @@ impl<'a> Ctx<'a> {
     }
     fn company_ent_sym(&self, sym: &str) -> i32 {
         self.g.company_idx.get(sym).map_or(PTR_NONE, |&i| self.company_ent[i])
+    }
+    /// A company's owner as the mover sees it (1846's blind draft hides the
+    /// other players' picks; every other title: its owner).
+    fn company_owner(&self, gi: usize) -> &EntityId {
+        match &self.g46 {
+            Some(v) => &v.co_owner[gi],
+            None => &self.g.companies[gi].owner,
+        }
     }
     /// Entity index of an owner id: "player:N", "corp:SYM", "company:SYM".
     fn owner_ent(&self, eid: &EntityId) -> i32 {
@@ -226,26 +262,60 @@ fn clean(v: f32) -> f32 {
 impl BaseGame {
     /// The player deciding the current move (seat 0 of the encoding): the
     /// rule of `mover_index` (`acting_player_id_pub`) for the shared engine,
-    /// `g1822_acting_player`'s for the 1822 family. None when the game is
-    /// over or nobody acts.
+    /// `g1822_acting_player`'s for the 1822 family, 1846's in
+    /// [`Self::rl_g1846_mover`] (its receivership rule). None when the game
+    /// is over or nobody acts. The RL side's "who acts" everywhere: the
+    /// encoder's rotation (`meta[5]`), the search tree's backed-up seat
+    /// (`mcts.rs`), Python's `BaseGame.rl_mover()`.
     pub(crate) fn rl_mover_id(&self) -> Option<u32> {
-        self.rl_mover_at(self.rl_g1822_active_step())
+        self.rl_mover_at(self.rl_active_step())
     }
 
-    /// The 1822 family's active step (Ruby `active_step`), None for other
-    /// titles or a finished game. An encoding evaluates it once and hands it
-    /// to the mover and step-kind readers (each evaluation runs the steps'
-    /// `actions`: ~10-17 us).
-    fn rl_g1822_active_step(&self) -> Option<usize> {
-        if self.g1822.is_none() || self.finished {
+    /// The active step of a title with a Ruby-faithful step machine (Ruby
+    /// `active_step`: the 1822 family, 1846), None for other titles or a
+    /// finished game. An encoding evaluates it once and hands it to the
+    /// mover and step-kind readers (an 1822 evaluation runs the steps'
+    /// `actions`: ~10-17 us; 1846's is the round's memo).
+    fn rl_active_step(&self) -> Option<usize> {
+        if self.finished {
             return None;
         }
-        self.g1822_active_step()
+        if self.g1822.is_some() {
+            return self.g1822_active_step();
+        }
+        if self.g1846.is_some() {
+            return self.g1846_active_step();
+        }
+        None
+    }
+
+    /// 1846's mover at its active step: a player entity itself, an
+    /// operator's or company's owner (`g1846_acting_player`'s rule), and --
+    /// where that names nobody, a receivership corporation's turn (its run,
+    /// a crowded one's discard: Ruby and the site take the move from any
+    /// non-bankrupt player) -- the first non-bankrupt player in the current
+    /// order (`BaseGame.players`, reordered every stock round). The RL
+    /// decision rule agreed with the site session (2026-12-17).
+    fn rl_g1846_mover(&self, active: Option<usize>) -> Option<u32> {
+        use crate::g1846::Ent;
+        let ent = self.g1846_step_current_entity(active?)?;
+        let owner = match &ent {
+            Ent::Player(p) => return Some(*p),
+            Ent::Corp(c) => self.g1846_operator_owner(c).player_id(),
+            Ent::Company(co) => self.g1846_co_idx(co).and_then(|i| {
+                let o = &self.companies[i].owner;
+                o.player_id().or_else(|| o.corp_sym().and_then(|c| self.g1846_operator_owner(c).player_id()))
+            }),
+        };
+        owner.or_else(|| self.players.iter().find(|p| !p.bankrupt).map(|p| p.id))
     }
 
     fn rl_mover_at(&self, active: Option<usize>) -> Option<u32> {
         if self.finished {
             return None;
+        }
+        if self.g1846.is_some() {
+            return self.rl_g1846_mover(active);
         }
         if self.g1822.is_none() {
             // 1867's stock-round home token (HOME_TOKEN_TIMING = :par): a
@@ -280,8 +350,18 @@ impl BaseGame {
         }
     }
 
-    /// `ROUND_KINDS` name of the live round.
+    /// `ROUND_KINDS` name of the live round (1846: its own round, the blind
+    /// draft `Draft`; `g1846_sync_round_view` shows the draft as a stock
+    /// round).
     pub(crate) fn rl_round_kind(&self) -> &'static str {
+        if let Some(st) = self.g1846.as_deref() {
+            use crate::g1846::RoundKind;
+            return match st.round.kind {
+                RoundKind::Draft => "Draft",
+                RoundKind::Stock => "Stock",
+                RoundKind::Operating => "Operating",
+            };
+        }
         if let Some(st) = self.g1822.as_deref() {
             use crate::g1822::RoundKind;
             return match st.round.kind {
@@ -301,12 +381,32 @@ impl BaseGame {
     /// pending home tokens, discards, a DH teleport), then the round's own
     /// step / the operating turn's program counter.
     pub(crate) fn rl_step_kind(&self) -> &'static str {
-        self.rl_step_kind_at(self.rl_g1822_active_step())
+        self.rl_step_kind_at(self.rl_active_step())
     }
 
     fn rl_step_kind_at(&self, active: Option<usize>) -> &'static str {
         if self.finished {
             return "none";
+        }
+        if self.g1846.is_some() {
+            // 1846: Ruby's active step (its two BuyCompany steps are one class)
+            use crate::g1846::Step as S;
+            let Some(i) = active else { return "none" };
+            return match self.r46().steps[i] {
+                S::DraftDistribution => "DraftDistribution",
+                S::DiscardTrain => "DiscardTrain",
+                S::Assign => "Assign",
+                S::BuySellParShares => "BuySellParShares",
+                S::Bankrupt => "Bankrupt",
+                S::SpecialToken => "SpecialToken",
+                S::SpecialTrack => "SpecialTrack",
+                S::BuyCompany | S::BuyCompanyBlocks => "BuyCompany",
+                S::IssueShares => "IssueShares",
+                S::TrackAndToken => "TrackAndToken",
+                S::Route => "Route",
+                S::Dividend => "Dividend",
+                S::BuyTrain => "BuyTrain",
+            };
         }
         if self.g1822.is_some() {
             use crate::g1822::Step as S;
@@ -505,6 +605,77 @@ impl BaseGame {
         })
     }
 
+    /// 1846's view of the position (encoder v4). **The blind draft** (Ruby's
+    /// `DraftDistribution`): a pick sets `company.owner` at once and the deck
+    /// keeps its order, but at the table each player sees only their own picks
+    /// and the cards in their hand. While the draft runs, the mover sees
+    /// their own picks as theirs, the offered cards (the deck's top
+    /// `draw_size`) as up for the taking, and every other card -- below the
+    /// offer in the deck, or picked by another player -- the same way: no
+    /// owner, `hidden`. The number of cards each player has taken is public
+    /// (one a turn). After the draft, ownership is public.
+    fn rl_g1846_view(&self, spec: &RlSpec, mover: Option<u32>) -> Option<G46View> {
+        use crate::g1846::RoundKind;
+        let st = self.g1846.as_deref()?;
+        let n = self.companies.len();
+        let mut co_owner: Vec<EntityId> = self.companies.iter().map(|c| c.owner.clone()).collect();
+        let mut co_hidden = vec![false; n];
+        let mut co_offered = vec![false; n];
+        let (mut draft_lot, mut draft_committed) = (None, 0);
+        let mut draft_picks = Vec::new();
+        let in_draft = st.round.kind == RoundKind::Draft && !self.finished && !self.g1846_draft_finished();
+        if in_draft {
+            let d = &st.round.draft;
+            let offered = self.g1846_draft_available();
+            let viewer = mover.map(EntityId::player);
+            for (gi, co) in self.companies.iter().enumerate() {
+                if co.closed {
+                    continue;
+                }
+                let mine = viewer.as_ref().map_or(false, |v| &co.owner == v);
+                if mine {
+                    draft_committed += self.g1846_min_bid(&co.sym).max(0);
+                } else if offered.iter().any(|c| *c == co.sym) {
+                    co_offered[gi] = true;
+                } else if co.owner.is_player() || d.companies.iter().any(|c| *c == co.sym) {
+                    co_owner[gi] = EntityId::none();
+                    co_hidden[gi] = true;
+                }
+            }
+            if self.g1846_draft_only_one() {
+                draft_lot = self.g1846_co_idx(&d.companies[0]);
+            }
+            draft_picks = d.choices.iter().map(|(p, v)| (*p, v.len())).collect();
+        }
+        // MC's and O&I's hexes while a player holds them (`blocks_hexes`, owner type player: also unowned, so
+        // the draft's picks do not show), and a bankrupt player's inert private's (`g1846_ability_blocking_hex`)
+        let mut blocked = vec![false; spec.num_hexes()];
+        for co in &st.companies {
+            let Some(i) = self.g1846_co_idx(co) else { continue };
+            if self.companies[i].closed {
+                continue;
+            }
+            let ent = crate::g1846::Ent::Company(co.clone());
+            let mut hexes: Vec<&str> = Vec::new();
+            for a in self.g1846_abilities(&ent, "blocks_hexes") {
+                hexes.extend(a.def.hexes.iter().copied());
+            }
+            if self.g1846_inert_company(co) {
+                for a in self.g1846_all_abilities(&ent) {
+                    if a.def.kind == "blocks_hexes" {
+                        hexes.extend(a.def.hexes.iter().copied());
+                    }
+                }
+            }
+            for h in hexes {
+                if let Some(&hi) = spec.hex_index.get(h) {
+                    blocked[hi] = true;
+                }
+            }
+        }
+        Some(G46View { co_owner, co_hidden, co_offered, draft_lot, draft_committed, draft_picks, blocked })
+    }
+
     /// Route bonus of an 1822 hex assignment (the router's values): a
     /// 1822PNW forest $10 a crossing, its ski haus (P17) $30, its paper mill
     /// (P15) the phase's mill amount, 1822CA's sawmill (P13) its chosen bonus.
@@ -537,7 +708,7 @@ impl BaseGame {
         // seats: the seating order (`BaseGame.players`, the descriptor vocabulary's
         // players), rotated so that seat 0 is the mover
         let seat_ids: Vec<u32> = self.players.iter().map(|p| p.id).collect();
-        let active = self.rl_g1822_active_step();
+        let active = self.rl_active_step();
         let mover = self.rl_mover_at(active);
         let rotation = mover.and_then(|m| seat_ids.iter().position(|&x| x == m)).unwrap_or(0);
 
@@ -566,6 +737,23 @@ impl BaseGame {
             }
         }
         let phase_idx = spec.phase_index.get(self.phase.name.as_str()).map_or(PTR_NONE, |&i| i as i32);
+        let presidents: Vec<Option<u32>> = match self.g1846.as_deref() {
+            // 1846's certificates live in its share pool: `Corporation#owner` (none before the par and in
+            // receivership), a minor's owner
+            Some(st) => self
+                .corporations
+                .iter()
+                .map(|c| {
+                    let live = st.corporations.contains(&c.sym) || st.minors.contains(&c.sym);
+                    if live && !c.closed {
+                        self.g1846_operator_owner(&c.sym).player_id()
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+            None => self.corporations.iter().map(|c| c.president_id()).collect(),
+        };
         let ctx = Ctx {
             g: self,
             spec,
@@ -579,6 +767,8 @@ impl BaseGame {
             corp_spec,
             phase_idx,
             fam: self.rl_family_state(spec, active),
+            presidents,
+            g46: self.rl_g1846_view(spec, mover),
         };
 
         let h = spec.num_hexes();
@@ -633,6 +823,9 @@ impl BaseGame {
     // -- holdings ------------------------------------------------------------
 
     fn rl_holdings(&self, ctx: &Ctx) -> Vec<Holdings> {
+        if let Some(st) = self.g1846.as_deref() {
+            return self.rl_g1846_holdings(ctx, st);
+        }
         // the 1822 family's tax haven holds shares for its company's owner
         let tax_haven = match self.g1822 {
             Some(_) if !self.fam().company_osth.is_empty() => ctx.company_ent_sym(self.fam().company_osth),
@@ -685,11 +878,81 @@ impl BaseGame {
             .collect()
     }
 
+    /// 1846's holdings from its share pool (every certificate is there; the
+    /// shared `Corporation::shares` of a 1846 corporation are empty): the
+    /// corporation's own certificates are its treasury (`ipo`), the pool's
+    /// the market's, a player's their seat's (each certificate counts toward
+    /// the limit unless it is exempt).
+    fn rl_g1846_holdings(&self, ctx: &Ctx, st: &crate::g1846::G1846State) -> Vec<Holdings> {
+        let mut out = vec![Holdings::default(); self.corporations.len()];
+        for s in &st.shares.all {
+            let Some(&gi) = self.corp_idx.get(s.corp.as_str()) else { continue };
+            let h = &mut out[gi];
+            let pct = s.percent.max(0) as u16;
+            if s.owner.corp_sym() == Some(s.corp.as_str()) {
+                h.ipo_pct += pct;
+            } else if s.owner.is_market() {
+                h.market_pct += pct;
+            } else if let Some(pid) = s.owner.player_id() {
+                match ctx.seat_of(pid) {
+                    Some(seat) => {
+                        h.seat_pct[seat] += pct;
+                        h.seat_certs[seat] += s.counts_for_limit as u16;
+                    }
+                    None => h.other_pct += pct,
+                }
+            } else {
+                h.other_pct += pct;
+                if let Some(sym) = s.owner.corp_sym() {
+                    let ent = ctx.corp_ent_sym(sym);
+                    if ent >= 0 {
+                        match h.corp_holders.iter_mut().find(|(e, _)| *e == ent) {
+                            Some(x) => x.1 += pct,
+                            None => h.corp_holders.push((ent, pct)),
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     // -- reservations ----------------------------------------------------------
 
     fn rl_reservations(&self, ctx: &Ctx) -> Vec<Reservation> {
         let spec = ctx.spec;
         let mut out: Vec<Reservation> = Vec::new();
+        if let Some(st) = self.g1846.as_deref() {
+            // 1846 (v4): its cities' reservations, positional by slot ("HEX#city": the corporations' homes and
+            // reserved token cities, C&WI's Chicago slot -- a company's, so its slot points at the company), and
+            // the tile-level ones
+            let ent_of = |sym: &str| match ctx.corp_ent_sym(sym) {
+                PTR_NONE => ctx.company_ent_sym(sym),
+                e => e,
+            };
+            for (key, slots) in &st.city_reservations {
+                let Some((hex, city)) = key.rsplit_once('#') else { continue };
+                let (Some(&hi), Ok(ci)) = (spec.hex_index.get(hex), city.parse::<i32>()) else { continue };
+                for (si, r) in slots.iter().enumerate() {
+                    if let Some(sym) = r {
+                        let ent = ent_of(sym);
+                        if ent >= 0 {
+                            out.push((hi, ci, si as i32, ent));
+                        }
+                    }
+                }
+            }
+            for (hex, syms) in &st.tile_reservations {
+                let Some(&hi) = spec.hex_index.get(hex.as_str()) else { continue };
+                for sym in syms {
+                    let ent = ent_of(sym);
+                    if ent >= 0 {
+                        out.push((hi, -1, -1, ent));
+                    }
+                }
+            }
+            return out;
+        }
         if let Some(st) = self.g1822.as_deref() {
             for (key, slots) in &st.city_reservations {
                 let Some((hex, city)) = key.rsplit_once('#') else { continue };
@@ -747,7 +1010,8 @@ impl BaseGame {
     /// reservations are on the map.
     fn rl_encode_hexes(&self, ctx: &Ctx, reservations: &[Reservation], out: &mut TokenEncoding) -> Vec<i32> {
         let spec = ctx.spec;
-        let blocked = if self.g1822.is_none() { self.ability_blocked_hexes() } else { Default::default() };
+        let blocked =
+            if self.g1822.is_none() && self.g1846.is_none() { self.ability_blocked_hexes() } else { Default::default() };
         // Route bonuses of open companies: (spec hex, amount).
         let mut bonuses: Vec<(usize, i32)> = Vec::new();
         for (gi, co) in self.companies.iter().enumerate() {
@@ -760,9 +1024,10 @@ impl BaseGame {
             }
             bonuses.extend(spec.companies[ent as usize - spec.e_company0].hex_bonus.iter().copied());
         }
-        let laid: &[String] = match (&self.round, self.g1822.as_deref()) {
-            (_, Some(st)) => &st.round.laid_hexes,
-            (Round::Operating(o), None) => &o.laid_hexes,
+        let laid: &[String] = match (&self.round, self.g1822.as_deref(), self.g1846.as_deref()) {
+            (_, Some(st), _) => &st.round.laid_hexes,
+            (_, None, Some(st)) => &st.round.oper.laid_hexes,
+            (Round::Operating(o), None, None) => &o.laid_hexes,
             _ => &[],
         };
         let empty_borders: Vec<(u8, i32)> = Vec::new();
@@ -922,6 +1187,13 @@ impl BaseGame {
                 for (edge, cost, _) in st.borders.get(coord).map(|v| v.as_slice()).unwrap_or(&[]) {
                     bc[*edge as usize % 6] = *cost as f32 / spec.max_lay_cost;
                 }
+            } else if let Some(st) = self.g1846.as_deref() {
+                // 1846: the borders still standing (a paid one is gone on both sides)
+                for (edge, _, cost) in st.borders.get(coord).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if *cost > 0 {
+                        bc[*edge as usize % 6] = *cost as f32 / spec.max_lay_cost;
+                    }
+                }
             } else {
                 for (edge, cost) in self.border_costs.get(coord).unwrap_or(&empty_borders) {
                     let paid = self.paid_borders.iter().any(|(h, e)| h == coord && e == edge);
@@ -931,14 +1203,55 @@ impl BaseGame {
                 }
             }
             write_track_features(&tile.paths, w.slice(49));
-            w.flag(blocked.contains(coord));
-            w.put(bonuses.iter().filter(|b| b.0 == i).map(|b| b.1).sum::<i32>() as f32 / ms);
+            match ctx.g46.as_ref() {
+                Some(v) => {
+                    w.flag(v.blocked[i]);
+                    // 1846: the east-west bonus of the hex's icons (paid to a route joining an `E` and a `W` stop;
+                    // `port_east` / `port_west` below name the hex's side)
+                    let ew = if spec.hex_marks[i] & (MARK_PORT_EAST | MARK_PORT_WEST) != 0 {
+                        self.g46().icons.get(coord).map_or(0, |v| v.iter().map(|x| x.parse::<i32>().unwrap_or(0)).sum())
+                    } else {
+                        0
+                    };
+                    w.put(ew as f32 / ms);
+                }
+                None => {
+                    w.flag(blocked.contains(coord));
+                    w.put(bonuses.iter().filter(|b| b.0 == i).map(|b| b.1).sum::<i32>() as f32 / ms);
+                }
+            }
             w.put(n_tokens as f32 / 6.0);
             w.put(n_neutral as f32 / 6.0);
             w.put(n_extra as f32 / 2.0);
             w.put(n_reserved as f32 / 6.0);
             w.flag(laid.iter().any(|h| h == coord));
-            // -- version 2: the 1822 family's map state (0 elsewhere) ---------------
+            // -- version 2: the 1822 family's map state (0 elsewhere); 1846's (v4) -------
+            if let (Some(_), Some(st)) = (ctx.g46.as_ref(), self.g1846.as_deref()) {
+                w.slice(2); // cubes, forest
+                // the companies assigned to the hex (Meat Packing, the Steamboat, Boomtown) and their route bonus
+                // to the corporation they are assigned to as well (`g1846_stop_facts`: $30, $20 a port icon, $20)
+                let assigned = st.hex_assign.get(coord).map(|v| v.as_slice()).unwrap_or(&[]);
+                let mut bonus = 0;
+                for co in assigned {
+                    bonus += match co.as_str() {
+                        crate::g1846::operating::MPC => 30,
+                        crate::g1846::operating::BOOMTOWN => 20,
+                        crate::g1846::stock::STEAMBOAT => {
+                            20 * st.icons.get(coord).map_or(0, |v| v.iter().filter(|x| x.as_str() == "port").count() as i32)
+                        }
+                        _ => 0,
+                    };
+                }
+                w.put(assigned.len() as f32);
+                w.put(bonus as f32 / ms);
+                let marks = spec.hex_marks[i];
+                w.flag(false); // grain elevator
+                w.flag(marks & MARK_PORT_WEST != 0);
+                w.flag(marks & MARK_PORT_EAST != 0);
+                w.slice(4); // destination / coal tokens, tokens for sale
+                w.done(F_HEX);
+                continue;
+            }
             match (ctx.fam.as_ref(), self.g1822.as_deref()) {
                 (Some(fs), Some(st)) => {
                     w.put(st.builder_cubes.get(&tile.id).copied().unwrap_or(0) as f32 / 2.0);
@@ -981,6 +1294,7 @@ impl BaseGame {
         let np = ctx.np;
         let title = self.title_def();
         let g1822 = self.g1822.as_deref();
+        let g1846 = self.g1846.as_deref();
         let phase_spec = (ctx.phase_idx >= 0).then(|| &spec.phases[ctx.phase_idx as usize]);
         let (major_limit, minor_limit) = match phase_spec {
             Some(p) => (p.train_limit, p.minor_train_limit.unwrap_or(p.train_limit)),
@@ -1000,7 +1314,8 @@ impl BaseGame {
             _ => None,
         };
         let stock = match &self.round {
-            Round::Stock(s) if g1822.is_none() => Some(s),
+            // (1846's stock and draft rounds are mirrored into a fresh shared view: read from its own state)
+            Round::Stock(s) if g1822.is_none() && g1846.is_none() => Some(s),
             _ => None,
         };
         let bid_step = title.bid_price_step() as i32;
@@ -1042,14 +1357,19 @@ impl BaseGame {
             let mut w = W::new(&mut out.ent_feat[0..F_ENT]);
             w.put(self.bank.cash as f32 / spec.bank_cash);
             w.flag(self.bank_broken);
-            match g1822 {
+            match (g1822, g1846) {
                 // the family latches its own trigger: "current_or" ends the
                 // game after this (or the next) OR, "full_or" after the set
-                Some(st) => {
+                (Some(st), _) => {
                     w.flag(st.game_end_trigger.is_some());
                     w.flag(st.game_end_trigger.as_ref().map_or(false, |(_, t)| t == "current_or"));
                 }
-                None => {
+                // 1846 latches its own too (the bank: the set ends the game)
+                (None, Some(st)) => {
+                    w.flag(st.game_end_trigger.is_some());
+                    w.flag(st.final_turn.is_some() || st.game_end_trigger.as_ref().map_or(false, |(_, t)| t == "current_or"));
+                }
+                (None, None) => {
                     w.flag(self.game_end_triggered);
                     w.flag(self.final_turn.is_some());
                 }
@@ -1077,6 +1397,16 @@ impl BaseGame {
                     st.round.tokened as u8 as f32,
                     st.round.routes.iter().map(|r| r.revenue).sum::<i32>() as f32,
                 ),
+                (None, _) if g1846.is_some() => {
+                    let o = self.or46();
+                    let op = self.r46().kind == crate::g1846::RoundKind::Operating;
+                    let rev = o.routes.iter().map(|r| r.revenue).sum::<i32>() + o.extra_revenue;
+                    if op {
+                        (o.num_laid_track as f32, o.tokened as u8 as f32, rev as f32)
+                    } else {
+                        (0.0, 0.0, 0.0)
+                    }
+                }
                 (None, Round::Operating(o)) => (o.num_laid_track as f32, o.num_placed_token as f32, o.revenue as f32),
                 _ => (0.0, 0.0, 0.0),
             };
@@ -1085,7 +1415,8 @@ impl BaseGame {
             w.put(revenue / sc);
             w.put(auction.map_or(0.0, |a| a.discount as f32 / sc));
             let lot_running = auction.map_or(false, |a| a.auctioning.is_some())
-                || stock.map_or(false, |s| s.bid_auction.is_some());
+                || stock.map_or(false, |s| s.bid_auction.is_some())
+                || ctx.g46.as_ref().map_or(false, |v| v.draft_lot.is_some());
             w.flag(lot_running);
             let (sold, bought, parred) = match (g1822, stock) {
                 (Some(st), _) => {
@@ -1101,12 +1432,25 @@ impl BaseGame {
                         .map_or(false, |m| m.values().any(|t| *t == SoldTiming::Now));
                     (sold, s.bought_this_turn, s.parred_this_turn)
                 }
+                (None, None) if g1846.map_or(false, |st| st.round.kind == crate::g1846::RoundKind::Stock) => {
+                    use crate::g1846::stock::Cur;
+                    let ca = &self.sr46().current_actions;
+                    (ca.contains(&Cur::SellShares), ca.contains(&Cur::BuyShares), ca.contains(&Cur::Par))
+                }
                 _ => (false, false, false),
             };
             w.flag(sold);
             w.flag(bought);
             w.flag(parred);
-            w.put(stock.map_or(0.0, |s| s.consecutive_passes as f32 / np.max(1) as f32));
+            let passes = match g1846 {
+                // 1846: the players passed in this stock round (all passed ends it)
+                Some(st) if st.round.kind == crate::g1846::RoundKind::Stock => {
+                    let passed = |e: &&String| e.parse::<u32>().map_or(false, |p| st.passed_players.contains(&p));
+                    st.round.entities.iter().filter(passed).count() as f32 / np.max(1) as f32
+                }
+                _ => stock.map_or(0.0, |s| s.consecutive_passes as f32 / np.max(1) as f32),
+            };
+            w.put(passes);
             w.put(self.events_fired.len() as f32 / 8.0);
             w.put(self.trainless_major.len() as f32 / 4.0);
             let pending = match (g1822, &self.round) {
@@ -1118,6 +1462,7 @@ impl BaseGame {
             w.put(pending as f32 / 2.0);
             let crowded = match (g1822, &self.round) {
                 (Some(_), _) => self.g1822_crowded_corps().len(),
+                (None, _) if g1846.is_some() => self.g1846_crowded_corps().len(),
                 (None, Round::Operating(o)) => o.crowded_corps.len(),
                 _ => 0,
             };
@@ -1138,7 +1483,13 @@ impl BaseGame {
                     w.put((r.ca.skipped_pullman as u8 + r.ca.skipped_grain as u8) as f32 / 2.0);
                 }
                 None => {
-                    w.slice(8);
+                    w.slice(4);
+                    // 1846 (v4): the operator has upgraded a tile this turn
+                    let up = g1846.map_or(false, |st| {
+                        st.round.kind == crate::g1846::RoundKind::Operating && st.round.oper.upgraded_track
+                    });
+                    w.flag(up);
+                    w.slice(3);
                 }
             }
             // -- version 3: 1822's optional rules (0 elsewhere) ------------------------
@@ -1149,6 +1500,21 @@ impl BaseGame {
                 }
             } else {
                 w.slice(RULE_FLAGS.len());
+            }
+            // -- version 4: 1846 (0 elsewhere) -----------------------------------------
+            match g1846 {
+                Some(st) => {
+                    for (_, rule) in RULE_FLAGS_1846 {
+                        w.flag(self.optional_rules.iter().any(|x| x == rule));
+                    }
+                    let op = st.round.kind == crate::g1846::RoundKind::Operating;
+                    w.flag(op && self.g1846_or_entity().is_some() && self.g1846_issue_window_open());
+                    let draft = st.round.kind == crate::g1846::RoundKind::Draft;
+                    w.put(if draft { st.round.draft.companies.len() as f32 / 20.0 } else { 0.0 });
+                }
+                None => {
+                    w.slice(RULE_FLAGS_1846.len() + 2);
+                }
             }
             w.done(GLOBAL_FEATURES.len());
         }
@@ -1166,6 +1532,9 @@ impl BaseGame {
                 (None, Some(co)) => ctx.company_ent_sym(co),
                 _ => PTR_NONE,
             }
+        } else if let Some(gi) = ctx.g46.as_ref().and_then(|v| v.draft_lot) {
+            // 1846: the draft's last company (its price falls a pass at a time)
+            ctx.company_ent[gi]
         } else {
             PTR_NONE
         };
@@ -1177,14 +1546,16 @@ impl BaseGame {
         ]);
 
         // -- seats ---------------------------------------------------------------------
-        let presidents: Vec<Option<u32>> = self.corporations.iter().map(|c| c.president_id()).collect();
+        let presidents = &ctx.presidents;
         for seat in 0..np.min(MAX_SEATS) {
             let pid = ctx.seat_ids[(seat + ctx.rotation) % np];
             let Some(player) = self.players.iter().find(|p| p.id == pid) else { continue };
             let ent = RlSpec::seat_entity(seat);
             out.ent_type[ent] = ENT_PLAYER;
             let pid_eid = EntityId::player(pid);
-            let company_certs = self.companies.iter().filter(|c| !c.closed && c.owner == pid_eid).count();
+            // (the companies the player owns as the mover sees them: 1846's draft hides the others' picks)
+            let owns = |gi: usize| !self.companies[gi].closed && ctx.company_owner(gi) == &pid_eid;
+            let company_certs = (0..self.companies.len()).filter(|&gi| owns(gi)).count();
             let certs = (holdings.iter().map(|h| h.seat_certs[seat] as usize).sum::<usize>() + company_certs) as f32;
             let cl = (self.cert_limit as f32).max(1.0);
             let share_value: f32 = self
@@ -1193,16 +1564,16 @@ impl BaseGame {
                 .zip(holdings)
                 .filter_map(|(c, h)| {
                     let pct = h.seat_pct[seat] as i32;
-                    let price = c.share_price.as_ref()?.price;
-                    (pct > 0).then(|| (pct * price / c.share_unit().max(1)) as f32)
+                    // 1846: its own market and share pool
+                    let (price, unit) = match g1846 {
+                        Some(st) => (self.g1846_price(&c.sym)?, st.shares.share_percent(&c.sym)),
+                        None => (c.share_price.as_ref()?.price, c.share_unit()),
+                    };
+                    (pct > 0).then(|| (pct * price / unit.max(1)) as f32)
                 })
                 .sum();
-            let company_value: f32 = self
-                .companies
-                .iter()
-                .filter(|c| !c.closed && c.owner == pid_eid)
-                .map(|c| c.value as f32)
-                .sum();
+            let company_value: f32 =
+                (0..self.companies.len()).filter(|&gi| owns(gi)).map(|gi| self.companies[gi].value as f32).sum();
             let order_pos = match (g1822, &self.round) {
                 (Some(st), _) if matches!(st.round.kind, crate::g1822::RoundKind::Stock | crate::g1822::RoundKind::Choices) => {
                     let ents = &st.round.entities;
@@ -1210,6 +1581,16 @@ impl BaseGame {
                         ((p + ents.len() - st.round.entity_index.min(ents.len())) % ents.len().max(1)) as f32
                     })
                 }
+                // 1846: the draft's (reverse) and the stock round's order, from the player to act
+                (None, _) if g1846.is_some() => match g1846 {
+                    Some(st) if st.round.kind != crate::g1846::RoundKind::Operating => {
+                        let ents = &st.round.entities;
+                        ents.iter().position(|e| e.parse::<u32>().ok() == Some(pid)).map(|p| {
+                            ((p + ents.len() - st.round.entity_index.min(ents.len())) % ents.len().max(1)) as f32
+                        })
+                    }
+                    _ => None,
+                },
                 (None, Round::Stock(s)) => s.player_order.iter().position(|&x| x == pid).map(|p| p as f32),
                 (None, Round::Auction(a)) => a.player_order.iter().position(|&x| x == pid).map(|p| {
                     ((p + a.player_order.len() - a.entity_index % a.player_order.len().max(1)) % a.player_order.len().max(1)) as f32
@@ -1218,6 +1599,7 @@ impl BaseGame {
             };
             let passed = match (g1822, &self.round) {
                 (Some(st), _) => st.round_passed_players.contains(&pid),
+                (None, _) if g1846.is_some() => self.g1846_player_passed(pid),
                 (None, Round::Stock(s)) => {
                     s.player_order.iter().position(|&x| x == pid).map_or(false, |i| s.player_passed.get(i).copied().unwrap_or(false))
                 }
@@ -1230,6 +1612,9 @@ impl BaseGame {
             };
             let sold_corps = match (g1822, stock) {
                 (Some(st), _) => st.round.players_sold.get(&pid).map_or(0, |m| m.len()),
+                (None, _) if g1846.map_or(false, |st| st.round.kind == crate::g1846::RoundKind::Stock) => {
+                    self.sr46().players_sold.get(&pid).map_or(0, |m| m.len())
+                }
                 (None, Some(s)) => s.players_sold.get(&pid).map_or(0, |m| m.len()),
                 _ => 0,
             };
@@ -1237,13 +1622,20 @@ impl BaseGame {
             // the 1822 family: its own cert count (P16 / P11 -1, the NdeM and
             // owner-only companies exempt), Ruby's committed cash (winning
             // bids only) and its score (debt off, the tax haven on)
-            let (certs, committed_v, net_worth) = match g1822 {
-                Some(_) => (
+            let (certs, committed_v, net_worth) = match (g1822, ctx.g46.as_ref()) {
+                (Some(_), _) => (
                     self.g1822_num_certs(pid) as f32,
                     self.g1822_committed_cash(pid),
                     self.g1822_player_value(pid) as f32,
                 ),
-                None => (
+                // 1846: Ruby's `num_certs` (the companies once the draft has paid them) and `Player#value` (the
+                // score); committed: the mover's own draft picks, paid at the draft's end (the others' are hidden)
+                (None, Some(v)) => (
+                    self.g1846_num_certs(pid) as f32,
+                    if seat == 0 && ctx.mover == Some(pid) { v.draft_committed } else { 0 },
+                    self.g1846_player_value(pid) as f32,
+                ),
+                (None, None) => (
                     certs,
                     committed.get(&pid).copied().unwrap_or(0),
                     player.cash as f32 + share_value + company_value,
@@ -1285,6 +1677,9 @@ impl BaseGame {
                     w.slice(6);
                 }
             }
+            // -- version 4: 1846 (0 elsewhere) -----------------------------------------
+            let picks = ctx.g46.as_ref().and_then(|v| v.draft_picks.iter().find(|(p, _)| *p == pid)).map_or(0, |x| x.1);
+            w.put(picks as f32 / 4.0);
             w.done(PLAYER_FEATURES.len());
         }
 
@@ -1309,6 +1704,10 @@ impl BaseGame {
                 crate::title::CorpType::National => 0.0,
             };
             let or_pos = or_order.iter().position(|s| *s == corp.sym);
+            if let Some(st) = g1846 {
+                self.rl_g1846_corporation(ctx, st, gi, (cs, ent, h, limit), (or_pos, or_order.len(), or_index), reserved, out);
+                continue;
+            }
             let operated = corp.ever_operated
                 || g1822.map_or(false, |st| st.operating_history.get(&corp.sym).copied().unwrap_or(0) > 0);
             let mut w = W::new(&mut out.ent_feat[ent * F_ENT..(ent + 1) * F_ENT]);
@@ -1431,6 +1830,10 @@ impl BaseGame {
             let ent = ent as usize;
             let cs = &spec.companies[ent - spec.e_company0];
             out.ent_type[ent] = cs.ent_type;
+            if let (Some(st), Some(v)) = (g1846, ctx.g46.as_ref()) {
+                self.rl_g1846_company(ctx, st, v, gi, cs, ent, out);
+                continue;
+            }
             let owner = ctx.owner_ent(&co.owner);
             let owner_seat = co.owner.is_player();
             let owner_corp = co.owner.is_corporation();
@@ -1539,6 +1942,30 @@ impl BaseGame {
             out.ent_ptr[ent * P_ENT + 1] = cs.link.as_deref().map_or(PTR_NONE, |s| ctx.corp_ent_sym(s));
             out.ent_hex[ent * P_HEX] = ability_hex;
         }
+        // 1846: a company of the title's list the game does not hold (`first_ed`'s Boomtown and Little Miami, the
+        // Pass cards beyond the player count) is out of the game: a closed token, so indices never move
+        if g1846.is_some() {
+            for (k, cs) in spec.companies.iter().enumerate() {
+                let ent = spec.e_company0 + k;
+                if out.ent_type[ent] != ENT_PAD {
+                    continue;
+                }
+                out.ent_type[ent] = cs.ent_type;
+                let mut w = W::new(&mut out.ent_feat[ent * F_ENT..(ent + 1) * F_ENT]);
+                w.put(cs.value as f32 / sc);
+                w.put(cs.revenue as f32 / spec.max_company_revenue);
+                w.flag(true); // closed
+                w.slice(2);
+                w.flag(true); // unowned
+                w.flag(cs.auctionable);
+                w.slice(7);
+                for a in cs.abilities {
+                    w.flag(a);
+                }
+                w.slice(COMPANY_FEATURES.len() - 22);
+                w.done(COMPANY_FEATURES.len());
+            }
+        }
 
         // -- train types --------------------------------------------------------------
         let nt = spec.trains.len();
@@ -1568,6 +1995,12 @@ impl BaseGame {
         for (ti, ts) in spec.trains.iter().enumerate() {
             let ent = spec.e_train0 + ti;
             out.ent_type[ent] = ENT_TRAIN;
+            // 1846 counts its trains by the player count (G1846#num_trains); a variant has no cards of its own
+            let count = match g1846 {
+                Some(_) if ts.count == 0 && ts.visit == 0 => (self.fam46().num_trains)(ts.name, np as u8),
+                _ => ts.count,
+            };
+            let ts = &TrainSpec { count, ..*ts };
             let unlimited = ts.count == u32::MAX;
             let reached = |p: i32| p >= 0 && ctx.phase_idx >= p;
             let mut w = W::new(&mut out.ent_feat[ent * F_ENT..(ent + 1) * F_ENT]);
@@ -1594,6 +2027,8 @@ impl BaseGame {
             w.ratio(ts.max_discount as f32, ts.price as f32);
             w.put(ts.n_events as f32 / 3.0);
             w.flag(ts.count == 0);
+            // -- version 4: an N/M train's stops visited (1846) -----------------------
+            w.put(ts.visit as f32 / 8.0);
             w.done(TRAIN_FEATURES.len());
             let pe = |p: i32| if p >= 0 { (spec.e_phase0 + p as usize) as i32 } else { PTR_NONE };
             out.ent_ptr[ent * P_ENT + 2] = pe(ts.rusts_on);
@@ -1630,6 +2065,186 @@ impl BaseGame {
         }
     }
 
+    /// One 1846 corporation or minor (encoder v4): its state is the family's
+    /// -- the share pool (`rl_g1846_holdings`), the 1-D market, `CorpSt` (the
+    /// par, `operated?`, `Corporation#owner`) -- and a corporation the setup
+    /// removed (the GREEN group's: out of the game, its home a blocking
+    /// token) reads `closed`. A receivership corporation is started, floated
+    /// and without a president (`has_president` 0, no owner pointer).
+    fn rl_g1846_corporation(
+        &self,
+        ctx: &Ctx,
+        st: &crate::g1846::G1846State,
+        gi: usize,
+        (cs, ent, h, limit): (&CorpSpec, usize, &Holdings, f32),
+        (or_pos, or_len, or_index): (Option<usize>, usize, usize),
+        reserved: &[i32],
+        out: &mut TokenEncoding,
+    ) {
+        let spec = ctx.spec;
+        let corp = &self.corporations[gi];
+        let sym = corp.sym.as_str();
+        let minor = st.minors.iter().any(|m| m == sym);
+        let removed = st.removals.iter().any(|r| r == sym);
+        let cst = st.corps.get(sym);
+        let cell = cst.and_then(|c| c.price).and_then(|at| st.market.cell(at));
+        let sp = st.shares.share_percent(sym); // 10; 0 for a minor (no certificates)
+        let total_units = if sp > 0 { st.shares.total_shares(sym) } else { 0 };
+        let unit = if sp > 0 { sp as f32 } else { corp.share_unit_percent.max(1) as f32 };
+        let tu = total_units.max(1) as f32;
+        let started = if minor { corp.floated } else { cst.map_or(false, |c| c.ipoed) };
+        let operated = corp.ever_operated || cst.map_or(false, |c| c.operated);
+        let mut w = W::new(&mut out.ent_feat[ent * F_ENT..(ent + 1) * F_ENT]);
+        w.flag(started);
+        w.flag(corp.floated);
+        w.flag(operated);
+        w.flag(corp.closed || removed);
+        w.put(corp.cash as f32 / ctx.sc);
+        match cell {
+            Some(c) => {
+                w.put(c.price as f32 / spec.max_market_price);
+                w.put(0.0); // no par price is kept: a treasury share sells at the market price (`market_price_ipo`)
+                w.put(c.row as f32 / spec.market_rows);
+                w.put(c.column as f32 / spec.market_cols);
+                let z = w.slice(MARKET_ZONES.len());
+                for t in &c.types {
+                    if let Some(zi) = vocab_index(MARKET_ZONES, t.name()) {
+                        z[zi] = 1.0;
+                    }
+                }
+            }
+            None => {
+                w.slice(4 + MARKET_ZONES.len());
+            }
+        }
+        w.put(h.ipo_pct as f32 / unit / tu);
+        w.put(h.market_pct as f32 / unit / tu);
+        w.put(h.other_pct as f32 / unit / tu);
+        w.put(total_units as f32 / 10.0);
+        w.put(if total_units > 0 { st.shares.presidents_percent(sym) as f32 / unit / tu } else { 0.0 });
+        w.put(unit / 100.0);
+        w.put(corp.float_percent as f32 / 100.0);
+        w.flag(corp.capitalization == crate::title::Capitalization::Incremental);
+        let n_tok = corp.tokens.len() as f32;
+        w.put(n_tok / 8.0);
+        w.ratio(corp.tokens.iter().filter(|t| t.used).count() as f32, n_tok);
+        w.put(corp.next_token_price().unwrap_or(0) as f32 / spec.max_token_price);
+        w.slice(2); // loans
+        // obsolete trains do not count toward the limit (OBSOLETE_TRAINS_COUNT_FOR_LIMIT false)
+        let n_trains = corp.trains.len() as f32;
+        let counted = if removed { 0.0 } else { self.g1846_num_corp_trains(sym) as f32 };
+        w.put(n_trains / 4.0);
+        w.put((limit - counted) / 4.0);
+        w.put(limit / 4.0);
+        w.put(or_pos.map_or(0.0, |p| p as f32 / ((or_len as f32 - 1.0).max(1.0))));
+        w.flag(or_pos.is_some());
+        w.flag(or_pos.map_or(false, |p| p < or_index));
+        w.flag(self.round_state.active_entity_id.0.strip_prefix("corp:") == Some(sym));
+        w.flag(ctx.presidents[gi].is_some());
+        w.put(corp.max_ownership_percent as f32 / 100.0);
+        w.flag(corp.always_market_price);
+        w.flag(!minor && !removed && self.title_def().corporation_startable(sym, &self.phase.name));
+        w.flag(reserved.contains(&(ent as i32)));
+        w.slice(2); // destination, exchange tokens
+        for s in 0..MAX_SEATS {
+            w.put(h.seat_pct[s] as f32 / 100.0);
+        }
+        w.put(h.market_pct as f32 / 100.0);
+        w.put(h.ipo_pct as f32 / 100.0);
+        // -- version 2 columns: its live token abilities (ERIE's, IC's, PRR's, B&O's reserved stations) ------------
+        w.slice(3); // payouts, winding down, subject
+        let tokens = if minor {
+            0
+        } else {
+            self.g1846_own_abilities(sym, false).iter().filter(|a| a.def.kind == "token").count()
+        };
+        w.put(tokens as f32 / 2.0);
+        w.put(0.0); // pending token
+        w.done(CORPORATION_FEATURES.len());
+        out.ent_ptr[ent * P_ENT] = ctx.presidents[gi].map_or(PTR_NONE, |p| ctx.seat_ent(p));
+        out.ent_hex[ent * P_HEX] = if cs.home_hex >= 0 {
+            cs.home_hex
+        } else {
+            corp.tokens
+                .first()
+                .filter(|t| t.used)
+                .and_then(|t| spec.hex_index.get(t.city_hex_id.as_str()))
+                .map_or(PTR_NONE, |&i| i as i32)
+        };
+    }
+
+    /// One 1846 company (encoder v4): its owner as the mover sees it
+    /// ([`G46View`]: the blind draft), the draft's offer as `up_for_auction`
+    /// at its price, a bankrupt player's inert private (the bank's) as
+    /// `no_buy`, its abilities from the family table (uses left, the
+    /// Steamboat's per-OR use), the hex it is assigned to (`assigned`, the
+    /// `ent_hex` home) and the corporation it is assigned to (the `link`
+    /// pointer), a company in the middle of its paired lays as `subject`.
+    #[allow(clippy::too_many_arguments)]
+    fn rl_g1846_company(
+        &self,
+        ctx: &Ctx,
+        st: &crate::g1846::G1846State,
+        v: &G46View,
+        gi: usize,
+        cs: &CompanySpec,
+        ent: usize,
+        out: &mut TokenEncoding,
+    ) {
+        let sc = ctx.sc;
+        let co = &self.companies[gi];
+        let sym = co.sym.as_str();
+        let owner_id = &v.co_owner[gi];
+        let (owner_seat, owner_corp) = (owner_id.is_player(), owner_id.is_corporation());
+        let offered = v.co_offered[gi];
+        let own = self.g1846_own_abilities(sym, true);
+        let had_abilities = !self.fam46().company_abilities_of(sym).is_empty();
+        let mut w = W::new(&mut out.ent_feat[ent * F_ENT..(ent + 1) * F_ENT]);
+        w.put(co.value as f32 / sc);
+        w.put(co.revenue as f32 / ctx.spec.max_company_revenue);
+        w.flag(co.closed);
+        w.flag(owner_seat);
+        w.flag(owner_corp);
+        w.flag(!owner_seat && !owner_corp);
+        w.flag(cs.auctionable);
+        w.flag(offered);
+        w.put(if offered { self.g1846_min_bid(sym) as f32 / sc } else { 0.0 });
+        w.slice(2); // high bid, bids
+        w.put(co.discount as f32 / sc);
+        w.flag(co.no_buy || self.g1846_inert_company(sym));
+        w.flag(!co.closed && had_abilities && own.is_empty());
+        for a in cs.abilities {
+            w.flag(a);
+        }
+        w.slice(MAX_SEATS); // bids
+        // -- version 2 columns -----------------------------------------------------------------------------------
+        w.slice(4); // cash, holdings, bid boxes
+        let usable = |k: &str| matches!(k, "token" | "tile_lay" | "assign_hexes" | "assign_corporation");
+        let rts: Vec<_> = own.iter().filter(|a| usable(a.def.kind)).map(|a| (a, self.g1846_abil_rt(a))).collect();
+        let uses: i32 = rts.iter().map(|(_, rt)| rt.count.map_or(1, |c| c.max(0))).sum();
+        w.put(uses as f32 / 3.0);
+        let per_or: u32 = rts.iter().filter_map(|(a, _)| a.def.count_per_or).sum();
+        let this_or: u32 = rts.iter().filter(|(a, _)| a.def.count_per_or.is_some()).map(|(_, rt)| rt.count_this_or).sum();
+        w.ratio(this_or as f32, per_or as f32);
+        let assigned = st.hex_assign.iter().find(|(_, cos)| cos.iter().any(|c| c == sym)).map(|(h, _)| h.as_str());
+        let assigned_hex = assigned.and_then(|h| ctx.spec.hex_index.get(h)).map(|&i| i as i32);
+        w.flag(assigned_hex.is_some());
+        let mid_use = st.round.kind == crate::g1846::RoundKind::Operating && st.round.oper.st_company.as_deref() == Some(sym);
+        w.flag(mid_use);
+        w.put(0.0); // holds a train
+        // -- version 4 ----------------------------------------------------------------------------------------------
+        w.flag(v.co_hidden[gi]);
+        w.done(COMPANY_FEATURES.len());
+        out.ent_ptr[ent * P_ENT] = ctx.owner_ent(owner_id);
+        // the corporation it is assigned to (Meat Packing, the Steamboat, Boomtown: its route bonus)
+        out.ent_ptr[ent * P_ENT + 1] = st
+            .corp_assign
+            .iter()
+            .find(|(_, cos)| cos.iter().any(|c| c == sym))
+            .map_or(PTR_NONE, |(c, _)| ctx.corp_ent_sym(c));
+        out.ent_hex[ent * P_HEX] = assigned_hex.unwrap_or(cs.ability_hex);
+    }
+
     // -- relations ---------------------------------------------------------------------
 
     fn rl_encode_relations(&self, ctx: &Ctx, holdings: &[Holdings], out: &mut TokenEncoding) {
@@ -1655,7 +2270,7 @@ impl BaseGame {
             for &(holder, pct) in h.corp_holders.iter().chain(&h.company_holders) {
                 push(holder, ce, REL_SHARES, pct as f32 / 100.0);
             }
-            if let Some(p) = corp.president_id() {
+            if let Some(p) = ctx.presidents[gi] {
                 push(ctx.seat_ent(p), ce, REL_PRESIDENT, 1.0);
             }
             // trains held, by type in spec order
@@ -1678,7 +2293,7 @@ impl BaseGame {
             if co.closed || ent < 0 {
                 continue;
             }
-            push(ctx.owner_ent(&co.owner), ent, REL_OWNS, 1.0);
+            push(ctx.owner_ent(ctx.company_owner(gi)), ent, REL_OWNS, 1.0);
         }
         // the 1822 family's train privates: the train each reserves
         if let Some(st) = self.g1822.as_deref() {
@@ -1692,8 +2307,9 @@ impl BaseGame {
                 }
             }
         }
-        // standing bids
+        // standing bids (1846 has none: its draft is blind picks)
         match (&self.round, self.g1822.as_deref()) {
+            _ if self.g1846.is_some() => {}
             (_, Some(st)) => {
                 for (gi, co) in self.companies.iter().enumerate() {
                     if let Some(bids) = st.round.bids.get(&co.sym) {
@@ -1731,6 +2347,20 @@ impl BaseGame {
             let pid = ctx.seat_ids[(s + ctx.rotation) % ctx.np];
             let seat = RlSpec::seat_entity(s) as i32;
             match (&self.round, self.g1822.as_deref()) {
+                _ if self.g1846.is_some() => {
+                    use crate::g1846::{stock::Sold, RoundKind};
+                    let st = self.g46();
+                    if st.round.kind != RoundKind::Stock {
+                        continue;
+                    }
+                    if let Some(m) = st.round.stock.players_sold.get(&pid) {
+                        for (gi, corp) in self.corporations.iter().enumerate() {
+                            if let Some(when) = m.get(&corp.sym) {
+                                push(seat, ctx.corp_ent[gi], REL_SOLD, if *when == Sold::Now { 1.0 } else { 0.5 });
+                            }
+                        }
+                    }
+                }
                 (_, Some(st)) => {
                     if let Some(m) = st.round.players_sold.get(&pid) {
                         for (gi, corp) in self.corporations.iter().enumerate() {

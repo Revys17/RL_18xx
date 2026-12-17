@@ -21,10 +21,11 @@
 //! (mutually exclusive, as Ruby's MUTEX_RULES) are supported; 3-5 players.
 //!
 //! 1846 is in the RL registry (`title::all_titles`) with the generator
-//! layout `1846-v1` (`crate::rl::g1846`, docs/rl_descriptors.md "1846"); its
-//! token encoder is not there yet (`rl_token_encoder_ready` false), and the
-//! legacy flat encoder never will be. The site's trimmed wasm package keeps
-//! it a rules title (`title::rules_titles`).
+//! layout `1846-v1` (`crate::rl::g1846`, docs/rl_descriptors.md "1846") and
+//! the token encoder since its version 4 (`crate::rl::encode`,
+//! docs/rl_encoder.md "Version 4"); the legacy flat encoder never will be.
+//! The site's trimmed wasm package keeps it a rules title
+//! (`title::rules_titles`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -164,11 +165,6 @@ impl GameTitle for G1846 {
     /// the generator's moves (`g1846/legal.rs`, `legal_or.rs`).
     fn rl_layout_kind(&self) -> super::RlLayoutKind {
         super::RlLayoutKind::Generator
-    }
-    /// The token encoder comes with the next step (its spec, vocabularies
-    /// and the draft's hidden picks).
-    fn rl_token_encoder_ready(&self) -> bool {
-        false
     }
     /// The trains and, after each, its N/M variants (TRAIN_VARIANTS): 2, 4,
     /// 3/5, 5, 4/6, 6, 7/8. A train bought as a variant is that type (its

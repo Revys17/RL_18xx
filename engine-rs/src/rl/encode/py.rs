@@ -162,6 +162,19 @@ pub fn rl_encode_batch<'py>(
     Batch::stack(&encs, dedupe_maps).into_dict(py)
 }
 
+#[pymethods]
+impl BaseGame {
+    /// The player deciding the current move: the token encoder's seat 0
+    /// (`meta[5]` indexes it in `players`), the seat a search tree backs up
+    /// (`rl_mover_id`). None when the game is over or nobody acts. 1846: a
+    /// receivership corporation's decisions (its run, a crowded one's
+    /// discard) are the first non-bankrupt player's in the current order.
+    #[pyo3(name = "rl_mover")]
+    fn rl_mover_py(&self) -> Option<u32> {
+        self.rl_mover_id()
+    }
+}
+
 /// Registers the encoder's functions (called from `rl::py::register`).
 pub fn register(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rl_encode_batch, m)?)?;

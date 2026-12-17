@@ -433,4 +433,4 @@ pub fn rl_moves(g: &mut BaseGame, policy: CrossPlayerPolicy) -> Result<Vec<Move>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -59,8 +59,12 @@ NUM_CELLS = price_pmf.NUM_CELLS
 #: Running encoder version -> older encoder versions whose checkpoints load: the newer version only appends
 #: columns inside the packed widths, and they are 0 wherever the older one could encode (version 3 appends 1822's
 #: rule flags to the global token: a version 2 network sees exactly its old inputs for every title and base-rules
-#: 1822, and untrained weights on the flags of 1822's optional-rules games -- fine-tune it on those).
-COMPATIBLE_ENCODER_VERSIONS = {3: (2,)}
+#: 1822, and untrained weights on the flags of 1822's optional-rules games -- fine-tune it on those). Version 4
+#: adds 1846 (a title, the Draft round, two step kinds and three labels appended to the vocabularies; columns
+#: appended to the global, player, company and train tokens, 0 for every other title; F_ENT and F_HEX unchanged):
+#: a version 2 or 3 network sees exactly its old inputs on its titles, and refuses 1846 positions (``check_inputs``:
+#: the title id is past its vocabulary) until it is extended and trained on them.
+COMPATIBLE_ENCODER_VERSIONS = {4: (2, 3)}
 #: Large negative logit for masked entries: finite under bf16 / fp16, ``exp`` underflows to 0 in fp32.
 MASKED = -1e4
 

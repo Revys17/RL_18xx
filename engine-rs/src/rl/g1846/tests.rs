@@ -160,7 +160,8 @@ fn the_index_paths_stay_apart() {
     assert!(g.rl_indexed_moves(CrossPlayerPolicy::RESTRICTED).is_err(), "the 1867 move type refuses 1846");
     assert!(g.rl_g1822_indexed_moves(CrossPlayerPolicy::RESTRICTED).is_err(), "the 1822 move type refuses 1846");
     let t = crate::title::resolve(TITLE);
-    assert!(t.rl_layout_ready() && !t.rl_encoder_ready() && !t.rl_token_encoder_ready());
+    // the token encoder covers 1846 since its version 4; the legacy flat encoder never will
+    assert!(t.rl_layout_ready() && !t.rl_encoder_ready() && t.rl_token_encoder_ready());
 }
 
 // ---------------------------------------------------------------------------
@@ -498,12 +499,27 @@ pub(crate) fn index_walk(
     max_moves: usize,
     policy: CrossPlayerPolicy,
 ) -> Result<Stats, String> {
+    index_walk_observed(players, seed, rules, max_moves, policy, &mut |_| {})
+}
+
+/// [`index_walk`] with `observe` called on every state it reaches (each
+/// decision's, before the move, and the finished game): the token encoder's
+/// 1846 tests encode the walks' positions (`rl::encode::tests`).
+pub(crate) fn index_walk_observed(
+    players: usize,
+    seed: u64,
+    rules: &[&str],
+    max_moves: usize,
+    policy: CrossPlayerPolicy,
+    observe: &mut dyn FnMut(&BaseGame),
+) -> Result<Stats, String> {
     let lo = lo();
     let mut g = new_game(players, seed, rules);
     let mut rng = StdRng::seed_from_u64(seed ^ 0x1846_5A5A);
     let mut st = Stats { walks: 1, ..Stats::default() };
     let at = |n: usize| format!("1846 {players}p seed {seed} {rules:?} {policy:?} move {n}");
     for n in 0..max_moves {
+        observe(&g);
         if g.finished {
             break;
         }
@@ -582,7 +598,7 @@ pub(crate) fn index_walk(
     Ok(st)
 }
 
-type Walk = (usize, u64, &'static [&'static str], CrossPlayerPolicy);
+pub(crate) type Walk = (usize, u64, &'static [&'static str], CrossPlayerPolicy);
 
 /// Walks on a few threads (`G1846_INDEX_THREADS`, default 8: the machine is
 /// shared); all must pass.
@@ -624,7 +640,7 @@ const RULES: [&[&str]; 5] =
     [&[], &["first_ed"], &["second_ed_co"], &["issue_until_dividends"], &["second_ed_co", "issue_until_dividends"]];
 
 /// `seeds` walks per (player count 3-5, rule set, policy).
-fn walks(seeds: u64) -> Vec<Walk> {
+pub(crate) fn walks(seeds: u64) -> Vec<Walk> {
     let mut w = Vec::new();
     for p in 3..=5usize {
         for (ri, rules) in RULES.iter().enumerate() {

@@ -132,7 +132,8 @@ def check_batch(arrays: dict, games: list) -> None:
         for p in arrays["hex_ptr"][k][:nh].ravel():
             assert p in (-1, -2) or is_corp(p)
         for p in arrays["hex_res"][k][:nh].ravel():
-            assert p == -1 or is_corp(p)
+            # (1846: a company's reserved slot, C&WI's in Chicago)
+            assert p == -1 or is_corp(p) or (game.title == "1846" and types[p] == ENT_TYPES["private"])
         for p in arrays["ent_ptr"][i].ravel():
             assert p == -1 or (0 <= p < ne and mask[p])
         for p in arrays["ent_hex"][i].ravel():
@@ -155,7 +156,7 @@ def test_schema_widths():
     assert s["f_ent"] == max(len(v) for v in s["entity_features"].values())
     assert s["max_seats"] == 6
     assert len(s["meta_columns"]) == s["meta_len"]
-    for title in ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA"):
+    for title in ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846"):
         info = spec_info(title)
         assert len(info["hex_coords"]) == info["num_hexes"] == info["hex_axial"].shape[0]
         assert len(info["entity_names"]) == info["num_entities"] == len(info["entity_types"])
@@ -207,8 +208,8 @@ V1_WIDTHS = {"hex": 106, "global": 29, "player": 16, "major": 53, "minor": 53, "
 def test_v2_columns_are_zero_for_1830_and_1867(positions):
     """Version 2 appends the 1822 family's state, version 3 1822's rule flags; for 1830 and 1867 every appended
     column is 0 (their version-1 columns are pinned bit for bit by the cargo test
-    ``v1_columns_of_1830_and_1867_unchanged``)."""
-    assert SCHEMA["version"] == 3
+    ``v1_columns_of_1830_and_1867_unchanged``); version 4's 1846 columns too."""
+    assert SCHEMA["version"] == 4
     games = [g for key in sorted(positions) for g in positions[key][::7]]
     arrays = encode_batch(games)
     assert not arrays["hex_feat"][..., V1_WIDTHS["hex"] :].any()
@@ -288,6 +289,102 @@ def test_v3_rule_flags_name_the_1822_options():
     for title in ("1867", "1822PNW", "1822MX", "1822CA"):
         game = engine_rs.BaseGame.new_titled(title, players, None, 3)
         assert not encode_batch([game])["ent_feat"][0, 0, cols].any(), title
+
+
+# Encoder version 3's widths: version 4's appended columns are 1846's (docs/rl_encoder.md "Version 4").
+V3_WIDTHS = {"hex": 117, "global": 41, "player": 22, "major": 58, "minor": 58, "national": 58, "private": 37,
+             "concession": 37, "minor_proxy": 37, "train_type": 17, "phase": 22}  # fmt: skip
+
+
+def walk_1846(num_players: int, seed: int, steps: int = 400, every: int = 3, rules=None) -> list:
+    """1846 positions through the index API (``rl_legal_moves_json`` / ``rl_apply_index``), the draft's first."""
+    rng = random.Random(seed * 1_000_003 + num_players)
+    ids = {i + 1: f"Player {i + 1}" for i in range(num_players)}
+    game = engine_rs.BaseGame.new_titled("1846", ids, rules, seed)
+    out = []
+    for step in range(steps):
+        if game.finished:
+            break
+        moves = json.loads(game.rl_legal_moves_json(None))
+        if not moves:
+            break
+        if step % every == 0:
+            out.append(game.pickle_clone())
+        non_pass = [m for m in moves if m["wire"]["type"] != "pass"]
+        m = rng.choice(non_pass if non_pass and rng.random() < 0.75 else moves)
+        price = None
+        if m["range"]:
+            lo, hi, st = m["range"]
+            price = lo + st * rng.randint(0, (hi - lo) // max(st, 1))
+        game.rl_apply_index(m["index"], price, None)
+    return out
+
+
+def test_v4_columns_are_zero_for_other_titles(positions):
+    """Version 4 appends 1846's columns (global, player, company, train); every other title's are 0, and the
+    packed widths do not grow."""
+    assert (SCHEMA["f_ent"], SCHEMA["f_hex"]) == (58, 117)
+    family = [g for k, t in enumerate(("1822", "1822PNW", "1822MX", "1822CA")) for g in walk_1822_family(t, 4, k + 1)]
+    games = [g for key in sorted(positions) for g in positions[key][::7]] + family
+    arrays = encode_batch(games)
+    assert not arrays["hex_feat"][..., V3_WIDTHS["hex"] :].any()
+    for t, name in enumerate(SCHEMA["entity_types"]):
+        if t == 0:
+            continue
+        sel = arrays["ent_type"] == t
+        assert not arrays["ent_feat"][sel][:, V3_WIDTHS[name] :].any(), name
+
+
+def test_g1846_encodes(positions):
+    """1846 (encoder v4) at 3-5 players batches with 1830's: shapes, masks, pointers, determinism; the draft
+    is its own round kind; seat 0 is ``rl_mover()``; the blind draft hides the other players' picks; its
+    train variants are types of their own."""
+    games = [g for n in (3, 4, 5) for g in walk_1846(n, seed=n)]
+    assert len(games) > 100
+    mixed = games + positions[("1830", 4)][:3]
+    for dedupe in (False, True):
+        check_batch(encode_batch(mixed, dedupe_maps=dedupe), mixed)
+    arrays = encode_batch(games)
+    again = encode_batch(games)
+    for key, value in arrays.items():
+        if value is not None:
+            assert np.array_equal(value, again[key]), key
+    rounds = [SCHEMA["round_kinds"][r] for r in arrays["meta"][:, 1]]
+    assert rounds[0] == "Draft" and {"Draft", "Stock", "Operating"} <= set(rounds)
+    assert SCHEMA["step_kinds"][arrays["meta"][0, 2]] == "DraftDistribution"
+    comp = SCHEMA["entity_features"]["private"]
+    hidden, own = comp.index("hidden"), comp.index("owner_seat")
+    private = arrays["ent_type"] == SCHEMA["entity_types"].index("private")
+    for i, g in enumerate(games):
+        mover = g.rl_mover()
+        if mover is not None:
+            assert g.players[int(arrays["meta"][i, 5])].id == mover
+        feat = arrays["ent_feat"][i][private[i]]
+        if rounds[i] == "Draft":
+            assert feat[:, hidden].any(), "the deck below the offer is hidden"
+            # only the mover's picks show an owner, and the mover is seat 0
+            owners = arrays["ent_ptr"][i][private[i]][:, 0]
+            assert set(owners[feat[:, own] > 0].tolist()) <= {1}
+        else:
+            assert not feat[:, hidden].any()
+    trains = [n.split(":", 1)[1] for n in spec_info("1846")["entity_names"] if n.startswith("train:")]
+    assert trains == ["2", "4", "3/5", "5", "4/6", "6", "7/8"]
+
+
+def test_v4_rule_flags_name_the_1846_options():
+    """Version 4: 1846's optional rules are global flags (0 for every other title)."""
+    names = ("rule_first_ed", "rule_second_ed_co", "rule_issue_until_dividends")
+    cols = [SCHEMA["entity_features"]["global"].index(f) for f in names]
+    assert cols == [41, 42, 43]  # appended after version 3's 41 global columns
+    players = {i + 1: f"Player {i + 1}" for i in range(4)}
+    cases = {
+        (): (0, 0, 0),
+        ("first_ed",): (1, 0, 0),
+        ("second_ed_co", "issue_until_dividends"): (0, 1, 1),
+    }
+    for rules, want in cases.items():
+        game = engine_rs.BaseGame.new_titled("1846", players, list(rules) or None, 3)
+        assert tuple(encode_batch([game])["ent_feat"][0, 0, cols].tolist()) == want, rules
 
 
 def test_descriptors_address_tokens(positions):

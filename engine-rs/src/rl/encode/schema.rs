@@ -186,6 +186,20 @@ pub const GLOBAL_FEATURES: &[&str] = &[
     "rule_plus_no_removals",   // 1822+ without the setup removal of three privates
     "rule_plus_single_stack",  // 1822+ privates in one stack filling the three boxes (not by category)
     "rule_tax_haven_multiple", // the tax haven (P16) may own several shares
+    // -- version 4 (1846; 0 for every other title) ---------------------------
+    "rule_first_ed",              // 1846's first edition rules (no Boomtown / Little Miami, smaller removal groups)
+    "rule_second_ed_co",          // 1846: the second edition companies never removed at setup
+    "rule_issue_until_dividends", // 1846: issue / redeem at any point before Dividend (Ruby's timing; else rules 6.2: step A only)
+    "issue_window_open",          // 1846: the operating corporation may still issue or redeem this turn
+    "draft_cards_left",           // 1846: cards left in the blind draft's deck / 20 (public: the deck's size)
+];
+
+/// Version 4's rule flags: 1846's optional rules (global feature, rule), 1 when the game's optional rules hold
+/// it; read from 1846 games only (every other title's are 0).
+pub const RULE_FLAGS_1846: &[(&str, &str)] = &[
+    ("rule_first_ed", "first_ed"),
+    ("rule_second_ed_co", "second_ed_co"),
+    ("rule_issue_until_dividends", "issue_until_dividends"),
 ];
 
 /// Version 3's rule flags: (global feature, the optional rule, the rule it needs). A flag is 1 when the
@@ -223,6 +237,8 @@ pub const PLAYER_FEATURES: &[&str] = &[
     "in_queue",        // in the current sub-step's queue (1822MX: NdeM tile layers, token choosers, bidders)
     "queue_pos",       // position in that queue / (seats - 1)
     "tax_haven_value", // the tax haven this player owns: its cash + shares / sc
+    // -- version 4 (1846; 0 for every other title) ---------------------------
+    "draft_picks",     // cards this player has taken in 1846's blind draft (public: one a turn) / 4
 ];
 
 pub const CORPORATION_FEATURES: &[&str] = &[
@@ -326,6 +342,8 @@ pub const COMPANY_FEATURES: &[&str] = &[
     "assigned",        // its assignment is on the map (`ent_hex` home = that hex)
     "subject",         // the current decision is about it (a company mid-use, the sawmill's choice)
     "holds_train",     // reserves a train for its buyer (`trains` relation to the type)
+    // -- version 4 (1846; 0 for every other title) ---------------------------
+    "hidden",          // its holder is hidden from the mover: 1846's blind draft (the deck, another player's picks)
 ];
 
 pub const TRAIN_FEATURES: &[&str] = &[
@@ -346,6 +364,8 @@ pub const TRAIN_FEATURES: &[&str] = &[
     "max_discount",    // best trade-in discount / price
     "events",          // purchase events / 3
     "variant",         // a variant without cards of its own (1822 '2', 'E')
+    // -- version 4 (1846; 0 for every other title) ---------------------------
+    "visit",           // an N/M train's stops visited / 8 (1846's 3/5, 4/6, 7/8: pays N of M); 0 for a plain train
 ];
 
 pub const PHASE_FEATURES: &[&str] = &[

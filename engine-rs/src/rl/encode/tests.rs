@@ -1,6 +1,8 @@
 //! Cargo tests of the token encoder: schema and vocabulary coverage per
 //! title, geometry, and invariants over random walks of 1830 (2-6 players),
-//! 1867 (3-6) and the 1822 family (their player ranges up to 6). The
+//! 1867 (3-6), the 1822 family (their player ranges up to 6) and 1846 (3-5:
+//! its blind draft's hidden picks, the receivership mover, step 1's index
+//! fuzz walks). The
 //! throughput comparison with the 1830 encoder is `bench_*` (ignored; run
 //! with `--release --ignored --nocapture`).
 
@@ -12,6 +14,7 @@ use rand::{Rng, SeedableRng};
 use super::schema::*;
 use super::spec::*;
 use super::*;
+use crate::entities::EntityId;
 use crate::game::BaseGame;
 use crate::title::CrossPlayerPolicy;
 
@@ -30,6 +33,7 @@ fn player_range(title: &str) -> std::ops::RangeInclusive<usize> {
     match title {
         "1830" => 2..=6,
         "1867" => 3..=6,
+        "1846" => 3..=5,
         t => {
             // every title targets 3-6 players
             let (lo, hi) = crate::title::resolve(t).g1822_family().map_or((3, 6), |f| f.player_range);
@@ -80,6 +84,26 @@ fn step(g: &mut BaseGame, rng: &mut StdRng) -> bool {
             }
             let m = crate::g1867::fuzz::pick(&moves, rng);
             g.g1867_apply_move(&m).is_ok()
+        }
+        "1846" => {
+            let moves = g.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+            if moves.is_empty() {
+                return false;
+            }
+            let non_pass: Vec<_> = moves.iter().filter(|m| m.action.action_type() != "pass").collect();
+            let m = if !non_pass.is_empty() && rng.gen::<f64>() < 0.75 {
+                non_pass[pick(non_pass.len(), rng)].clone()
+            } else {
+                moves[pick(moves.len(), rng)].clone()
+            };
+            let m = match &m.price {
+                Some(r) if r.hi > r.lo => {
+                    let k = (r.hi - r.lo) / r.step.max(1);
+                    m.with_price(r.lo + rng.gen_range(0..=k.min(40)) * r.step)
+                }
+                _ => m,
+            };
+            g.g1846_apply_move(&m).is_ok()
         }
         _ => {
             let moves = g.g1822_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
@@ -164,6 +188,7 @@ fn check(g: &BaseGame, enc: &TokenEncoding, stats: &mut Stats) {
         assert!(enc.ent_feat[j * F_ENT + n..(j + 1) * F_ENT].iter().all(|&v| v == 0.0), "{ctx}: entity {j} tail");
     }
     let is_corp = |x: i32| x >= 0 && (x as usize) < e && matches!(enc.ent_type[x as usize], ENT_MAJOR | ENT_MINOR | ENT_NATIONAL);
+    let is_1846 = g.g1846.is_some();
     let is_seat = |x: i32| x >= 1 && (x as usize) <= MAX_SEATS && enc.ent_type[x as usize] == ENT_PLAYER;
     let valid = |x: i32| x >= 0 && (x as usize) < e && enc.ent_type[x as usize] != ENT_PAD;
 
@@ -177,7 +202,9 @@ fn check(g: &BaseGame, enc: &TokenEncoding, stats: &mut Stats) {
             let k = i * S_MAX + s;
             let (p, r, c) = (enc.hex_ptr[k], enc.hex_res[k], enc.hex_slot_city[k]);
             assert!(p == PTR_NONE || p == PTR_NEUTRAL || is_corp(p), "{ctx}: hex {i} slot {s} ptr {p}");
-            assert!(r == PTR_NONE || is_corp(r), "{ctx}: hex {i} slot {s} reservation {r}");
+            // (1846: a company may hold a slot, C&WI's in Chicago)
+            let is_co = |x: i32| x >= 0 && matches!(enc.ent_type[x as usize], ENT_PRIVATE);
+            assert!(r == PTR_NONE || is_corp(r) || (is_1846 && is_co(r)), "{ctx}: hex {i} slot {s} reservation {r}");
             assert!(c >= -1 && c < ncity, "{ctx}: hex {i} slot {s} city {c} of {ncity}");
             if c < 0 {
                 assert_eq!(p, PTR_NONE);
@@ -254,9 +281,12 @@ fn check(g: &BaseGame, enc: &TokenEncoding, stats: &mut Stats) {
         // a standing bid may be $0 (1822's starting bid-box entries)
         assert!(v > 0.0 || (k == REL_BID && v == 0.0), "{ctx}: relation {k} ({s} -> {d}) value {v}");
     }
-    // shares: each corporation's holdings add up to its certificates
+    // shares: each corporation's holdings add up to its certificates (1846: its share pool's)
     for (gi, c) in g.corporations.iter().enumerate() {
-        let total: u32 = c.shares.iter().map(|s| s.percent as u32).sum();
+        let total: u32 = match g.g1846.as_deref() {
+            Some(st) => st.shares.all.iter().filter(|s| s.corp == c.sym).map(|s| s.percent as u32).sum(),
+            None => c.shares.iter().map(|s| s.percent as u32).sum(),
+        };
         let ent = spec.e_corp0 + spec.corp_index[c.sym.as_str()];
         let f = &enc.ent_feat[ent * F_ENT..(ent + 1) * F_ENT];
         let col = |name: &str| CORPORATION_FEATURES.iter().position(|x| *x == name).unwrap();
@@ -288,8 +318,14 @@ fn check(g: &BaseGame, enc: &TokenEncoding, stats: &mut Stats) {
     // seating order (BaseGame.players), as the descriptor vocabulary
     for s in 0..np {
         let pid = ids[(s + m[5] as usize) % np];
-        // the 1822 family counts its own way (`g1822_num_certs`)
-        let n = if is_family { g.g1822_num_certs(pid) as f32 } else { g.num_certs_internal(pid) as f32 };
+        // the 1822 family and 1846 count their own way (`g1822_num_certs`, `g1846_num_certs`)
+        let n = if is_family {
+            g.g1822_num_certs(pid) as f32
+        } else if is_1846 {
+            g.g1846_num_certs(pid) as f32
+        } else {
+            g.num_certs_internal(pid) as f32
+        };
         let want = (n / (g.cert_limit as f32).max(1.0)).clamp(-FEATURE_CLIP, FEATURE_CLIP);
         assert_eq!(enc.ent_feat[(1 + s) * F_ENT + certs_col], want, "{ctx}: seat {s} certs");
     }
@@ -873,6 +909,464 @@ fn seat_rotation_moves_seats_only() {
 }
 
 // ---------------------------------------------------------------------------
+// 1846 (version 4)
+// ---------------------------------------------------------------------------
+
+/// The global vocabularies are append-only (a trained model embeds their
+/// ids): every id before version 4 is pinned, and 1846's appended ones.
+#[test]
+fn encoder_vocab_ids_are_pinned() {
+    assert_eq!(TITLES, &["1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846"]);
+    assert_eq!(title_id("1846"), 7);
+    assert_eq!(ROUND_KINDS, &["none", "Auction", "Stock", "Operating", "Merger", "Choices", "Draft"]);
+    let v3_steps = [
+        "none", "WaterfallAuction", "SingleItemAuction", "CompanyPendingPar", "BuySellParShares",
+        "BuySellParSharesViaBid", "HomeToken", "MajorTrainless", "Bankrupt", "Exchange", "SpecialTrack",
+        "SpecialToken", "BuyCompany", "BuyCompanyPreloan", "LoanOperations", "RedeemShares", "Track", "Token",
+        "Route", "Dividend", "DiscardTrain", "BuyTrain", "Merge", "PostMergerShares", "ReduceTokens", "Choose",
+        "PendingToken", "FirstTurnHousekeeping", "AcquireCompany", "SpecialChoose", "DestinationToken",
+        "MinorAcquisition", "IssueShares", "Assign", "CashOutNdem", "AuctionNdemTokens", "AssignSawmill",
+        "AcquisitionTrack",
+    ];
+    assert_eq!(&STEP_KINDS[..v3_steps.len()], &v3_steps[..]);
+    assert_eq!(&STEP_KINDS[v3_steps.len()..], &["DraftDistribution", "TrackAndToken"]);
+    let v3_labels =
+        ["B", "NY", "OO", "M", "O", "T", "Y", "BM", "C", "EC", "L", "S", "Por", "Sea", "MC", "A", "CP", "Q", "W", "YP"];
+    assert_eq!(&LABELS[..v3_labels.len()], &v3_labels[..]);
+    assert_eq!(&LABELS[v3_labels.len()..], &["Chi", "E", "Z"]);
+    // the packed widths do not grow (old checkpoints' input layers fit)
+    assert_eq!((F_ENT, F_HEX), (58, 117));
+    assert_eq!(
+        [GLOBAL_FEATURES.len(), PLAYER_FEATURES.len(), CORPORATION_FEATURES.len(), COMPANY_FEATURES.len(), TRAIN_FEATURES.len()],
+        [46, 23, 58, 38, 18]
+    );
+}
+
+/// The 1846 spec: the vocabulary's train types with the N/M variants (a
+/// variant: its train's phases, its own price and pay, no cards of its own),
+/// phases keyed by the train that starts them, the companies' abilities from
+/// the family table, the east-west hexes.
+#[test]
+fn g1846_spec() {
+    let s = rl_spec_for("1846");
+    let names: Vec<&str> = s.trains.iter().map(|t| t.name).collect();
+    assert_eq!(names, vec!["2", "4", "3/5", "5", "4/6", "6", "7/8"]);
+    let t = |n: &str| &s.trains[s.train_index[n]];
+    assert_eq!((t("3/5").distance, t("3/5").visit, t("3/5").price, t("3/5").count), (3, 5, 160, 0));
+    assert_eq!((t("7/8").distance, t("7/8").visit, t("7/8").price), (7, 8, 900));
+    assert_eq!((t("4").distance, t("4").visit), (4, 0));
+    // the 2 is obsolete with the first 5 (phase III) and rusts with the first 6 (IV); a 3/5 as its 4
+    assert_eq!((t("2").obsolete_on, t("2").rusts_on), (2, 3));
+    assert_eq!((t("3/5").obsolete_on, t("4").obsolete_on), (3, 3));
+    assert_eq!(s.phases.iter().map(|p| p.on_train).collect::<Vec<_>>(), vec![-1, 1, 3, 5]);
+    let co = |n: &str| &s.companies[s.company_index[n]];
+    assert!(co("MC").abilities[0] && co("MC").abilities[1], "MC blocks and lays");
+    assert!(co("MPC").abilities[6] && co("SC").abilities[6] && co("BT").abilities[6], "assignment bonuses");
+    assert!(co("C&WI").abilities[2] && co("MAIL").abilities[7]);
+    assert!(co("Pass (1)").abilities.iter().all(|a| !a));
+    let mark = |h: &str| s.hex_marks[s.hex_index[h]];
+    assert_eq!(mark("I1"), MARK_PORT_WEST, "St. Louis");
+    assert_eq!(mark("C5"), MARK_PORT_WEST);
+    for h in ["B18", "C17", "C21", "D22", "E23", "I17", "F22", "G21", "H20"] {
+        assert_eq!(mark(h), MARK_PORT_EAST, "{h}");
+    }
+    assert_eq!(s.hex_marks.iter().filter(|m| **m != 0).count(), 11);
+}
+
+/// Random walks of 1846 at 3-5 players through the shared invariants, and
+/// the rounds and steps they reach.
+#[test]
+fn random_walks_1846() {
+    let mut stats = Stats::default();
+    for players in player_range("1846") {
+        for seed in 1..=3 {
+            walk_and_check("1846", players, seed, 2500, &mut stats);
+        }
+    }
+    eprintln!("1846: {stats:?}");
+    assert!(stats.positions > 3000);
+    assert!(stats.tokens_seen > 0 && stats.reservations_seen > 0);
+    for k in ["Draft", "Stock", "Operating"] {
+        assert!(stats.round_kinds.contains(k), "1846 walks never reached a {k} round");
+    }
+    for k in ["DraftDistribution", "BuySellParShares", "TrackAndToken", "Route", "Dividend", "BuyTrain"] {
+        assert!(stats.step_kinds.contains(k), "1846 walks never reached {k}");
+    }
+}
+
+/// What 1846's encoding must agree with at a position: the mover rule
+/// (receivership: the first non-bankrupt player), the blind draft's view,
+/// the score and the market. Returns (draft, receivership, receivership
+/// discard) positions.
+fn g1846_check(g: &BaseGame, enc: &TokenEncoding) -> (usize, usize, usize) {
+    use crate::g1846::{Ent, RoundKind, Step};
+    let spec = rl_spec_for("1846");
+    let cc = |n: &str| COMPANY_FEATURES.iter().position(|x| *x == n).unwrap();
+    let ctx = format!("1846 {}p move {}", g.players.len(), g.action_log.len());
+    let st = g.g46();
+    let np = g.players.len();
+    let rot = enc.meta[5] as usize;
+    let (mut draft, mut recv, mut recv_discard) = (0, 0, 0);
+    // the mover
+    if let Some(bi) = (!g.finished).then(|| g.g1846_active_step()).flatten() {
+        let owner = match g.g1846_step_current_entity(bi) {
+            Some(Ent::Player(p)) => Some(p),
+            Some(Ent::Corp(c)) => {
+                let o = g.g1846_operator_owner(&c).player_id();
+                if o.is_none() {
+                    recv += 1;
+                    assert!(g.g1846_receivership(&c) || g.g1846_closed(&c), "{ctx}: {c} acts without an owner");
+                    if st.round.steps[bi] == Step::DiscardTrain {
+                        recv_discard += 1;
+                    }
+                }
+                o
+            }
+            _ => g.rl_mover_id(),
+        };
+        let first_live = g.players.iter().find(|p| !p.bankrupt).map(|p| p.id);
+        assert_eq!(g.rl_mover_id(), owner.or(first_live), "{ctx}: mover");
+        assert_eq!(Some(g.players[rot].id), g.rl_mover_id(), "{ctx}: seat 0");
+    }
+    // the blind draft: own picks, the offer, the rest hidden
+    let in_draft = st.round.kind == RoundKind::Draft && !g.finished;
+    let mover = g.rl_mover_id();
+    for k in 0..spec.companies.len() {
+        let j = spec.e_company0 + k;
+        let f = &enc.ent_feat[j * F_ENT..(j + 1) * F_ENT];
+        let Some(gi) = g.company_idx.get(spec.companies[k].sym).copied() else {
+            assert_eq!(f[cc("closed")], 1.0, "{ctx}: an absent company reads closed");
+            continue;
+        };
+        let co = &g.companies[gi];
+        if !in_draft {
+            assert_eq!(f[cc("hidden")], 0.0, "{ctx}: {} hidden after the draft", co.sym);
+            assert_eq!(f[cc("owner_seat")], co.owner.is_player() as u8 as f32, "{ctx}: {}", co.sym);
+            continue;
+        }
+        let offered = g.g1846_draft_available().contains(&co.sym);
+        let mine = mover.map_or(false, |m| co.owner == EntityId::player(m));
+        assert_eq!(f[cc("up_for_auction")], offered as u8 as f32, "{ctx}: {}", co.sym);
+        assert_eq!(f[cc("owner_seat")], mine as u8 as f32, "{ctx}: {}", co.sym);
+        if mine {
+            assert_eq!(enc.ent_ptr[j * P_ENT], 1, "{ctx}: the mover's pick points at seat 0");
+        }
+        assert_eq!(f[cc("hidden")], (!co.closed && !mine && !offered) as u8 as f32, "{ctx}: {}", co.sym);
+    }
+    if in_draft {
+        draft += 1;
+        // no other player's pick shows anywhere: no relation names a company from another seat
+        for r in 0..enc.num_relations() {
+            if enc.rel[r * 3 + 2] == REL_OWNS {
+                assert_eq!(enc.rel[r * 3], 1, "{ctx}: a draft pick of another seat shows");
+            }
+        }
+    }
+    // the score, the market
+    let pc = |n: &str| PLAYER_FEATURES.iter().position(|x| *x == n).unwrap();
+    for s in 0..np {
+        let pid = g.players[(s + rot) % np].id;
+        let want = (g.g1846_player_value(pid) as f32 / g.starting_cash as f32 / 4.0).clamp(-FEATURE_CLIP, FEATURE_CLIP);
+        assert!((enc.ent_feat[(1 + s) * F_ENT + pc("net_worth")] - want).abs() < 1e-5, "{ctx}: seat {s} net worth");
+    }
+    let kc = |n: &str| CORPORATION_FEATURES.iter().position(|x| *x == n).unwrap();
+    for (i, cs) in spec.corps.iter().enumerate() {
+        let j = spec.e_corp0 + i;
+        let f = &enc.ent_feat[j * F_ENT..(j + 1) * F_ENT];
+        let want = g.g1846_price(cs.sym).unwrap_or(0) as f32 / spec.max_market_price;
+        assert_eq!(f[kc("share_price")], want, "{ctx}: {} price", cs.sym);
+        let removed = st.removals.iter().any(|r| r == cs.sym);
+        if removed {
+            assert_eq!(f[kc("closed")], 1.0, "{ctx}: removed {}", cs.sym);
+        }
+    }
+    (draft, recv, recv_discard)
+}
+
+/// Every position of step 1's index fuzz walks (`rl::g1846::tests::walks(1)`:
+/// 3-5 players x every rule set x both policies, every game to its end)
+/// encodes, passes the shared invariants and 1846's own (`g1846_check`), and
+/// encodes the same on a clone.
+#[test]
+fn g1846_fuzz_walks_encode() {
+    use crate::rl::g1846::tests::{index_walk_observed, walks};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let ws = walks(1);
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Result<(usize, [usize; 3], HashSet<&'static str>), String>>> = Mutex::new(Vec::new());
+    let threads: usize = std::env::var("G1846_INDEX_THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(p, seed, rules, pol)) = ws.get(i) else { break };
+                let r = std::panic::catch_unwind(|| {
+                    let mut stats = Stats::default();
+                    let mut counts = [0usize; 3];
+                    let res = index_walk_observed(p, seed, rules, 3000, pol, &mut |g| {
+                        let enc = g.encode_tokens();
+                        check(g, &enc, &mut stats);
+                        assert_eq!(enc, g.clone_for_search().encode_tokens(), "clone encodes differently");
+                        let (d, r, rd) = g1846_check(g, &enc);
+                        counts[0] += d;
+                        counts[1] += r;
+                        counts[2] += rd;
+                    });
+                    res.map(|_| (stats.positions, counts, stats.step_kinds))
+                });
+                let r = r.unwrap_or_else(|e| {
+                    let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
+                    Err(format!("PANIC {p}p seed {seed} {rules:?} {pol:?}: {}", msg.unwrap_or_default()))
+                });
+                results.lock().unwrap().push(r);
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let failures: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    assert!(failures.is_empty(), "{} failures:\n{:#?}", failures.len(), failures);
+    let (mut positions, mut counts, mut kinds) = (0, [0usize; 3], HashSet::new());
+    for (n, c, k) in results.into_iter().flatten() {
+        positions += n;
+        for i in 0..3 {
+            counts[i] += c[i];
+        }
+        kinds.extend(k);
+    }
+    eprintln!(
+        "1846 fuzz walks: {} walks, {positions} positions encoded; draft {}, receivership {} (discards {}); steps {kinds:?}",
+        ws.len(),
+        counts[0],
+        counts[1],
+        counts[2]
+    );
+    assert!(positions > 10_000, "{positions}");
+    assert!(counts[0] > 0 && counts[1] > 0);
+}
+
+/// The blind draft's hidden information: two draft positions that differ only
+/// in what the mover cannot see -- the deck's order below the offered cards,
+/// which of the unseen cards another player holds -- encode identically for
+/// the mover; the mover's own pick is theirs (trading it for an unseen card
+/// changes the encoding); once the draft is over every owner shows. Checked
+/// at every draft position of 3-5 player drafts where the change exists.
+#[test]
+fn g1846_draft_hides_other_picks() {
+    use crate::g1846::RoundKind;
+    // `who`'s first pick and the first card below the offer trade places (owner, deck, the picks)
+    let swap = |g: &BaseGame, who: u32, card: &str| -> BaseGame {
+        let mut b = g.clone_for_search();
+        let (k, pick) = {
+            let ch = &b.g46().round.draft.choices;
+            let (k, (_, v)) = ch.iter().enumerate().find(|(_, (p, v))| *p == who && !v.is_empty()).unwrap();
+            (k, v[0].clone())
+        };
+        b.g46m().round.draft.choices[k].1[0] = card.to_string();
+        let pos = b.g46().round.draft.companies.iter().position(|c| c == card).unwrap();
+        b.g46m().round.draft.companies[pos] = pick.clone();
+        let (ip, ic) = (b.company_idx[&pick], b.company_idx[card]);
+        b.companies[ip].owner = EntityId::none();
+        b.companies[ic].owner = EntityId::player(who);
+        b
+    };
+    let (mut reordered, mut others, mut own, mut drafts) = (0, 0, 0, 0);
+    for players in 3..=5usize {
+        for seed in 1..=4u64 {
+            let mut g = new_game("1846", players, 700 + seed);
+            let mut rng = StdRng::seed_from_u64(seed * 13 + players as u64);
+            while g.g46().round.kind == RoundKind::Draft {
+                let at = format!("{players}p seed {seed} move {}", g.action_log.len());
+                let mover = g.rl_mover_id().expect("a drafter");
+                let base = g.encode_tokens();
+                let d = g.g46().round.draft.clone();
+                let below: Vec<String> = d.companies.iter().skip(d.draw_size).cloned().collect();
+                // (a) the deck below the offer in another order
+                if below.len() >= 2 {
+                    let mut a = g.clone_for_search();
+                    a.g46m().round.draft.companies[d.draw_size..].reverse();
+                    assert_eq!(a.encode_tokens(), base, "{at}: the deck's order shows");
+                    reordered += 1;
+                }
+                if let Some(card) = below.first() {
+                    // (b) another player's pick and an unseen card trade places: nothing changes for the mover
+                    for (p, v) in &d.choices {
+                        if *p != mover && !v.is_empty() {
+                            assert_eq!(swap(&g, *p, card).encode_tokens(), base, "{at}: player {p}'s pick shows");
+                            others += 1;
+                        }
+                    }
+                    // the mover's own pick is theirs: the same trade shows
+                    if d.choices.iter().any(|(p, v)| *p == mover && !v.is_empty()) {
+                        assert_ne!(swap(&g, mover, card).encode_tokens(), base, "{at}: the mover's pick is not encoded");
+                        own += 1;
+                    }
+                }
+                if !step(&mut g, &mut rng) {
+                    break;
+                }
+            }
+            drafts += 1;
+            // the draft's end: every owner public
+            let enc = g.encode_tokens();
+            g1846_check(&g, &enc);
+            let hidden = COMPANY_FEATURES.iter().position(|x| *x == "hidden").unwrap();
+            let company = |j: usize| matches!(enc.ent_type[j], ENT_PRIVATE | ENT_CONCESSION | ENT_MINOR_PROXY);
+            assert!((0..enc.num_entities).all(|j| !company(j) || enc.ent_feat[j * F_ENT + hidden] == 0.0));
+        }
+    }
+    eprintln!("1846 drafts: {drafts}; deck reordered {reordered}, others' picks swapped {others}, own picks {own}");
+    assert!(reordered >= 20 && others >= 20 && own >= 10, "{reordered} {others} {own}");
+}
+
+/// A receivership corporation's discard (Ruby and the site take it from any
+/// non-bankrupt player): the first non-bankrupt player in the current order
+/// decides it -- the encoder's seat 0, `rl_mover_id` (what the search tree and
+/// Python's `BaseGame.rl_mover()` read). Built from walk positions in an
+/// operator's BuyTrain step while a corporation is in receivership: crowded
+/// with depot trains of two types, it discards before the operator buys on.
+#[test]
+fn g1846_receivership_discard_mover() {
+    use crate::g1846::{Ent, Step};
+    let mut checked = 0;
+    for seed in 1..=12u64 {
+        let players = 3 + (seed % 3) as usize;
+        let mut g = new_game("1846", players, 900 + seed);
+        let mut rng = StdRng::seed_from_u64(seed);
+        for _ in 0..3000 {
+            if g.finished {
+                break;
+            }
+            let recv: Vec<String> =
+                g.g46().corporations.iter().filter(|c| !g.g1846_closed(c) && g.g1846_receivership(c)).cloned().collect();
+            // (an operating round past the operator's run: the stock round's DiscardTrain never acts in 1846)
+            let late = g.g46().round.kind == crate::g1846::RoundKind::Operating
+                && g.g1846_active_step().map_or(false, |bi| g.g46().round.steps[bi] == Step::BuyTrain);
+            if let Some(corp) = recv.first().filter(|_| late) {
+                let mut c = g.clone_for_search();
+                // crowd it: depot trains of two types past the limit
+                let ci = c.corp_idx[corp.as_str()];
+                let limit = c.g1846_train_limit() as usize;
+                let mut kinds: Vec<String> = Vec::new();
+                while c.g1846_num_corp_trains(corp) as usize <= limit {
+                    let Some(pos) = c.depot.trains.iter().position(|t| !kinds.contains(&t.name) || kinds.len() >= 2) else { break };
+                    let mut t = c.depot.trains.remove(pos);
+                    if !kinds.contains(&t.name) {
+                        kinds.push(t.name.clone());
+                    }
+                    t.owner = EntityId::corporation(corp);
+                    c.corporations[ci].trains.push(t);
+                }
+                c.g1846_clear_cache();
+                c.g1846_sync_round_view();
+                let bi = c.g1846_active_step();
+                if bi.map_or(true, |bi| c.g46().round.steps[bi] != Step::DiscardTrain) {
+                    // (an operating turn's earlier step blocks: on to the next position)
+                    if !step(&mut g, &mut rng) {
+                        break;
+                    }
+                    continue;
+                }
+                let bi = bi.unwrap();
+                assert_eq!(c.g1846_step_current_entity(bi), Some(Ent::Corp(c.g1846_crowded_corps()[0].clone())));
+                let crowded = c.g1846_crowded_corps()[0].clone();
+                assert!(c.g1846_receivership(&crowded));
+                let first = c.players.iter().find(|p| !p.bankrupt).unwrap().id;
+                assert_eq!(c.rl_mover_id(), Some(first), "seed {seed}");
+                let enc = c.encode_tokens();
+                assert_eq!(c.players[enc.meta[5] as usize].id, first);
+                assert_eq!(enc.meta[2], step_kind_id("DiscardTrain"));
+                assert_eq!(enc.meta[3], rl_spec_for("1846").e_corp0 as i32 + rl_spec_for("1846").corp_index[crowded.as_str()] as i32);
+                let moves = c.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED);
+                assert!(moves.len() >= 2 && moves.iter().all(|m| m.action.action_type() == "discard_train"), "{:?}", moves);
+                // a bankrupt first player passes the decision on
+                let mut b = c.clone_for_search();
+                let k = b.players.iter().position(|p| p.id == first).unwrap();
+                b.players[k].bankrupt = true;
+                let next = b.players.iter().find(|p| !p.bankrupt).unwrap().id;
+                assert_eq!(b.rl_mover_id(), Some(next));
+                checked += 1;
+                break;
+            }
+            if !step(&mut g, &mut rng) {
+                break;
+            }
+        }
+    }
+    eprintln!("1846 receivership discards built and checked: {checked}");
+    assert!(checked >= 3, "{checked}");
+}
+
+/// Encoding reads the game without changing what it does next: Ruby's
+/// memoized active step and the abilities the 1846 view asks about leave the
+/// legal moves (and their prices) as they were. Two copies walked in
+/// lockstep, one encoded at every position, offer the same moves throughout.
+#[test]
+fn g1846_encoding_leaves_the_game_alone() {
+    let wires = |g: &mut BaseGame| -> Vec<String> {
+        g.g1846_legal_moves_with(CrossPlayerPolicy::RESTRICTED)
+            .iter()
+            .map(|m| format!("{} {:?}", g.g1846_move_wire(m), m.price.map(|r| (r.lo, r.hi, r.step))))
+            .collect()
+    };
+    let mut positions = 0;
+    for (players, seed) in [(3usize, 31u64), (4, 32), (5, 33)] {
+        let mut a = new_game("1846", players, seed);
+        let mut b = new_game("1846", players, seed);
+        let mut rng = StdRng::seed_from_u64(seed);
+        for _ in 0..1500 {
+            let _ = a.encode_tokens();
+            assert_eq!(wires(&mut a), wires(&mut b), "{players}p seed {seed} move {}", a.action_log.len());
+            positions += 1;
+            let mut r2 = rng.clone();
+            let (ok_a, ok_b) = (step(&mut a, &mut rng), step(&mut b, &mut r2));
+            assert_eq!(ok_a, ok_b);
+            if !ok_a {
+                break;
+            }
+        }
+        assert_eq!(a.action_log, b.action_log);
+        assert_eq!(a.finished, b.finished);
+    }
+    assert!(positions > 600, "{positions}");
+}
+
+/// Version 4's rule flags: 1846's optional rules on every position of walks
+/// under each rule set; the issue window opens only in an operating turn.
+#[test]
+fn g1846_rule_flags_follow_the_options() {
+    let col = |name: &str| GLOBAL_FEATURES.iter().position(|x| *x == name).unwrap();
+    let cases: &[(&[&str], [f32; 3])] = &[
+        (&[], [0.0, 0.0, 0.0]),
+        (&["first_ed"], [1.0, 0.0, 0.0]),
+        (&["second_ed_co"], [0.0, 1.0, 0.0]),
+        (&["issue_until_dividends"], [0.0, 0.0, 1.0]),
+        (&["second_ed_co", "issue_until_dividends"], [0.0, 1.0, 1.0]),
+    ];
+    for (k, (rules, want)) in cases.iter().enumerate() {
+        let ids: Vec<u32> = (1001..1005).collect();
+        let names: HashMap<u32, String> = ids.iter().map(|&i| (i, format!("Player {i}"))).collect();
+        let mut g =
+            BaseGame::build_seeded("1846", ids, names, rules.iter().map(|r| r.to_string()).collect(), Some(60 + k as u64));
+        let mut rng = StdRng::seed_from_u64(k as u64);
+        let mut window = 0;
+        for _ in 0..600 {
+            let enc = g.encode_tokens();
+            let flags: Vec<f32> = RULE_FLAGS_1846.iter().map(|(f, _)| enc.ent_feat[col(f)]).collect();
+            assert_eq!(flags, want.to_vec(), "{rules:?} at move {}", g.action_log.len());
+            if enc.ent_feat[col("issue_window_open")] == 1.0 {
+                window += 1;
+                assert_eq!(enc.meta[1], round_kind_id("Operating"));
+            }
+            if !step(&mut g, &mut rng) {
+                break;
+            }
+        }
+        assert!(window > 0, "{rules:?}: the issue window never opened");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // version 1's columns of 1830 and 1867 stay bit-identical
 // ---------------------------------------------------------------------------
 
@@ -1035,7 +1529,7 @@ fn time_per_position<F: FnMut(&BaseGame)>(games: &[BaseGame], reps: usize, mut f
 #[test]
 #[ignore]
 fn bench_encoders() {
-    for (title, players) in [("1830", 4), ("1867", 4), ("1822", 4), ("1822PNW", 4), ("1822MX", 4), ("1822CA", 5)] {
+    for (title, players) in [("1830", 4), ("1867", 4), ("1822", 4), ("1822PNW", 4), ("1822MX", 4), ("1822CA", 5), ("1846", 4)] {
         let games = collect_positions(title, players, 3, 1500);
         // the first encoding of a fresh position (the 1822 family's step
         // evaluation fills the game's graph memos), then again (warm: as after

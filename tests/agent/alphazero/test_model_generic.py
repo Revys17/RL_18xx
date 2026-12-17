@@ -544,6 +544,65 @@ def test_g1822_family_positions(mixed):
             assert torch.allclose(alone["win_logits"][0], batch["win_logits"][i], atol=1e-4)
 
 
+def walk_1846(num_players: int, seed: int, steps: int = 500, every: int = 7) -> list:
+    """1846 positions (encoder v4) with their legal actions from the layout ``1846-v1``."""
+    rng = random.Random(seed * 1_000_003 + num_players)
+    ids = {i + 1: f"Player {i + 1}" for i in range(num_players)}
+    game = engine_rs.BaseGame.new_titled("1846", ids, None, seed)
+    out = []
+    for step in range(steps):
+        if game.finished:
+            break
+        moves = json.loads(game.rl_legal_moves_json(None))
+        if not moves:
+            break
+        if step % every == 0:
+            g = game.pickle_clone()
+            out.append((g, legal_of(g)))
+        non_pass = [m for m in moves if m["wire"]["type"] != "pass"]
+        m = rng.choice(non_pass if non_pass and rng.random() < 0.75 else moves)
+        price = None
+        if m["range"]:
+            lo, hi, st = m["range"]
+            price = lo + st * rng.randint(0, (hi - lo) // max(st, 1))
+        game.rl_apply_index(m["index"], price, None)
+    return out
+
+
+def test_g1846_positions(mixed):
+    """1846 positions (encoder v4, the layout 1846-v1's legal rows and prices) in one batch with 1830 / 1867
+    ones: a fresh model's vocabulary covers them (``check_inputs``: the title, the Draft round, 1846's steps
+    and labels), finite outputs and gradients, probabilities sum to 1, the blind draft's positions included,
+    and an 1846 position alone gives the same values as in the padded mixed batch. A model from before 1846
+    was registered (num_titles 7) refuses them."""
+    g1846 = [item for n in (3, 4, 5) for item in walk_1846(n, seed=n)]
+    assert len(g1846) > 40
+    rounds = {V["round_kinds"][r] for r in encode_batch([g for g, _ in g1846])["meta"][:, 1]}
+    assert {"Draft", "Stock", "Operating"} <= rounds
+    items = mixed[:3] + diverse(g1846, 24)
+    model = small_model(11).train()
+    arrays, inputs = inputs_for(items, model=model)  # check_inputs against the fresh model's vocabulary
+    assert 7 in set(np.unique(arrays["meta"][:, 0]).tolist())
+    out, losses = _all_losses(model, arrays, inputs)
+    for name, loss in losses.items():
+        assert torch.isfinite(loss), name
+    sum(losses.values()).backward()
+    sums = torch.zeros(len(items), dtype=torch.float64).index_add(0, inputs["legal_pos"], out["logp"].double().exp())
+    assert torch.allclose(sums, torch.ones_like(sums), atol=1e-4)
+    for key in ("entities", "hexes", "trunk", "win_logits", "score"):
+        assert torch.isfinite(out[key]).all(), key
+    model.eval()
+    with torch.no_grad():
+        batch = model(inputs, value_only=True)
+        i = len(items) - 1
+        alone = model(mg.to_device(mg.build_inputs([items[i][0]])), value_only=True)
+        assert torch.allclose(alone["win_logits"][0], batch["win_logits"][i], atol=1e-4)
+    # a model sized before 1846 (six titles) refuses its positions rather than misreading them
+    old = small_model(11, num_titles=7)
+    with pytest.raises(ValueError, match="title"):
+        inputs_for(items, model=old)
+
+
 def test_price_head_covers_every_legal_price(mixed):
     """``P(price) = P(cell) / |cell|`` sums to 1 over every integer of each priced row's legal range,
     and the price loss is ``-log P(price)``."""

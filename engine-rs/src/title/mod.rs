@@ -420,9 +420,9 @@ pub trait GameTitle: Sync {
     /// Whether the title-generic token encoder (`crate::rl::encode`,
     /// `docs/rl_encoder.md`) covers this title: `rl_spec_for` builds its
     /// spec and `rl_spec_info` serves it. Default true; false for a title
-    /// whose action layout landed before its encoder (1846: `1846-v1`
-    /// first, the encoder is the next step), so no encoder table, test or
-    /// vocabulary iterates it until then.
+    /// whose action layout lands before its encoder, so no encoder table,
+    /// test or vocabulary iterates it until then (1846 between `1846-v1`
+    /// and encoder version 4).
     fn rl_token_encoder_ready(&self) -> bool {
         true
     }

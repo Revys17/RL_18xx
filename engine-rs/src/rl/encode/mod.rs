@@ -62,7 +62,18 @@ pub use spec::{rl_spec_for, RlSpec};
 ///   `docs/rl_encoder.md` "Version 3"). Version 2 checkpoints load
 ///   (`model_generic.COMPATIBLE_ENCODER_VERSIONS`): their inputs are unchanged
 ///   wherever no rule flag is set.
-pub const ENCODER_VERSION: u32 = 3;
+/// * 4 (2026-12-17): 1846. Its state is read from `G1846State` (the share
+///   pool, the 1-D market, the reservations, the icons, the assignments, the
+///   draft), the blind draft's picks and deck are hidden from the mover (own
+///   picks and the offered cards aside), a receivership corporation's
+///   decisions are the first non-bankrupt player's, and the vocabularies gain
+///   the title, the `Draft` round, 1846's steps and labels. Appended columns --
+///   global 5 (1846's optional rules, the issue window, the draft deck),
+///   player 1 (draft picks), company 1 (`hidden`), train 1 (`visit`) -- are 0
+///   for every other title, whose encodings are version 3's bit for bit;
+///   `F_ENT` and `F_HEX` unchanged (`docs/rl_encoder.md` "Version 4").
+///   Version 2 and 3 checkpoints load (`model_generic.COMPATIBLE_ENCODER_VERSIONS`).
+pub const ENCODER_VERSION: u32 = 4;
 
 /// Seat tokens per position (= the value head's width, `encoder::MAX_PLAYERS`).
 pub const MAX_SEATS: usize = crate::encoder::MAX_PLAYERS;
@@ -142,14 +153,17 @@ pub const RELATION_KINDS: &[&str] = &["pad", "shares", "president", "owns_compan
 // ---------------------------------------------------------------------------
 
 /// Title ids (`meta[0]`): index in this list + 1; 0 = unknown.
-pub const TITLES: &[&str] = &["1830", "1867", "1822", "1822PNW", "1822MX", "1822CA"];
+pub const TITLES: &[&str] = &["1830", "1867", "1822", "1822PNW", "1822MX", "1822CA", "1846"];
 
-/// Round kinds (`meta[1]`). 1822's merger round (PNW) shares 1867's id.
-pub const ROUND_KINDS: &[&str] = &["none", "Auction", "Stock", "Operating", "Merger", "Choices"];
+/// Round kinds (`meta[1]`). 1822's merger round (PNW) shares 1867's id;
+/// `Draft` is 1846's blind private draft (v4).
+pub const ROUND_KINDS: &[&str] = &["none", "Auction", "Stock", "Operating", "Merger", "Choices", "Draft"];
 
 /// Step kinds (`meta[2]`): the shared engine's `StepKind` names, the 1822
 /// family's `g1822::Step` names (a name both use is one id), plus
-/// `BuySellParSharesViaBid` (1867's in-stock-round minor auction).
+/// `BuySellParSharesViaBid` (1867's in-stock-round minor auction), then
+/// 1846's own (v4: `DraftDistribution`, `TrackAndToken`; its other steps
+/// share the existing names).
 pub const STEP_KINDS: &[&str] = &[
     "none",
     "WaterfallAuction",
@@ -189,6 +203,9 @@ pub const STEP_KINDS: &[&str] = &[
     "AuctionNdemTokens",
     "AssignSawmill",
     "AcquisitionTrack",
+    // 1846 (v4)
+    "DraftDistribution",
+    "TrackAndToken",
 ];
 
 /// Tile / hex labels (`hex_ids[..., 0]`): 0 = no label, 1 = a label not in
@@ -200,6 +217,8 @@ pub const LABELS: &[&str] = &[
     "M", "O", "T", "Y",
     // 1822 family
     "BM", "C", "EC", "L", "S", "Por", "Sea", "MC", "A", "CP", "Q", "W", "YP",
+    // 1846 (v4; its W is 1822CA's)
+    "Chi", "E", "Z",
 ];
 
 /// Terrain kinds of tile upgrade costs (hex features `terrain_*`).
