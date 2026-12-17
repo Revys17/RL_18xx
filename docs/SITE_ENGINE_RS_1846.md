@@ -367,6 +367,15 @@ The browser runs the engine in its worker. **Move timeout**: the default `ENGINE
 - **Training session**: E1 (the merge's `rules_titles`, d19b1a3), E2 (`g1846_legal_moves_split`, 1b85575), E4
   (`g1846_has_legal_move`, 90f464c: the generator was exponential-ish at a corporation with several pair companies,
   which also concerns any RL walk of 1846), E3 (site tooling, b38f9b5); no rules change; the pins unchanged.
+- **1846 as an RL title (2026-12-17, branch `claude/rl-1846-enc`)**: natively 1846 is in the RL registry
+  (`title::all_titles()`: layout `1846-v1`, encoder v4, the pipeline's `TitleSpec`), while the site's wasm build
+  (`site-titles`) keeps it a rules title. **`src/site` and `src/g1846` stay off the RL registry**: nothing there
+  branches on `all_titles()` / `rules_titles()` membership, `crate::rl` or a layout (only `title::resolve`, which
+  searches both lists), so the site plays 1846 alike in every build. The one shared table built over `all_titles()`,
+  `crate::abilities`' ability maps (which `src/site` reads for any title), has nothing for 1846 in either build
+  because 1846's `CompanyDef::abilities` stay empty (its abilities are `crate::g1846`'s family table); cargo
+  `rl::g1846::tests::shared_company_abilities_stay_empty_for_1846` pins that and fails if they are filled while the
+  native and wasm registries differ.
 
 ## 11. Ruby against the rulebook: differences noticed (for Caleb)
 

@@ -164,6 +164,45 @@ fn the_index_paths_stay_apart() {
     assert!(t.rl_layout_ready() && !t.rl_encoder_ready() && t.rl_token_encoder_ready());
 }
 
+/// The shared ability maps give 1846 nothing, in every build: `abilities::ability_maps` is built over the RL
+/// registry `title::all_titles()`, which holds 1846 in the native builds (training, the server) but not in the
+/// site's wasm build (`site-titles`, where 1846 stays a rules title). The shared site code asks those maps about
+/// any game's companies (`crate::abilities::*` with the game's title: `src/site/view.rs`, `menu.rs`, `rules.rs`,
+/// `log.rs`), so a filled 1846 `CompanyDef::abilities` would make native and wasm answer differently. 1846 reads its
+/// abilities from its own family table (`crate::g1846::family`, `COMPANY_ABILITIES`); keep `CompanyDef::abilities`
+/// empty while the two registries differ (or move 1846 into the wasm registry first).
+#[test]
+fn shared_company_abilities_stay_empty_for_1846() {
+    use crate::title::GameTitle;
+    let t = crate::title::g1846::G1846;
+    let registries_differ = !cfg!(feature = "site-titles");
+    assert!(
+        crate::title::all_titles().iter().any(|x| x.name() == TITLE),
+        "this test runs on a build whose RL registry holds 1846"
+    );
+    let companies = t.companies();
+    assert!(companies.len() >= 12, "the privates, the minors' cards and the Pass cards");
+    for c in &companies {
+        assert!(
+            !registries_differ || c.abilities.is_empty(),
+            "1846's CompanyDef {} has shared abilities: the native and wasm ability maps would differ \
+             (1846 is in all_titles() natively, a rules title under site-titles); keep them in crate::g1846's table",
+            c.sym
+        );
+        assert!(crate::abilities::company_abilities(TITLE, c.sym).is_empty(), "{}", c.sym);
+    }
+    // what a site query of an 1846 company answers natively = what the wasm build (no 1846 entry) answers
+    for c in &companies {
+        assert!(crate::abilities::blocks_hexes(TITLE, c.sym).is_none(), "{}", c.sym);
+        assert!(crate::abilities::tile_lay(TITLE, c.sym).is_none(), "{}", c.sym);
+        assert!(crate::abilities::teleport(TITLE, c.sym).is_none(), "{}", c.sym);
+        assert!(!crate::abilities::no_buy(TITLE, c.sym), "{}", c.sym);
+    }
+    // 1846's own table has them (the engine's abilities are not lost, just not shared)
+    let fam = crate::g1846::family::family_of(TITLE).expect("1846's family table");
+    assert!(!fam.company_abilities_of("MC").is_empty() && !fam.company_abilities_of("C&WI").is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // The index function against the generator
 // ---------------------------------------------------------------------------
