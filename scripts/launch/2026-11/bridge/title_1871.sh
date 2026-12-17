@@ -36,8 +36,11 @@
 #   the longest finished PG smoke game (945 / 1,318). NOT 1.5x the longest game: 1871's bank is unlimited, so a game
 #   ends only at the last phase (one more OR set after the D) or a bankruptcy, and a policy that stops buying trains
 #   plays on to Ruby's turn-100 limit (dnf): 12 of 96 3p and 27 of 96 4p T 0.5 smoke games ran past turn 12, up to
-#   2,454 / 6,453 decisions; the cap cuts such a stall at ~2x a human game and scores it on net worth (the PG smoke:
-#   12 of 208 games, 11 of them 4p). Watch p<n>_max_length per update: a rising rate is a stalling policy.
+#   2,454 / 6,453 decisions; the cap cuts such a stall at ~2x a human game (the PG smoke: 12 of 208 games, 11 of them
+#   4p). Watch p<n>_max_length per update: a rising rate is a stalling policy.
+# - A capped game scores 0 for EVERY seat (`--max-length-scoring all_lose`; gen6 and every other title: net worth as it
+#   stands). On net worth a leader could learn that never buying trains locks its lead in; a draw would pay the
+#   trailing seats to stall instead. All-lose pays no one, so self-play learns to finish games.
 # - Starts: auction 0.5 = the fresh game (the pile auction played by the policy, the piles dealt by a drawn seed),
 #   mid-game 0.3, random opening 0.2 (the auction and SR1 played by uniform random generator moves) -> ~50% fresh games,
 #   ~15% mid-game, ~7% random, ~28% human SR1-end starts. The auction always ends (a lot nobody bids on is the
@@ -57,6 +60,7 @@ TAG=${TAG:-20261217}  # the recipe's date: model_checkpoints_generic/bridge_1871
 DATA_NAME=generic_1871_finished_v1
 PLAYER_MIX=${PLAYER_MIX:-3:57.7,4:42.3}
 CAPS=3:1400,4:1500
+PG_EXTRA=(--max-length-scoring all_lose)  # a capped (stalled) game scores 0 for every seat (header)
 MAX_DECISIONS=1500
 MICROBATCH=1024
 INFER_BATCH=1024

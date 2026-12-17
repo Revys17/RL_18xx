@@ -2657,8 +2657,10 @@ to the 1,000 backstop ~45 h (~105 h).
 ### Open points
 
 * **Stalls** (above, "Decision caps"): the unlimited bank lets a game run to Ruby's turn 100 when nobody buys trains;
-  the smoke model at T 0.5 does it in 28% of its 4-player self-play games. The caps bound the cost; whether PG learns
-  out of it (the cap scores net worth, so a leader may learn to stall) is for the first run's `p4_max_length` to show.
+  the smoke model at T 0.5 does it in 28% of its 4-player self-play games. The caps bound the cost. On net worth (every
+  other title's cap scoring) a leader could learn to stall, and a draw would pay the trailing seats to; so 1871's recipe
+  scores a capped game 0 for every seat (`policy-gradient-generic --max-length-scoring all_lose`,
+  `generic_pg.capped_outcome`, 2026-12-17): stalling pays no one. Watch `p<n>_max_length` fall in the first run.
 * **The 4 emergency issues** of step 1 (games 252530, 254771, 260109, 264026; all in the dataset, train split): the
   generator's issue bundle is cumulative over the whole treasury, Ruby's takes buyable certificates; same index, other
   certificates -- the label is right, the site session's generator fix will make the index's own move Ruby's.

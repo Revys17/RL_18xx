@@ -194,6 +194,11 @@ class GenericPGConfig:
     score_window: int = 2000
     save_game_every: int = 0
     reward: str = "win"
+    #: How a game cut at its decision cap (termination ``max_length``) is scored: ``net_worth`` (the default: placement
+    #: / win share on net worth as it stands) or ``all_lose`` (every seat gets 0 reward, 0 win share and 0 placement
+    #: points, so ending a game on a lead by stalling pays no one; 1871, whose unlimited bank lets a game with no train
+    #: purchases run on to Ruby's turn-100 limit: docs/rl_model.md "1871").
+    max_length_scoring: str = "net_worth"
     #: Trainer device (None: cuda when available) and CPU threads.
     device: Optional[str] = None
     threads: Optional[int] = None
@@ -334,6 +339,8 @@ def check_config(cfg: GenericPGConfig) -> None:
     except ValueError as e:
         raise SystemExit(str(e)) from None
     parse_reward(cfg.reward)
+    if cfg.max_length_scoring not in MAX_LENGTH_SCORING:
+        raise SystemExit(f"--max-length-scoring {cfg.max_length_scoring!r}: one of {', '.join(MAX_LENGTH_SCORING)}")
     if cfg.anchor_every and cfg.anchor_every % cfg.snapshot_every:
         raise SystemExit("--anchor-every must be a multiple of --snapshot-every (the anchor's checkpoint is kept)")
     for path in [cfg.policy_checkpoint, cfg.value_checkpoint, cfg.opponent_checkpoint, cfg.exploiter_of]:
@@ -737,6 +744,17 @@ def game_outcome(raw, seating: Optional[Sequence[int]] = None) -> tuple:
     return worth, win_share, fractions.astype(np.float32)
 
 
+MAX_LENGTH_SCORING = ("net_worth", "all_lose")
+
+
+def capped_outcome(termination: Optional[str], scoring: str, win_share, reward, placement) -> tuple:
+    """``(win_share, reward, placement)`` of a game as the run scores it: unchanged, except a game cut at its decision
+    cap (``max_length``) under ``all_lose`` scoring, where every seat gets zeros (GenericPGConfig.max_length_scoring)."""
+    if termination == "max_length" and scoring == "all_lose":
+        return (np.zeros_like(win_share), np.zeros_like(reward), np.zeros_like(placement))
+    return win_share, reward, placement
+
+
 def seat_rewards(spec: str, worth: np.ndarray, win_share: np.ndarray) -> tuple:
     """``(reward, score target)`` per seat (seating order): the reward is the win share or placement
     points; the critic's score head learns placement points (the reward's own points with ``placement:``)."""
@@ -974,6 +992,9 @@ def play_generic_pg_games(num_games: int, settings: dict) -> dict:
     for g in finished:
         worth, win_share, fractions = game_outcome(g.raw, g.seating)
         reward, placement = seat_rewards(settings["reward"], worth, win_share)
+        win_share, reward, placement = capped_outcome(
+            g.termination, settings.get("max_length_scoring", "net_worth"), win_share, reward, placement
+        )
         rows = []
         for seat, kept in g.reservoir.items():
             for row in kept:
@@ -1726,6 +1747,7 @@ def run(cfg: GenericPGConfig, resume: Optional[str] = None, explicit: Optional[s
             "redraw_all_pass": cfg.redraw_all_pass,
             "save_game_every": cfg.save_game_every,
             "reward": cfg.reward,
+            "max_length_scoring": cfg.max_length_scoring,
             "compress_requests": cfg.compress_requests,
             "league": (
                 {

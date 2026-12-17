@@ -586,6 +586,7 @@ def cmd_policy_gradient_generic(args):
         pool_refresh_every=args.pool_refresh_every,
         save_game_every=args.save_game_every,
         reward=args.reward,
+        max_length_scoring=args.max_length_scoring,
         device=args.device,
         threads=args.threads,
         ref_kl_coef=args.ref_kl_coef,
@@ -1473,6 +1474,11 @@ def build_parser():
     p.add_argument("--pool-refresh-every", type=int, default=5)
     p.add_argument("--save-game-every", type=int, default=0)
     p.add_argument("--reward", type=str, default="win", help="win or placement[:<1st>,<2nd>,...]")
+    p.add_argument(
+        "--max-length-scoring", type=str, default="net_worth", choices=["net_worth", "all_lose"],
+        help="A game cut at its decision cap: scored on net worth as it stands (default) or all_lose (0 for every "
+        "seat, so stalling on a lead pays no one; 1871)",
+    )
     p.add_argument("--device", type=str, default=None, help="Trainer device (default: cuda if available)")
     p.add_argument("--threads", type=int, default=None, help="Torch threads of the trainer")
     # Robustness mechanisms (docs/rl_model.md "Robustness mechanisms"; all off by default). Tempered league members

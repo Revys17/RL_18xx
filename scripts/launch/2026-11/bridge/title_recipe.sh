@@ -224,7 +224,7 @@ step_pg() {
     --entropy-coef 0.0 --learner-temperature 0.5 --opponent-temperature 0.5 --opponent-price-eps 0.0 \
     --max-updates "$MAX_UPDATES" --pool-refresh-every 5 \
     --auction-fraction 0.5 --midgame-fraction 0.3 --random-start-fraction 0.2 --auction-stall-decisions 0 \
-    --start-positions "$START_T" --midgame-positions "$MID_T" "${arm[@]}"
+    --start-positions "$START_T" --midgame-positions "$MID_T" "${arm[@]}" ${PG_EXTRA[@]+"${PG_EXTRA[@]}"}
 }
 
 # Newest learner snapshot that is a multiple of $1 (snapshots at multiples of SNAPSHOT_EVERY are kept for good).

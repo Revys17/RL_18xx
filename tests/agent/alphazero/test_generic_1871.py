@@ -547,3 +547,22 @@ def test_pg_games_and_the_trainers_probabilities(clients, random_model, tmp_path
             assert r.order[0] == r.seat and sorted(r.order.tolist()) == list(range(n))
             assert r.win[0] == g["win_share"][r.seat] and r.advantage == g["reward"][r.seat]
             assert r.win[:n].tolist() == [g["win_share"][i] for i in r.order]
+
+
+def test_a_capped_game_scores_nothing_for_anyone_under_all_lose():
+    """1871's recipe scores a game cut at its decision cap as a loss for every seat (``--max-length-scoring
+    all_lose``): stalling on a lead pays no one. Other terminations, and the default scoring, are unchanged."""
+    import numpy as np
+
+    from rl18xx.agent.alphazero.generic_pg import capped_outcome
+
+    win, reward, place = np.array([1.0, 0.0, 0.0]), np.array([1.0, 0.4, 0.0]), np.array([1.0, 0.4, 0.0])
+    for termination, scoring, zero in [
+        ("max_length", "all_lose", True),
+        ("max_length", "net_worth", False),
+        ("finished", "all_lose", False),
+        ("dead_end", "all_lose", False),
+    ]:
+        out = capped_outcome(termination, scoring, win, reward, place)
+        for got, base in zip(out, (win, reward, place)):
+            assert np.array_equal(got, np.zeros_like(base) if zero else base), (termination, scoring)
