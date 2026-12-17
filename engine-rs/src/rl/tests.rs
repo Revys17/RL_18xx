@@ -159,6 +159,8 @@ fn layout_fingerprints_are_pinned_per_title() {
         ("1822CA", "c65c38fd4001b44f", 390157),
         // 1846's generator layout `1846-v1` (`rl::g1846`).
         ("1846", "a8c43a968b2bfa9e", 23106),
+        // 1871's generator layout `1871-v1` (`rl::g1871`).
+        ("The Old Prince 1871", "a0e7a4595aa6340e", 39370),
     ];
     for (title, fp, total) in pinned {
         let lo = rl_layout(title).unwrap_or_else(|e| panic!("{title}: {e}"));

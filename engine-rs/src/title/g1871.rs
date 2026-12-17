@@ -19,9 +19,11 @@
 //! the engine's optional rules are the printed rules' differences from the
 //! code (`crate::g1871::rules`: `pdf_<x>` / `code_<x>`).
 //!
-//! 1871 is a RULES title: it is registered for play and replay
-//! (`title::rules_titles`), not in the RL registry (`title::all_titles`), so
-//! no RL layout, encoder or vocabulary sees it (docs §0.1: bots later).
+//! 1871 is in the RL registry (`title::all_titles`) with the generator
+//! layout `1871-v1` (`crate::rl::g1871`, docs/rl_descriptors.md "1871"); its
+//! token encoder is not there yet (`rl_token_encoder_ready` false), and the
+//! legacy flat encoder never will be. The site's trimmed wasm package keeps
+//! it a rules title (`title::rules_titles`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -147,14 +149,52 @@ impl GameTitle for G1871 {
     fn generator_cross_player(&self) -> super::CrossPlayerPolicy {
         super::CrossPlayerPolicy::RESTRICTED
     }
-    /// A rules title: no RL bridge (no layout, no encoder; docs §0.1).
+    /// No legacy flat encoder (the 1830-shaped slot layout and encoder).
     fn alphazero_bridge_ready(&self) -> bool {
         false
     }
+    /// The RL layout `1871-v1` (`crate::rl::g1871`): a registry layout over
+    /// the generator's moves (`g1871/legal.rs`, `legal_or.rs`).
     fn rl_layout_kind(&self) -> super::RlLayoutKind {
-        super::RlLayoutKind::None
+        super::RlLayoutKind::Generator
+    }
+    /// The token encoder comes with the next step (its spec, vocabularies,
+    /// the Union Bank as a holder).
+    fn rl_token_encoder_ready(&self) -> bool {
+        false
+    }
+    /// COMPANIES, then the PEIR companies P1-P7 `setup_preround` creates (one
+    /// for each town company but the Mainline and the Shortline: five a
+    /// game, $80, no revenue, `no_buy`; auctioned with the privates, each
+    /// carrying its PEIR share), by the town's number.
+    fn rl_companies(&self) -> Vec<CompanyDef> {
+        let mut v = data::companies();
+        for (sym, name) in PEIR_COMPANIES {
+            v.push(CompanyDef {
+                sym,
+                name,
+                value: 80,
+                revenue: 0,
+                abilities: &[],
+                discount: 0,
+                auctionable: true,
+            });
+        }
+        v
     }
 }
+
+/// The PEIR companies `setup_preround` may create ("P<number>", named "PEIR -
+/// <the town company's name>"), by the town's number (`data::NUMBERS`).
+pub const PEIR_COMPANIES: [(&str, &str); 7] = [
+    ("P1", "PEIR - Souris - 1"),
+    ("P2", "PEIR - Alberton - 2"),
+    ("P3", "PEIR - Mount Stewart - 3"),
+    ("P4", "PEIR - Murray River - 4"),
+    ("P5", "PEIR - Summerside - 5"),
+    ("P6", "PEIR - Georgetown - 6"),
+    ("P7", "PEIR - Charlottetown - 7"),
+];
 
 /// Parse one Ruby market code (the par types `p`, `x`, `z`, `w` read as Par;
 /// `B`, the 400 cell, as Normal — see `market_grid`).

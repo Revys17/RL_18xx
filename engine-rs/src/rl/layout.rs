@@ -22,7 +22,8 @@ pub struct Vocab {
     /// `GameTitle::corporations()` order (every kind: majors, minors,
     /// nationals).
     pub corporations: Vec<&'static str>,
-    /// `GameTitle::companies()` order (auctionable or not).
+    /// `GameTitle::rl_companies()` order (auctionable or not): the
+    /// `companies()`, then any the setup creates (1871's P1-P7).
     pub companies: Vec<&'static str>,
     /// `GameTitle::rl_train_types()`: the `trains()` names in order,
     /// variants included (1822's "2" is a variant of the L card; 1846's N/M
@@ -38,7 +39,7 @@ impl Vocab {
     pub fn for_title(title: &dyn GameTitle) -> Self {
         Vocab {
             corporations: title.corporations().iter().map(|c| c.sym).collect(),
-            companies: title.companies().iter().map(|c| c.sym).collect(),
+            companies: title.rl_companies().iter().map(|c| c.sym).collect(),
             // the `trains()` names (1846: and their N/M variants)
             trains: title.rl_train_types(),
             hexes: title.hex_definitions().iter().map(|h| h.coord).collect(),
@@ -155,7 +156,7 @@ impl Axis {
     /// opening auction offers (1867 hides its "3" phase blocker).
     pub fn companies(slot: u8, title: &dyn GameTitle, auctionable_only: bool) -> Axis {
         let syms = title
-            .companies()
+            .rl_companies()
             .iter()
             .filter(|c| c.auctionable || !auctionable_only)
             .map(|c| c.sym)

@@ -10,12 +10,12 @@
 //!
 //! * [`g1867`]: 1867's registry layout (`1867-v1`) and its move -> index
 //!   function; [`g1822`]: the 1822 family's (`1822-v1`, `1822PNW-v1`,
-//!   `1822MX-v1`, `1822CA-v1`); [`g1846`]: 1846's (`1846-v1`);
-//!   [`generator`]: the index API of generator titles (legal indices,
+//!   `1822MX-v1`, `1822CA-v1`); [`g1846`]: 1846's (`1846-v1`); [`g1871`]:
+//!   1871's (`1871-v1`); [`generator`]: the index API of generator titles (legal indices,
 //!   decode, apply, price range; `rl_legal_moves_json`, ...).
 //!
 //! Titles whose legal moves come from their own generator get a registry
-//! layout (`RlLayoutKind::Generator`; 1867, the 1822 family and 1846).
+//! layout (`RlLayoutKind::Generator`; 1867, the 1822 family, 1846 and 1871).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -30,6 +30,7 @@ pub mod factored_layout;
 pub mod g1822;
 pub mod g1846;
 pub mod g1867;
+pub mod g1871;
 pub mod generator;
 pub mod layout;
 #[cfg(feature = "python")]
