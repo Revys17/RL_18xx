@@ -1,4 +1,4 @@
-"""Bot seats of titles other than 1830 (1867 and 1822): follow the game in the Rust engine, play a title-generic
+"""Bot seats of titles other than 1830 (1867, 1822 and 1822CA): follow the game in the Rust engine, play a title-generic
 policy's own move or (``--title-search``) the move a search of that policy with a title-generic critic chooses. Only
 the local site's connector plays them (``main.py advisor --bots --title-policy 1867=<checkpoint>[@T] [--title-search
 1867=<critic>[#head][@readouts][/c_puct][:options]]``, the same for ``1822=``); the advice, the extension and
@@ -11,7 +11,8 @@ are engine players 1001+ (the 1822 family's minors are "1".."30"), and who acts 
 ``active_players``) plus, on a corporation's turn, the corporation. Its generator already refuses the moves Ruby
 raises on; where every way on is one of those (Ruby's dead ends, ``g1822_ruby_dead_end``) the bots stop and say so,
 and a chosen train purchase from another player's corporation (the generator's fallback to Ruby's full move set
-where the restricted one is empty) stops them too.
+where the restricted one is empty) stops them too. **1822CA** (3-6 players, base rules: its own policy-gradient run's
+counts; the engine plays 2-7, ERS / WRS are other titles the bots don't play) is followed and played the same way.
 
 **Following** (:class:`TitledGame`): the site's action list is filtered as Ruby's ``Game.load`` processes it --
 undo / redo, then each kept action followed by its recorded auto actions
@@ -65,8 +66,8 @@ LOGGER = logging.getLogger(__name__)
 
 #: The titles whose seats the bots can play this way, and their player counts (1867: as the generic runs, 3-6;
 #: 1822: 2-6 -- the user wants 2-player tables "even if its bad": the network pads to 6 seats but never trained
-#: at 2; 7 players need a 7-seat model, docs/rl_model.md).
-TITLES = {"1867": (3, 6), "1822": (2, 6)}
+#: at 2; 7 players need a 7-seat model, docs/rl_model.md; 1822CA: 3-6, the counts its own run trained on).
+TITLES = {"1867": (3, 6), "1822": (2, 6), "1822CA": (3, 6)}
 #: Action fields the site adds or numbers itself.
 SITE_FIELDS = ("id", "created_at", "user")
 #: Searched games whose tree the bots keep after their move (LRU): the next search of that game starts from the
