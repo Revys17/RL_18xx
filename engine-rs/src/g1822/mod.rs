@@ -449,7 +449,13 @@ pub struct G1822State {
     /// Corporations whose Ruby `Graph#route_info` is latched with
     /// `route_train_purchase` (Graph#clear keeps such entries and 1822
     /// never calls clear_graph_for): once a corporation could run a route
-    /// it counts as able to for the rest of the game.
+    /// it counts as able to for the rest of the game. Latched only where
+    /// Ruby computes the graph when it LOADS a game (step actions such as
+    /// can_run_route? / can_token?, a token ability's price, PNW's
+    /// mergers), never by a live-only check (`!@game.loading`: a lay's
+    /// rotation and track restrictions, token and merger connectivity):
+    /// the server rebuilds the state for every next action by loading the
+    /// stored ones (1822CA dev games 1359-1361, 2026-12-17).
     #[serde(default)]
     pub route_purchase: Latch,
     /// 1822PNW: Ruby's Graph cache — the connected hexes/nodes/paths of

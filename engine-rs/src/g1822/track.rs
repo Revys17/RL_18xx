@@ -412,20 +412,16 @@ impl BaseGame {
                 }
                 let hi = *self.hex_idx.get(hex_id.as_str()).ok_or_else(|| GameError::new(format!("Unknown hex {hex_id}")))?;
                 let forest = pnw && self.g1822_pnw_forest_tile(hi);
-                // Ruby computes the operator's graph in legal_tile_rotation?
-                // (before) and check_track_restrictions! (after the lay) —
-                // PNW's rotation check returns early (no graph) for the same
-                // tile and rotation, the cube and H19's city+town tiles.
-                let base = tile_id.split('-').next().unwrap_or(tile_id);
-                let cur = self.hexes[hi].tile.name.split('-').next().unwrap_or("").to_string();
-                let early = pnw
-                    && ((!self.hexes[hi].tile.id.starts_with("preprinted_") && cur == base && self.hexes[hi].tile.rotation == *rotation)
-                        || Self::g1822_pnw_city_and_town_tile(hex_id, base));
-                if !early {
-                    self.g1822_note_graph(&c);
-                }
+                // No Graph#route_info latch here (see G1822State::
+                // route_purchase): the graph Ruby computes in a lay --
+                // legal_tile_rotation? on the map before it,
+                // check_track_restrictions! after -- is a live-only check
+                // (`!@game.loading`), and the server rebuilds the state for
+                // the next action by loading. A purchase-grade route latched
+                // from the pre-lay map kept the Route step of a corporation
+                // the lay left without a route (1822CA dev games 1359-1361:
+                // minor 6's #6 on AG13); a load skips it.
                 self.g1822_lay_tile_action(&c, &c, &[], hex_id, tile_id, *rotation, false)?;
-                self.g1822_note_graph(&c);
                 if !self.g1822_can_lay_tile(&c) {
                     if mx {
                         self.g1822_mx_track_pass_any(i, &c);
@@ -1040,11 +1036,8 @@ impl BaseGame {
                     .map(str::to_string)
                     .ok_or_else(|| GameError::new("company not corporation-owned"))?;
                 let combo = self.g().pending_combo.clone();
-                // legal_tile_rotation? walks the operator's graph (not for
-                // P5's Channel rotation rule).
-                if !Family::is(self.fam().company_lcdr, &co) {
-                    self.g1822_note_graph(&spender);
-                }
+                // (legal_tile_rotation?'s graph is a live-only check: no
+                // route_info latch, as in the Track step's lay)
                 let tile_color = {
                     let base = tile_id.split('-').next().unwrap_or(tile_id);
                     self.tile_catalog.get(base).map(|d| d.color)

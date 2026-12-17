@@ -557,6 +557,9 @@ impl BaseGame {
             if !hexes.is_empty() && !hexes.iter().any(|h| h == hex) {
                 continue;
             }
+            // adjust_token_price_ability! asks the graph's reachable_hexes
+            // in a load too: a full Graph#compute (route_info latch)
+            self.g1822_note_graph(corp);
             let reachable = self
                 .hex_idx
                 .get(hex)
@@ -724,8 +727,8 @@ impl BaseGame {
                     .ok_or_else(|| GameError::new("no tokens"))?;
                 let base_price = self.corporations[self.ci(c)].tokens[tidx].price;
                 let price = self.g1822_token_ability_price(c, &hex, base_price);
-                // Tokener#check_connected computes the corporation's graph.
-                self.g1822_note_graph(c);
+                // (Tokener#check_connected's graph is a live-only check
+                // (`@game.loading` returns first): no route_info latch)
                 let check = hex != self.fam().london_hex;
                 // 1822CA Token#place_token: MULTIPLE_TOKENS_ON_SAME_HEX_ALLOWED
                 let same_hex = self.g1822_is_ca();

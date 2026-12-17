@@ -628,7 +628,8 @@ impl BaseGame {
                 if !lay {
                     return err("Cannot lay coal company now");
                 }
-                self.g1822_note_graph(&spender);
+                // (legal_tile_rotation?'s graph is a live-only check: no
+                // route_info latch, as in the Track step's lay)
                 self.g1822_lay_tile(co, &spender, &[], hi, tile_id, rotation)?;
                 self.rndm().num_laid_track += 1;
                 // the coal token in the new tile's city

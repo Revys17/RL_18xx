@@ -10,7 +10,10 @@ exit-specific destinations, destination tokens re-placed across lays, P10's
 Winnipeg token, the sawmill, grain trains and pullmans attached in the Route
 step ("None" skips), the minor-acquisition bonus lay, the Detroit-Duluth
 opening, the tax haven holding several shares, the bank break's extra OR,
-the stock-market end, player loans, and a 7-player game.
+the stock-market end, player loans, and a 7-player game. Plus one dev-site
+bot game (bots_1359_no_route_after_lay.json, anonymized the same way): a
+lay that leaves a minor without a route skips its Route step as Ruby's load
+does (tests/test_g1822_route_skip.py).
 
 Per-action agreement with Ruby (state after every file action, incl. city
 token slots) is checked offline with scripts/ruby_diff.py --title 1822CA
@@ -30,7 +33,7 @@ pytestmark = pytest.mark.skipif("1822CA" not in supported_titles(), reason="engi
 
 
 def test_fixtures_are_vendored():
-    assert len(FIXTURES) == 7
+    assert len(FIXTURES) == 8
 
 
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.stem)

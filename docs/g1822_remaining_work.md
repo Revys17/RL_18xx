@@ -28,7 +28,7 @@ but no effort goes into 2p/7p-only rules.*
 | Corpus completeness (`scripts/g1822_completeness.py`) | see numbers below |
 | **1822PNW** (3-5p): title, replay, router, generator | done — see "1822PNW" below (17/17 Ruby fixtures, 589/597 corpus + 8 Ruby-rejects-same, zero per-action divergence, router 0 shortfalls, fuzz + Ruby replay clean) |
 | **1822MX** (2-5p): title, replay, router, generator | done — see "1822MX" below (6/6 Ruby fixtures, 363/363 corpus, zero per-action divergence incl. city token slots, router 0 shortfalls, completeness 99.995%, fuzz + Ruby replay clean) |
-| **1822CA** (2-7p, 3-6 for training): title, replay, router, generator | done — see "1822CA" below (7/7 Ruby fixtures, 178/187 corpus + 9 Ruby-rejects-same, zero per-action divergence incl. city token slots, router 1 shortfall, completeness 99.985%, fuzz + Ruby replay clean) |
+| **1822CA** (2-7p, 3-6 for training): title, replay, router, generator | done — see "1822CA" below (7/7 Ruby fixtures, 185/187 corpus since 2026-12-17's Route-skip fix (178 + 9 before; see "Known issues"), zero per-action divergence incl. city token slots, router 1 shortfall, completeness 99.985%, fuzz + Ruby replay clean) |
 
 ### Validation numbers (2026-10-16)
 
@@ -489,6 +489,38 @@ whole 743-game scrape, before vs after: identical — `logs/digest.py`).
   walk stops (`fuzz::ruby_dead_end`).
 * The old corpus mostly predates current Ruby rules; Ruby HEAD rejects
   those records itself (bucket `ruby_rejects_same`).
+* **Fixed 2026-12-17: a Route step Ruby's load skips.** The server
+  rebuilds the state for every next action by LOADING the stored ones
+  (`@loading` on, then the new action live), and a load skips the
+  live-only checks (`!@game.loading`: a lay's `legal_tile_rotation?` and
+  G1822 `check_track_restrictions!`, `Tokener#check_connected`,
+  `process_merge`'s `entity_connects?`) with the graphs they compute. The
+  engine latched `Graph#route_info` (`route_purchase`) from those computes,
+  as the live rig does (`ruby_dump.rb` processes each action live), so a
+  corporation a lay left without a route kept a Route step (only move: an
+  empty `run_routes`) that a load skips (Dividend's `skip!` withholds).
+  1822CA dev games 1359-1361: minor 6 (home AG13, whose preprinted city +
+  town made a purchase-grade route) swapped its L for a 2, then laid #6 on
+  AG13 (town gone, no route): Ruby refused the bot's empty run_routes
+  ("Blocking step Buy Trains cannot process action run_routes"). Now only
+  computes a load makes too latch (Route's `can_run_route?`, Token's
+  `can_token?`, a token ability's price, PNW's mergers). Measured: the CA
+  scrape 178 -> 185/187 (the 7 were refused with "Blocking step Route
+  cannot process action pass" -- this, not old rules); the dev games and
+  all fixtures replay with zero divergence in Ruby's load (`ruby_diff.py
+  --loading`); 1822 / PNW / MX unchanged (corpus, fixtures, walks; base
+  1822's one city + town hex, D35, keeps minor 24 a route to Fishguard
+  after the 57 in all 145 scrape positions where it would matter);
+  `legal_move_walk.py`: 2 of the 8 1822CA walks change from their first
+  such position (`all` ca92d55d... -> ed6cdfb6...). Regression:
+  `tests/test_g1822_route_skip.py` (fixture
+  `1822CA/bots_1359_no_route_after_lay.json`: game 1359 without the
+  refused run_routes). Open, the same class: CA's stale graph after a
+  'remove' acquisition (`ruby_graph_store` in `process_merge`, also a
+  live-only compute): Ruby's server accepts 263806's lay @1533 (load to
+  1532, the lay live) that the engine and the live rig refuse; a faithful
+  emulation needs Ruby's loading-mode graph cache (a Token step's
+  `can_token?` computes it too).
 
 ## 1822PNW (2026-10-18)
 
@@ -927,7 +959,12 @@ overrides, and what the engine does for each:
   rejected at a file action Ruby HEAD also rejects (8 minors passing a
   Route step they must run — old rules — and 263806's stale-graph lay
   above); Ruby per-action diff of all 187: zero state divergence (token
-  slots included) up to those points.
+  slots included) up to those points. **2026-12-17:** 185 outcome match;
+  7 of those "minors passing a Route step" were the live rig's
+  `route_info` latch, not old rules (family "Known issues": a Route step
+  Ruby's load skips). Left: 228127 @910 (Ruby's server refuses it too)
+  and 263806 @1533 (Ruby's server accepts it: the stale graph is the
+  live rig's too, open).
 * **Router check** (20,945 recorded runs): engine = human in 18,629
   (88.9%), above in 2,313 (11.0%; Ruby HEAD validates and prices every one
   at the engine's total), below in 3: Ruby HEAD rejects 2 of those human
@@ -1103,7 +1140,10 @@ filtered).
 # Ruby probe rig (once): clone + gem dir
 git clone --depth 1 https://github.com/tobymao/18xx.git logs/ruby/18xx
 docker run --rm --cpuset-cpus 24-31,56-63 -v $PWD/logs/ruby/gems:/usr/local/bundle ruby:3.2-slim gem install require_all
-# per-action Rust-vs-Ruby diff (first divergence; --verbose shows rows)
+# per-action Rust-vs-Ruby diff (first divergence; --verbose shows rows). Ruby processes each action
+# live by default; --loading processes them as Game.load does (the state the server rebuilds before
+# it accepts the next action: the step flow to match). The live run checks lay / token / merger
+# legality the load skips, but its live-only graph computes can latch route_info (2026-12-17).
 CUDA_VISIBLE_DEVICES="" uv run python scripts/ruby_diff.py --title 1822 tests/fixtures/1822/<fixture>.json
 CUDA_VISIBLE_DEVICES="" uv run python scripts/ruby_diff.py --title 1822 --corpus-dir human_games/scrape_2026_10/1822 <id>...
 # Ruby HEAD outcomes (scores / rejecting action) merged into the results file

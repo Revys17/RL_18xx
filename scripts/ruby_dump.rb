@@ -10,6 +10,15 @@
 # is {"final": true, ...} with Ruby's result and game_end_reason; a line
 # {"id": N, "exception": ...} marks where Ruby itself rejects the record.
 # Players are keyed by SEAT (1-based recorded order) — no names.
+#
+# RUBY_LOADING=1 processes every action with `@loading` on, as Game.load
+# does: the state after each action is the one the server rebuilds before
+# it accepts the next (it loads the stored actions, then processes the new
+# one live). Without it each action is processed live, as the server
+# processes a posted action: live-only checks (lay rotation, track
+# restrictions, token / merge connectivity) run and compute graphs, and a
+# graph computed there can latch Graph#route_info (1822: a lay's rotation
+# check on the pre-lay map kept a Route step the next load skips).
 require 'json'
 $LOAD_PATH.unshift('/18xx/lib')
 require 'engine'
@@ -24,6 +33,7 @@ seat = {}
 data['players'].each_with_index { |p, i| seat[p['id']] = i + 1 }
 
 g = Engine::Game.load(data, at_action: 0)
+g.instance_variable_set(:@loading, true) if ENV['RUBY_LOADING'] == '1'
 title = data['title'].to_s
 
 def snap(g, id, seat, title)

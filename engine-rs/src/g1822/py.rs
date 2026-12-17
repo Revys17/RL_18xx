@@ -280,6 +280,12 @@ impl BaseGame {
         (g.route_available, nodes, hexes)
     }
 
+    /// Debug: whether the corporation's Ruby `Graph#route_info` is latched
+    /// with a purchase-grade route (`G1822State::route_purchase`).
+    fn g1822_route_latched(&self, corp: &str) -> bool {
+        self.g1822.as_deref().map_or(false, |s| s.route_purchase.contains(corp))
+    }
+
     /// Debug: a hex's Ruby `neighbors` (edge, hex) and all adjacency.
     fn g1822_neighbors_debug(&self, hex: &str) -> (Vec<(u8, String)>, Vec<(u8, String)>) {
         let Some(&hi) = self.hex_idx.get(hex) else { return (vec![], vec![]) };

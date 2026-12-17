@@ -25,6 +25,7 @@ Usage:
     ... --title 1822 path/to/fixture.json --verbose   # print every differing row
     ... --audit <corpus-audit.json>                   # that audit's failing games
     ... --results-json logs/ruby/1822_results.json    # Ruby-HEAD scores by seat
+    ... --loading   # Ruby processes the actions as Game.load does (the server's state before each next action)
 
 Mind the id pitfall: Ruby dumps are keyed by FILE action ids; the Rust side
 tags every filtered action with its originating file id (auto_actions
@@ -63,6 +64,10 @@ def ensure_gems(gems: Path) -> None:
 
 # --tokens: also compare each city's tokens slot by slot (1822 family)
 TOKENS = False
+# --loading: Ruby processes every action with @loading on (ruby_dump.rb RUBY_LOADING): the state the server rebuilds
+# before it accepts the next action, where the default (live) processing runs the live-only checks and their graph
+# computes (1822's Graph#route_info latch from a lay's rotation check)
+LOADING = False
 
 # The Ruby rig per title. The default: the ruby:3.2-slim image over a tobymao clone, with the require_all gem
 # dir mounted. 1817's and 1846's reference is the site's fork (--ruby-repo ~/workspace/18xx-next), run in the site's
@@ -89,6 +94,8 @@ def ruby_dump(game_path: Path, out: Path, ruby_repo: Path, gems: Path, title: st
     out.parent.mkdir(parents=True, exist_ok=True)
     script_dir = Path(__file__).resolve().parent
     extra_env = ["-e", "DUMP_TOKENS=1"] if TOKENS else []
+    if LOADING:
+        extra_env += ["-e", "RUBY_LOADING=1"]
     rig = ruby_rig(title)
     network = ["--network", rig["network"]] if rig["network"] else []
     gem_mount = ["-v", f"{gems}:/usr/local/bundle"] if rig["gems"] else []
@@ -476,11 +483,15 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true", help="print the first 8 differing rows")
     ap.add_argument("--tokens", action="store_true", help="also compare city tokens slot by slot (1822 family; "
                     "use a fresh --work dir or --refresh: cached dumps lack them)")
+    ap.add_argument("--loading", action="store_true", help="Ruby processes every action as Game.load does "
+                    "(@loading on: the state the server rebuilds before the next action; live-only checks skipped). "
+                    "Its dumps are cached apart")
     ap.add_argument("--results-json", help="merge Ruby-HEAD outcomes into this JSON: final scores by seat for "
                     "full replays, the rejecting file action for records Ruby HEAD rejects")
     args = ap.parse_args()
-    global TOKENS
+    global TOKENS, LOADING
     TOKENS = args.tokens
+    LOADING = args.loading
     if args.rust_rules:
         RUST_RULES[args.title] = [r for r in args.rust_rules.split(",") if r]
 
@@ -513,7 +524,7 @@ def main() -> int:
         ensure_gems(gems)
 
     def rb(p: Path) -> Path:
-        out = work / f"{args.title}_{p.stem}.rb.jsonl"
+        out = work / f"{args.title}_{p.stem}{'.loading' if LOADING else ''}.rb.jsonl"
         if args.refresh or not out.exists() or out.stat().st_size == 0:
             ruby_dump(p, out, ruby_repo, gems, args.title)
         return out

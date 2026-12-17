@@ -400,11 +400,14 @@ impl BaseGame {
                 }
                 // process_merge's entity_connects? computes the major's graph
                 // (1822CA: Ruby keeps it — a 'remove' token choice does not
-                // clear it, so the acquisition bonus lay sees it stale)
+                // clear it, so the acquisition bonus lay sees it stale). It
+                // is a live-only check (`!@game.loading && ...`), so it
+                // latches no route_info: the server rebuilds the next
+                // action's state by loading. (The stale graph is the live
+                // view too: docs/g1822_remaining_work.md "Known issues".)
                 if self.g1822_is_ca() {
                     self.g1822_ruby_graph_store(&c);
                 }
-                self.g1822_note_graph(&c);
                 let pay = self.g1822_pay_choices(&c, corporation_sym);
                 let tokens = if self.g1822_exchange_tokens(&c) > 0 {
                     vec!["replace".to_string(), "exchange".to_string()]

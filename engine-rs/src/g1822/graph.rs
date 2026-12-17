@@ -860,8 +860,9 @@ impl BaseGame {
             .map_or(false, |part| part.contains("ignore:1"))
     }
 
-    /// A Ruby Graph#compute for `corp` happened here: latch a
-    /// purchase-grade route (see G1822State::route_purchase).
+    /// A Ruby Graph#compute for `corp` happened here, in a load as well as
+    /// live: latch a purchase-grade route (see G1822State::route_purchase;
+    /// never call it for a live-only check).
     pub(crate) fn g1822_note_graph(&self, corp: &str) {
         if self.g().route_purchase.contains(corp) {
             return;
