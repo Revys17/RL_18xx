@@ -1,6 +1,6 @@
 # The site on engine-rs: 1871 (package A, the engine site layer)
 
-Status: **package A built, 2026-12-01; the verification's findings fixed (§13)** (branch `site/engine-rs-1871`, RL_18xx worktree `.claude/worktrees/site-engine-1871`,
+Status: **package A built, 2026-12-01; the verification's findings fixed (§13); the rules synced to upstream 389f41a, 2026-12-17 (§14)** (branch `site/engine-rs-1871`, RL_18xx worktree `.claude/worktrees/site-engine-1871`,
 from `site/site-polish-1` 05fd367 -- production's engine pin -- with `port/g1871` 83549d3 merged; nothing pushed, nothing
 merged into master). "The Old Prince 1871" joins 1830, 1867, 1822, 1822CA, 1817 and 1846 on the site's Rust engine:
 **3-4 players, people only** (no bot seat; `BOT_TITLES` unchanged), the twelve printed-rules switches as optional
@@ -544,3 +544,40 @@ presiding, a lay's hex.
   (its `client/` and `engine-rs/` are this round's).
 - **Training session**: nothing new to review outside `src/site` (E1 and E2 of §2 stay the only edits there); no rules
   change, no pin moved.
+
+## 14. Upstream 389f41a (2026-12-17): the rules sync, the site's part
+
+Caleb's standing decision for 1871 is that the rules on 18xx.games are the official version and the site follows them
+when they change. Upstream changed them twice after 0721e11 (c6f8bd434, the auto-floating programs; cc975d0c8, the
+Union Bank's emergency money and the treasury's issue first): the engine side is `docs/RUST_PORT_1817_1871_1846.md`
+§13.49 (branch `rules/1871-upstream-sync`, the commits 22331ae, df2970d, 1738ee1); the server side is rl18xx-next
+`next/1871-upstream-sync` (its `docs/rl18xx-next/ENGINE_RS.md` "Re-pinned to RL_18xx 1738ee1"). Scratch:
+`$U=/tmp/claude-1000/-home-revys-workspace/252285c2-5545-52b0-bcda-165a3e4e9ceb/scratchpad/1871-sync`.
+
+**`src/site/g1871` changes** (in the two rules commits; nothing else outside `src/g1871`):
+- `autos.rs` (22331ae): a buy program for a company not started is disabled at once, "<corp> has not been started
+  yet", before Base's end condition (Ruby's order). The page offers buy programs only for started companies already
+  (`view.rs` `programs`' `buyable`: ipoed, with market shares), so this answers only a program posted for another; the
+  auto-float itself ("buy until floated", always from the market: `fromMarketOnly`) is unchanged.
+- `mod.rs` (df2970d): the lobby's words for the two switches the code now shares most of. `ub_emr_order`: the code's
+  reading is "Union Bank pays first, one sale a company" (the Union Bank pays and sells first, then its owner; the two
+  share one sale of each company's shares, as 18xx.games plays it), the printed rules' "Union Bank pays first, sales
+  apart" (each may sell a company's shares once, the owner only what the Union Bank's cash leaves short).
+  `emr_treasury_first`: the code's "Forced train buy: the treasury first, any part" (as many treasury shares as the
+  company chooses, then the president pays), the printed rules' "the whole treasury first" (all of it in one sale).
+  Before, the code's readings were worded "pool their money" and "the president may sell first", no longer true.
+- `menu.rs` (df2970d): a Union-Bank-presided company's forced buy says "its treasury shares are sold first, then the
+  Union Bank pays and sells, then you" (was "the Union Bank's and your money (pooled)").
+- The menus themselves follow the generator: in a forced buy of a company the Union Bank presides, its owner's sales
+  appear only once the Union Bank has nothing left to sell and its cash and the company's are short; no president's,
+  Union Bank's or owner's sale while the company's emergency issue is due (the issue's facts, `issue`, come first);
+  no bankruptcy then; a stock-round turn left with only an exchange lists `pass` (and the company's exchange).
+
+**Checks** (the new engine `1738ee1`):
+
+| Check | Result |
+|---|---|
+| The menus against RESTRICTED (`site_replay --restricted-check --title 1871`, §8.2's binding check) | the scrape: **513,626 / 513,626 positions equal** (883 whole games and the 34 records upstream 389f41a refuses, to that action), 5,326,911 moves, **0 menu-only, 0 engine-only, 0 fallback, 0 facts outside the moves, 0 moves without a fact**, 110,406 / 110,406 cross-player positions named, 3,047 Union Bank turns, 2,908 consent positions, 0 dead ends, 0 Union Bank leaks; the fixtures, generated games and the case: **3,702 / 3,702** |
+| Recorded moves through the authority (`site_replay --authority`, every 7th of the 699 scrape games with a buy program: 100 games) | 58,289 moves, 56,937 accepted: the refusals are 1,347 runs that aren't the router's (§10 1) and the 5 president's sales of those games that cc975d0c8 refuses (each game stops there); **auto-action groups 3,230 / 3,263 equal**: the 33 others are 31 programs the record disabled after a purchase ("Cannot buy X from market") where the new rules pass and go on buying (several to "X is floated"), 1 program for a company not started (now disabled at once), and 2 of the renamed-player class (§8.3) |
+| The pages' engine (the wasm packages `67f07725c66a` and `1738ee108e78`) | the six other titles' fixtures and generated games: identical everywhere; 1871 (6 games, 7,408 positions, 13,125 menus): 78 menus differ, 70 only in Ruby's `types` of an exchange-only stock turn (c6f8bd434), 3 forced buys without the president's sales while the issue is due, 1 company the Union Bank presides that needn't buy without its owner's two sales, 4 forced buys with the new words |
+| rl18xx-next (dev :9301, the scratch stack) | rl18xx-next `ENGINE_RS.md` "Re-pinned to RL_18xx 1738ee1": production's 41 games identical on both binaries; :9301's seven 1871 games (1348 and 1349 now stop at a Union Bank owner's sale cc975d0c8 refuses); fresh test games covering a buy program from the market, programs for a company not started and a Union-Bank-presided forced buy, Ruby 389f41a's check equal at all 2,382 moves; specs 612 / 0 |
