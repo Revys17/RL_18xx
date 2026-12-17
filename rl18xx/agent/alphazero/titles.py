@@ -24,7 +24,7 @@ ranges).
 
 **Title names**: a title is named by its engine name everywhere -- specs, records, start-file lines, checkpoints, the
 encoder's vocabulary. 1871's engine name is "The Old Prince 1871" (Ruby's ``title``, which the 18xx.games exports
-carry); its short name ``1871`` names its files and recipe (``title_1871.sh``, ``generic_1871_finished_v1``,
+carry); its short name ``1871`` names its files and recipe (``title_1871.sh``, ``generic_1871_finished_v2``,
 ``{start,midgame}_positions_1871_{n}p.jsonl``) and is accepted wherever a title is looked up or given on a command
 line. :data:`TITLE_ALIASES` is that one mapping (:func:`canonical_title`, :func:`short_title`).
 

@@ -15,11 +15,17 @@
 # The title's name: the engine's is "The Old Prince 1871" (records, checkpoints, start lines carry it); its short name
 # 1871 names the files and is what TITLE passes to --title (titles.TITLE_ALIASES maps it, the one place).
 #
-# Data: human_games/generic_1871_finished_v1 (810 finished games, 450,385 / 29,464 train / validation positions; 467 /
-# 343 games at 3 / 4 players; the 2026-10 scrape's games that reach the game's end, the code's rules; 0 ambiguous, 0
-# unmatched, 13 rules-only decisions skipped). Starts: human_games/{start,midgame}_positions_1871_{n}p.jsonl (the end of
-# the opening -- the pile auction and the first Stock Round --, mid-game cuts SR2-SR6; every line replays on the current
-# engine, checked 2026-12-17).
+# Rules: the engine's 1871 on upstream tobymao 389f41a (RL_18xx db22126, branch rules/1871-upstream-sync: c6f8bd434
+# auto-floating from the market, cc975d0c8 the Union Bank's emergency money; 67f0772 an emergency issue sells only
+# buyable treasury shares). The data and start files below were built on these rules (claude/rl-1871-v2, 2026-12-17);
+# generic_1871_finished_v1 and the *.rules0721e11.jsonl start files are the 0721e11 rules' (never trained on).
+#
+# Data: human_games/generic_1871_finished_v2 (782 finished games, 434,679 / 28,848 train / validation positions; 451 /
+# 331 games at 3 / 4 players; the 2026-10 scrape's games that reach the game's end, the code's rules; 0 ambiguous, 0
+# unmatched, 12 rules-only decisions skipped; the 34 records both engines refuse dropped -- v1's 6 and 28 president's
+# sales while the company's issue was due, cc975d0c8). Starts: human_games/{start,midgame}_positions_1871_{n}p.jsonl
+# (the end of the opening -- the pile auction and the first Stock Round --: 498 / 351 at 3 / 4 players; mid-game cuts
+# SR2-SR6 of 498 / 350 games; every line replays on the current engine, checked 2026-12-17).
 #
 # gen6's recipe (scripts/launch/2026-11/gen6_20261110/run.sh) with these departures, each named:
 # - Start: the generic 1871 SL checkpoint; the critic from the one-epoch critic run (title_recipe.sh `critic`).
@@ -28,8 +34,9 @@
 # - Rules: the code's (the engine's pdf_* options at their defaults, the user 2026-12-01), as the human games; no
 #   variant, no import rule. Who acts: BaseGame.rl_mover() (the Union Bank's moves and a corporation it presides are
 #   its owner's).
-# - Players 3-4 only (Ruby's range; gen6: 2-6), mixed by the finished human games' shares: 467 / 343 of 810 ->
-#   3:57.7,4:42.3 (title_recipe.sh MIX_FLOOR 10%: both counts are above it, so the PG mix is the human mix).
+# - Players 3-4 only (Ruby's range; gen6: 2-6), mixed by the finished human games' shares: 451 / 331 of 782 ->
+#   3:57.7,4:42.3, as v1's 467 / 343 of 810 (title_recipe.sh MIX_FLOOR 10%: both counts are above it, so the PG mix is
+#   the human mix).
 # - Decision caps 3:1400, 4:1500 (the CPU smoke's games, docs/rl_model.md "1871 ... Decision caps"): >= 1.5x the longest
 #   T 0.5 self-play game of the smoke model that ended within the humans' turns (918 / 907 decisions by turn 12; the
 #   humans end at turns 5-12), ~2.1x the human maximum (660 / 685), above the longest all-T 1.0 game (788 / 1,017) and
@@ -37,7 +44,10 @@
 #   ends only at the last phase (one more OR set after the D) or a bankruptcy, and a policy that stops buying trains
 #   plays on to Ruby's turn-100 limit (dnf): 12 of 96 3p and 27 of 96 4p T 0.5 smoke games ran past turn 12, up to
 #   2,454 / 6,453 decisions; the cap cuts such a stall at ~2x a human game (the PG smoke: 12 of 208 games, 11 of them
-#   4p). Watch p<n>_max_length per update: a rising rate is a stalling policy.
+#   4p). Watch p<n>_max_length per update: a rising rate is a stalling policy. The caps hold on 389f41a's rules (the
+#   same model's T 0.5 smoke, 96 games per count: longest game by turn 12 895 / 834 -> x1.5 1,343 / 1,251; 16 3p games
+#   past turn 12, all by turn 17 and <= 1,163 decisions; 22 4p games, 15 of them past 1,500, 1 dnf; humans' max 659 /
+#   684).
 # - A capped game scores 0 for EVERY seat (`--max-length-scoring all_lose`; gen6 and every other title: net worth as it
 #   stands). On net worth a leader could learn that never buying trains locks its lead in; a draw would pay the
 #   trailing seats to stall instead. All-lose pays no one, so self-play learns to finish games.
@@ -57,7 +67,7 @@
 #   (2v2, fair 0.50) and the 4p 2v2 chain vs 200 updates back -- title_recipe.sh's counts are the mix's, 3 and 4.
 TITLE=1871
 TAG=${TAG:-20261217}  # the recipe's date: model_checkpoints_generic/bridge_1871_sl_20261217, gpg1871_20261217
-DATA_NAME=generic_1871_finished_v1
+DATA_NAME=generic_1871_finished_v2
 PLAYER_MIX=${PLAYER_MIX:-3:57.7,4:42.3}
 CAPS=3:1400,4:1500
 PG_EXTRA=(--max-length-scoring all_lose)  # a capped (stalled) game scores 0 for every seat (header)

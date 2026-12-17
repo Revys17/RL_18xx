@@ -1076,6 +1076,13 @@ Verification (2026-12-17):
 - **Legal-move walks** (`scripts/legal_move_walk.py`): the six RL titles' `all` digest `ed6cdfb6...` and the
   1817 / 1846 / 1846rl / 1871 walks are the same before and after; the new `1871rl` walk (the 16 1871 cases through
   the index API) digests to `7d3fe89399c5...` (11,172 positions), apart from `all`.
+- **On upstream 389f41a's rules** (`claude/rl-1871-v2` = `rules/1871-upstream-sync` db22126 + this layout, 2026-12-17):
+  the layout is unchanged (`a0e7a4595aa6340e`, 39,370); the index-level corpus check gives **525,602 decisions,
+  525,568 exactly one index, 0 ambiguous, 0 decode and 0 apply mismatches** (the 4 emergency issues above are Ruby's
+  since 67f0772), 15 outside the title's policy, and the 34 refused records' 34 refused actions unmatched (v1's 6 + 28
+  president's sales while the company's issue was due, cc975d0c8); the walk's `all` stays `ed6cdfb6...`, `1871` is
+  `ce661f3e...` and `1871rl` `98b1abf48346...` (10,370 positions: 5 of the 8 code-rules walks change, the 8
+  all-options walks are the same). `docs/rl_model.md` "1871" has the data rebuilt on these rules.
 
 Open questions for the next steps:
 
