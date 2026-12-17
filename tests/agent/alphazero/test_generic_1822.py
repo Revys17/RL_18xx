@@ -587,3 +587,38 @@ def test_a_refused_generated_move_ends_only_its_game(clients, tmp_path, monkeypa
     bad = next(g for g in result["games"] if g["termination"] == "rejected_move")
     assert bad["rejected_move"]["error"].startswith("216-1") and bad["rejected_move"]["wire"]
     assert len(bad["saved_game"]["raw_actions"]) == bad["rejected_move"]["action_count"] > 0
+
+
+def test_a_position_with_no_legal_move_ends_only_its_game(clients, tmp_path, monkeypatch):
+    """An unfinished game whose generator offers no move (a generator gap; 2026-12-17 the 1846 run died on one at
+    u151) ends that game as it stands -- termination ``no_legal_move``, kept with its log like a refused move --
+    instead of failing the pool task and the run."""
+    import dataclasses
+
+    from rl18xx.agent.alphazero import generic_pg as gpg
+
+    play = gp.title_play("1822MX")
+    original = type(play).legal
+    calls = {"n": 0}
+
+    def gap(self, raw):
+        calls["n"] += 1
+        legal = original(self, raw)
+        if calls["n"] != 40:
+            return legal
+        return dataclasses.replace(legal, rows=legal.rows[:0], price_range=legal.price_range[:0], indices=None, wires=[])
+
+    monkeypatch.setattr(type(play), "legal", gap)
+    empty = tmp_path / "starts.jsonl"
+    empty.write_text("")
+    settings = {
+        "title": "1822MX", "num_players": 3, "positions_per_seat": 8, "learner_seats": 1,
+        "sl_opponent_fraction": 0.5, "pool_ready": False, "pool_label": None, "learner_temperature": 0.5,
+        "opponent_temperature": 1.0, "opponent_price_eps": 0.05, "max_decisions": 60, "start_positions": str(empty),
+        "random_start_fraction": 1.0, "auction_fraction": 0.0, "reward": "placement", "league": None,
+    }  # fmt: skip
+    result = gpg.play_generic_pg_games(2, settings)
+    assert sorted(g["termination"] for g in result["games"]) == ["max_length", "no_legal_move"]
+    bad = next(g for g in result["games"] if g["termination"] == "no_legal_move")
+    assert bad["rejected_move"]["error"] == "no legal action in an unfinished game"
+    assert len(bad["saved_game"]["raw_actions"]) == bad["rejected_move"]["action_count"] > 0

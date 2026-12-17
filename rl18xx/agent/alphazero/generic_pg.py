@@ -679,7 +679,8 @@ def apply_move(g: _Game, play, legal, k: int, price) -> bool:
 
 def _advance(g: _Game, play, settings: dict):
     """Apply forced moves until a decision (its ``LegalActions``) or the end (None): a finished game, the
-    decision cap (scored on net worth as it stands), an auction stall, a Ruby dead end or a refused move."""
+    decision cap (scored on net worth as it stands), an auction stall, a Ruby dead end, a refused move or a position
+    with no legal move (a generator gap: kept and logged, scored as it stands)."""
     raw = g.raw
     while True:
         if g.termination == "rejected_move":
@@ -702,7 +703,19 @@ def _advance(g: _Game, play, settings: dict):
                 # NdeM's eleventh station, the commonest before 2026-11-14, now follows the printed rules.)
                 g.termination = "dead_end"
                 return None
-            raise RuntimeError(f"game {g.uid}: no legal action in an unfinished game")
+            # Any other unfinished game with no legal move is a generator gap (1846 at u151, 2026-12-17: the whole run
+            # died on one game): it ends as it stands, kept with its log like a refused move (``rejected``, always
+            # saved under <run>/games), instead of failing the pool task and the run. Count: terminations.
+            g.rejected = {
+                "index": None,
+                "wire": None,
+                "price": None,
+                "error": "no legal action in an unfinished game",
+                "action_count": len(raw.raw_actions),
+            }
+            g.termination = "no_legal_move"
+            LOGGER.warning("Game %s: no legal action in an unfinished game; the game ends here", g.uid)
+            return None
         if play.is_decision(legal):
             return legal
         apply_move(g, play, legal, 0, play.fixed_price(raw, legal, 0))
