@@ -6,7 +6,7 @@
 //! | Ruby | Here |
 //! |---|---|
 //! | `activate_program_share_pass` (Base `normal_pass?`: always; `should_stop_applying_program` unless unconditional) | `stock_programs` |
-//! | `activate_program_buy_shares` (G1871: `program.from_market = true` -- every share is bought from the market; `can_buy?` the player's; `floated?` or `percent_to_float` zero ends a "float" program) | `stock_programs` |
+//! | `activate_program_buy_shares` (G1871: `program.from_market = true` -- every share is bought from the market; a company not started disables the program at once, "<corp> has not been started yet", upstream c6f8bd434; `can_buy?` the player's; `floated?` or `percent_to_float` zero ends a "float" program) | `stock_programs` |
 //!
 //! Reasons are Ruby's strings word for word (they are stored). `created_at` of every auto action is the time the move
 //! was made.
@@ -70,6 +70,13 @@ fn stock_programs(g: &mut SiteGame, pid: u32, now: i64) -> Vec<Value> {
             Some("program_buy_shares") => {
                 let corp = prog.get("corporation").and_then(Value::as_str).unwrap_or("").to_string();
                 if !g.game.corp_idx.contains_key(corp.as_str()) {
+                    continue;
+                }
+                // (G1871#activate_program_buy_shares, upstream c6f8bd434 "[1871] Add support for auto-floating from
+                // market", 2026-12-14: a company not started can't be bought from the market, so its program is
+                // disabled before Base's end condition is looked at)
+                if !g.game.g71().corps.get(&corp).map_or(false, |c| c.ipoed) {
+                    out.push(disable(pid, &format!("{corp} has not been started yet"), now));
                     continue;
                 }
                 let until = prog.get("until_condition").cloned().unwrap_or(Value::Null);

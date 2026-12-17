@@ -362,7 +362,9 @@ impl BaseGame {
 
     /// G1871 BuySellParSplitShares#can_exchange_any?: MC, VR or SB held, or
     /// the Ice Boats with a market share of an ipoed company other than the
-    /// Mainline, the Shortline and the PEIR.
+    /// Mainline, the Shortline and the PEIR. It keeps the player on turn
+    /// (`actions` gives them a `pass`), never a `buy_shares`: the exchange is
+    /// the company's own action (the Exchange step), upstream c6f8bd434.
     fn g1871_can_exchange_any(&self, pid: u32) -> bool {
         let st = self.g71();
         let Some(companies) = st.player_companies.get(&pid) else { return false };
@@ -533,7 +535,12 @@ impl BaseGame {
 
     // -- the step's actions -----------------------------------------------------------
 
-    /// G1871::Step::BuySellParSplitShares#actions(entity).
+    /// G1871::Step::BuySellParSplitShares#actions(entity). Since upstream
+    /// c6f8bd434 ("[1871] Add support for auto-floating from market",
+    /// 2026-12-14, PR #12583) a player who could only exchange (MC, VR, SB,
+    /// the Ice Boats) gets `pass` alone, no longer `buy_shares` with it: a
+    /// player's `buy_shares` is taken only when they can buy, and a buy
+    /// program after this turn's purchase passes instead of being disabled.
     pub(crate) fn g1871_bsps_actions(&self, ent: &Ent) -> Vec<&'static str> {
         if Some(ent.clone()) != self.g1871_round_entity() {
             return Vec::new();
@@ -543,7 +550,7 @@ impl BaseGame {
             return vec!["sell_shares"];
         }
         let mut out = Vec::new();
-        if self.g1871_can_buy_any(pid) || self.g1871_can_exchange_any(pid) {
+        if self.g1871_can_buy_any(pid) {
             out.push("buy_shares");
         }
         if self.g1871_can_ipo_any(pid) {
@@ -555,7 +562,7 @@ impl BaseGame {
         if self.g1871_can_sell_any(pid) {
             out.push("sell_shares");
         }
-        if !out.is_empty() {
+        if !out.is_empty() || self.g1871_can_exchange_any(pid) {
             out.push("pass");
         }
         out

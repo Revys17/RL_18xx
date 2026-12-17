@@ -619,3 +619,42 @@ fn an_emergency_issue_sells_the_buyable_treasury_shares_only() {
         assert_eq!(stored["percent"], json!(30));
     }
 }
+
+/// Upstream c6f8bd434 ("[1871] Add support for auto-floating from market", 2026-12-14; its spec
+/// auto_buy_shares_spec.rb "disables the program for a corporation that has not been started"): a buy program for a
+/// company not started is disabled at once ("<corp> has not been started yet"), before Base's end condition, where
+/// it would have bought the company's market share (a buy Ruby's `can_buy?` takes); a started company's is not.
+#[test]
+fn a_buy_program_for_a_company_not_started_is_disabled_at_once() {
+    use crate::g1871::{Ent, RoundKind, Step};
+    let name = "1871_game_end_final_phase.json";
+    let ids: Vec<i64> = fixture(name)["actions"].as_array().unwrap().iter().map(|a| a["id"].as_i64().unwrap()).collect();
+    let mut found = None;
+    for &at in &ids {
+        let g = cut(name, at);
+        if g.game.r71().kind == RoundKind::Stock {
+            if let Some((_, Step::BuySellParSplitShares, Ent::Player(p))) = super::active(&g.game) {
+                found = Some((at, g, p));
+                break;
+            }
+        }
+    }
+    let (at, g, p) = found.expect("a stock round turn");
+    let site = g.site_id(p);
+    let st = g.game.g71();
+    let unstarted = st.corporations.iter().find(|c| !st.corps[*c].ipoed && c.as_str() != crate::g1871::PEIR).cloned().unwrap();
+    let started = st.corporations.iter().find(|c| st.corps[*c].ipoed && c.as_str() != crate::g1871::PEIR).cloned().unwrap();
+    for (corp, disabled) in [(unstarted, true), (started, false)] {
+        let mut g2 = cut(name, at);
+        g2.apply(&json!({"type": "program_buy_shares", "entity": site, "entity_type": "player", "corporation": corp,
+                         "until_condition": "float", "from_market": true}))
+            .unwrap();
+        let autos = super::autos::auto_actions(&mut g2, 0);
+        let reason = format!("{corp} has not been started yet");
+        let off = autos.iter().any(|a| a["type"] == "program_disable" && a["reason"] == json!(reason));
+        assert_eq!(off, disabled, "{corp}: {autos:?}");
+        if disabled {
+            assert_eq!(autos.len(), 1, "{autos:?}");
+        }
+    }
+}
