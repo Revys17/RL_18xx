@@ -6,7 +6,8 @@ in-crate fuzz (``rl::g1871::tests``) and ``scripts/g1871_completeness.py`` on th
 tests are ``tests/agent/alphazero/test_generic_tokens.py`` and ``test_model_generic.py``.
 
 Games are built with ``BaseGame.new_titled`` here (the code's rules: the printed-rules options off, as RL trains
-and imports 1871); the pipeline's ``TitleSpec`` is a later step.
+and imports 1871); the pipeline's ``TitleSpec`` (3-4 players, the code's rules, the short name ``1871``), importer,
+starts and PG games are ``tests/agent/alphazero/test_generic_1871.py``.
 """
 
 import json
@@ -99,6 +100,23 @@ def test_layout():
     trains = [n.split(":", 1)[1] for n in info["entity_names"] if n.startswith("train:")]
     companies = [n.split(":", 1)[1] for n in info["entity_names"] if n.startswith("company:")]
     assert trains == list(d.vocab["train"]) and companies == list(d.vocab["company"])
+
+
+def test_the_pipeline_builds_1871_on_the_generator_path():
+    """``titles.new_game`` gives the raw engine game (seats 1..N, the Union Bank no seat) on the generator path, by the
+    engine name or the short name; the title's policy is RESTRICTED (a subset of the rules' set); the pipeline plays
+    the code's rules (no optional rule, no import rule)."""
+    from rl18xx.agent.alphazero.titles import new_game, title_spec
+
+    game = new_game("1871", 4, seed=2)
+    assert isinstance(game, engine_rs.BaseGame) and game.title == TITLE
+    assert [p.id for p in game.players] == [1, 2, 3, 4]
+    assert game.round.round_type == "Auction" and game.rl_mover() in (1, 2, 3, 4)
+    assert set(game.rl_legal_indices()) <= set(game.rl_legal_indices("rules"))
+    spec = title_spec(TITLE)
+    assert spec.player_counts == (3, 4) and spec.optional_rules == () and spec.import_rules == ()
+    with pytest.raises(ValueError, match="not used by the pipeline"):
+        new_game(TITLE, 3, optional_rules=["pdf_km_revenue"])
 
 
 def test_the_1830_path_refuses_1871():
