@@ -23,7 +23,10 @@ is first on ``sys.path``, and hashes every position:
 * **1846rl** (1846 through its RL layout ``1846-v1``, since 1846 moved into the RL registry): the same 18 cases walked
   as the generator layouts are (``rl_legal_moves_json`` under both policies, ``rl_apply_index``). A wheel without
   1846's layout reports it ``absent``.
-* **1871** ("The Old Prince 1871", a rules title, walked as 1817): ``g1871_legal_moves_json(policy)`` under both
+* **1871rl** (1871 through its RL layout ``1871-v1``, since 1871 moved into the RL registry): the same 16 cases
+  walked as the generator layouts are (``rl_legal_moves_json`` under both policies, ``rl_apply_index``). A wheel
+  without 1871's layout reports it ``absent``.
+* **1871** ("The Old Prince 1871", walked as 1817, its generator's own list): ``g1871_legal_moves_json(policy)`` under both
   policies, whole games (the auction, the stock rounds with the split, the operating rounds, to the game's end or
   the move cap); the code's rules and every printed-rules option (all twelve), 3-4 players. A wheel without 1871
   reports it ``absent``; one whose 1871 generator stops at the operating round (stage 2) stops there
@@ -31,8 +34,8 @@ is first on ``sys.path``, and hashes every position:
 
 Every walk is one sha256 over its canonical per-position lines plus the end (finished, the action log, the
 result); a title's digest is the sha256 of its walks' digests in order, and ``all`` the sha256 of the six RL titles'
-digests (1817, 1846, 1846rl and 1871 are digested apart, as ``1817``, ``1846``, ``1846rl`` and ``1871``, so a wheel
-with and one without them compare on ``all``). Nothing depends on hash-map order: the lists are the engine's (ascending indices; the 1817 and 1846
+digests (1817, 1846, 1846rl, 1871 and 1871rl are digested apart, as ``1817``, ``1846``, ``1846rl``, ``1871`` and
+``1871rl``, so a wheel with and one without them compare on ``all``). Nothing depends on hash-map order: the lists are the engine's (ascending indices; the 1817 and 1846
 generators' own order), JSON is written with sorted keys, the result is sorted, and the picks come from
 ``random.Random`` seeded by a string.
 
@@ -59,13 +62,13 @@ from pathlib import Path
 import engine_rs
 
 RL_TITLES = ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA")
-# titles walked through their generator's own list (a move's index is its position in it): the rules titles 1817 and
-# 1871 (engine-rs title::rules_titles(): no RL layout), and 1846 (its generator, before its RL layout)
+# titles walked through their generator's own list (a move's index is its position in it): the rules title 1817
+# (engine-rs title::rules_titles(): no RL layout), and 1846 and 1871 (their generators, before their RL layouts)
 RULES_TITLES = ("1817", "1846", "1871")
 # walked through the RL index API but digested apart from ``all`` (layouts no training run uses yet)
-NEW_LAYOUT_TITLES = ("1846rl",)
+NEW_LAYOUT_TITLES = ("1846rl", "1871rl")
 # a walk title's engine title, where they differ
-ENGINE_TITLE = {"1871": "The Old Prince 1871", "1846rl": "1846"}
+ENGINE_TITLE = {"1871": "The Old Prince 1871", "1846rl": "1846", "1871rl": "The Old Prince 1871"}
 
 # 1822's combinations (src/neutrality.rs RULES_1822: the PG run's rules mix draws from these rules)
 RULES_1822 = (
@@ -91,7 +94,7 @@ RULES_1871 = ((), ("pdf_km_revenue", "pdf_bid_multiple_of_5", "pdf_forced_buy_ti
 RULES_1830 = ("multiple_brown_from_ipo", "optional_6_train")
 
 MAX_MOVES = {"1830": 2500, "1867": 3000, "1822": 1800, "1822PNW": 1800, "1822MX": 1800, "1822CA": 1800, "1817": 1500,
-             "1846": 2000, "1846rl": 2000, "1871": 3000}
+             "1846": 2000, "1846rl": 2000, "1871": 3000, "1871rl": 3000}
 
 
 def cases(title: str) -> list[dict]:
@@ -131,7 +134,7 @@ def cases(title: str) -> list[dict]:
             out.append(dict(players=3 + k % 3, seed=3846 + k, rules=RULES_1846[k // 6],
                             policy="rules" if k % 6 >= 3 else None, pick="busy" if k % 2 == 0 else "uniform"))
         return out
-    if title == "1871":
+    if title in ("1871", "1871rl"):
         # each rule set at 3 and 4 players, busy and uniform picks, under the title's policy, then under "rules"
         for k in range(16):
             out.append(dict(players=3 + k % 2, seed=3871 + k, rules=RULES_1871[k // 8],
