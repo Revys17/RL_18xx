@@ -964,7 +964,7 @@ fn train_parts(g: &mut SiteGame, corp: &str, mine: &[Offer]) -> (Value, Value) {
                      "presidentSold": game.or71().last_share_sold_price.is_some(),
                      "othersWords": "Only trains of your own companies are offered here; once the president has sold shares no train from another company may be bought",
                      "words": if must {
-                         if ub { format!("{corp} must buy a train: its cash first, then the Union Bank's and your money (pooled)") }
+                         if ub { format!("{corp} must buy a train: its treasury shares are sold first, then the Union Bank pays and sells, then you") }
                          else { format!("{corp} must buy a train: its treasury shares are sold first, then the president pays") }
                      } else if any_train {
                          format!("{corp} needn't buy a train ({}): it may buy one with its own cash, or pass", needless_why(game, corp))

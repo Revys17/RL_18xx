@@ -419,9 +419,10 @@ impl BaseGame {
     // Engine::Step::Bankrupt
     // -----------------------------------------------------------------------
 
-    /// Engine::Step::Bankrupt#process_bankrupt: `can_go_bankrupt?` (G1871's:
-    /// never the Union Bank; a corporation the Union Bank presides counts
-    /// its owner's and the Union Bank's buying power), the player's shares
+    /// Engine::Step::Bankrupt#process_bankrupt: `can_go_bankrupt?` (Game::Base's
+    /// on G1871's `total_emr_buying_power`: a corporation the Union Bank
+    /// presides counts the Union Bank's, its own and the owner's money once
+    /// each, upstream cc975d0c8), the player's shares
     /// sold (`sell_bankrupt_shares`: each corporation in `Corporation#<=>`
     /// order, its largest sellable bundle by the memoized active step's
     /// `can_sell?` until none is), the order recalculated, the player's cash
@@ -438,13 +439,7 @@ impl BaseGame {
             return err(format!("Cannot go bankrupt. {corp} must first sell its treasury shares (pdf_emr_treasury_first)."));
         }
         if !self.g1871_can_go_bankrupt(pid, &corp) {
-            // Ruby's dead end (upstream #8831): the printed rules' money test
-            if self.g1871_ub_bankrupt_once(pid, &corp) && self.g1871_emr_dead_end() {
-                self.g71m().ruby_dead_ends.push(format!(
-                    "{corp}: a forced train buy the Union Bank's owner can't pay, bankrupt by the printed rules' money \
-                     test (Ruby's counts {corp}'s cash twice)"
-                ));
-            } else if self.g1871_bankrupt_raisable(pid, &corp) && self.g1871_ruby_stuck(true) {
+            if self.g1871_bankrupt_raisable(pid, &corp) && self.g1871_ruby_stuck(true) {
                 // Ruby's dead end, the treasury form (`trains.rs`
                 // `g1871_treasury_sale_relief`) where even the treasury's
                 // sale can't be made: what can be raised is short

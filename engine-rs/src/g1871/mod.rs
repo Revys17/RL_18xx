@@ -483,10 +483,10 @@ pub struct G1871State {
     #[serde(skip)]
     pub rb_graphs: graph::GraphMemo,
     /// Ruby's dead ends the engine met and went past by the printed rules
-    /// (the port log lists the kinds; `trains.rs` `g1871_emr_dead_end`).
+    /// (the port log lists the kinds; `trains.rs` `g1871_ruby_stuck`).
     #[serde(default)]
     pub ruby_dead_ends: Vec<String>,
-    /// Set on the clone `g1871_emr_dead_end` probes: Ruby's rules only, no
+    /// Set on the clone `g1871_ruby_stuck` probes: Ruby's rules only, no
     /// printed-rules way out of a dead end.
     #[serde(skip)]
     pub no_relief: bool,
