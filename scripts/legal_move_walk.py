@@ -17,9 +17,12 @@ is first on ``sys.path``, and hashes every position:
   ``g1817_legal_moves_json(policy)`` under both policies (each move's position, its 18xx.games dict and range), the
   move chosen and sent back through ``process_action``; the four optional rules in four combinations; 3-6 players.
   A wheel without 1817 (RL_18xx master before the port) reports it ``absent``.
-* **1846** (a rules title, walked as 1817): ``g1846_legal_moves_json(policy)`` under both policies; no optional
-  rule, ``first_ed`` and ``second_ed_co``, each at 3-5 players under both policies. A wheel without 1846 reports it
-  ``absent``.
+* **1846** (walked as 1817, its generator's own list): ``g1846_legal_moves_json(policy)`` under both policies; no
+  optional rule, ``first_ed`` and ``second_ed_co``, each at 3-5 players under both policies. A wheel without 1846
+  reports it ``absent``.
+* **1846rl** (1846 through its RL layout ``1846-v1``, since 1846 moved into the RL registry): the same 18 cases walked
+  as the generator layouts are (``rl_legal_moves_json`` under both policies, ``rl_apply_index``). A wheel without
+  1846's layout reports it ``absent``.
 * **1871** ("The Old Prince 1871", a rules title, walked as 1817): ``g1871_legal_moves_json(policy)`` under both
   policies, whole games (the auction, the stock rounds with the split, the operating rounds, to the game's end or
   the move cap); the code's rules and every printed-rules option (all twelve), 3-4 players. A wheel without 1871
@@ -27,9 +30,9 @@ is first on ``sys.path``, and hashes every position:
   (``g1871_round_ported`` false), so its digest differs from a whole-game wheel's.
 
 Every walk is one sha256 over its canonical per-position lines plus the end (finished, the action log, the
-result); a title's digest is the sha256 of its walks' digests in order, and ``all`` the sha256 of the RL titles'
-digests (1817, 1846 and 1871 are digested apart, as ``1817``, ``1846`` and ``1871``, so a wheel with and one without
-them compare on ``all``). Nothing depends on hash-map order: the lists are the engine's (ascending indices; the 1817 and 1846
+result); a title's digest is the sha256 of its walks' digests in order, and ``all`` the sha256 of the six RL titles'
+digests (1817, 1846, 1846rl and 1871 are digested apart, as ``1817``, ``1846``, ``1846rl`` and ``1871``, so a wheel
+with and one without them compare on ``all``). Nothing depends on hash-map order: the lists are the engine's (ascending indices; the 1817 and 1846
 generators' own order), JSON is written with sorted keys, the result is sorted, and the picks come from
 ``random.Random`` seeded by a string.
 
@@ -56,11 +59,13 @@ from pathlib import Path
 import engine_rs
 
 RL_TITLES = ("1830", "1867", "1822", "1822PNW", "1822MX", "1822CA")
-# the rules titles (engine-rs title::rules_titles(): no RL layout; a move's index is its position in the generator's
-# list)
+# titles walked through their generator's own list (a move's index is its position in it): the rules titles 1817 and
+# 1871 (engine-rs title::rules_titles(): no RL layout), and 1846 (its generator, before its RL layout)
 RULES_TITLES = ("1817", "1846", "1871")
+# walked through the RL index API but digested apart from ``all`` (layouts no training run uses yet)
+NEW_LAYOUT_TITLES = ("1846rl",)
 # a walk title's engine title, where they differ
-ENGINE_TITLE = {"1871": "The Old Prince 1871"}
+ENGINE_TITLE = {"1871": "The Old Prince 1871", "1846rl": "1846"}
 
 # 1822's combinations (src/neutrality.rs RULES_1822: the PG run's rules mix draws from these rules)
 RULES_1822 = (
@@ -86,7 +91,7 @@ RULES_1871 = ((), ("pdf_km_revenue", "pdf_bid_multiple_of_5", "pdf_forced_buy_ti
 RULES_1830 = ("multiple_brown_from_ipo", "optional_6_train")
 
 MAX_MOVES = {"1830": 2500, "1867": 3000, "1822": 1800, "1822PNW": 1800, "1822MX": 1800, "1822CA": 1800, "1817": 1500,
-             "1846": 2000, "1871": 3000}
+             "1846": 2000, "1846rl": 2000, "1871": 3000}
 
 
 def cases(title: str) -> list[dict]:
@@ -120,7 +125,7 @@ def cases(title: str) -> list[dict]:
             out.append(dict(players=3 + k % 4, seed=3817 + k, rules=RULES_1817[k // 4],
                             policy="rules" if (k + k // 4) % 2 else None, pick="busy" if k % 2 == 0 else "uniform"))
         return out
-    if title == "1846":
+    if title in ("1846", "1846rl"):
         # each rule set at 3, 4 and 5 players under the title's policy, then under "rules"
         for k in range(18):
             out.append(dict(players=3 + k % 3, seed=3846 + k, rules=RULES_1846[k // 6],
@@ -269,8 +274,16 @@ def walk(title: str, case: dict, dump=None) -> dict:
 def run(titles: list[str], dump_dir: Path | None, limit: int | None = None) -> dict:
     out = {"engine_rs": getattr(engine_rs, "__file__", "?"), "titles": {}}
     supported = set(engine_rs.supported_titles_py())
+
+    def has_layout(t: str) -> bool:
+        try:
+            return engine_rs.rl_title_status(t)["layout_kind"] == "generator"
+        except ValueError:  # not in the RL registry
+            return False
+
     for title in titles:
-        if ENGINE_TITLE.get(title, title) not in supported:
+        engine_title = ENGINE_TITLE.get(title, title)
+        if engine_title not in supported or (title in NEW_LAYOUT_TITLES and not has_layout(engine_title)):
             out["titles"][title] = {"absent": True}
             print(f"{title}: absent from this engine_rs", flush=True)
             continue
@@ -331,7 +344,7 @@ def compare(a_path: str, b_path: str) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--titles", nargs="+", default=list(RL_TITLES) + list(RULES_TITLES))
+    ap.add_argument("--titles", nargs="+", default=list(RL_TITLES) + list(RULES_TITLES) + list(NEW_LAYOUT_TITLES))
     ap.add_argument("--json", help="write the digests and per-walk numbers here")
     ap.add_argument("--dump", help="directory for every walk's per-position lines (gzipped JSONL)")
     ap.add_argument("--walks", type=int, default=None, help="only the first N walks of each title (a smoke run)")
