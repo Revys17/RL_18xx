@@ -9,11 +9,12 @@ from rl18xx.agent.alphazero import start_positions
 from rl18xx.agent.alphazero.titles import TITLE_SPECS, TitleSpec, layout_metadata, new_game, title_spec, titles
 from rl18xx.rust_adapter import RustGameAdapter
 
-NEW_TITLES = ("1867", "1822", "1822PNW", "1822MX", "1822CA")
+NEW_TITLES = ("1867", "1822", "1822PNW", "1822MX", "1822CA", "1846")
 
 # Rules titles: the engine plays and replays them, but they are not in the RL registry and the pipeline has no
 # spec for them until bots are wanted (engine-rs `title::rules_titles`; docs/RUST_PORT_1817_1871_1846.md §0.1).
-RULES_ONLY_TITLES = {"1817", "1846", "The Old Prince 1871"}
+# 1846 left them on 2026-12-17 (layout 1846-v1, encoder v4, its TitleSpec).
+RULES_ONLY_TITLES = {"1817", "The Old Prince 1871"}
 
 
 def test_every_engine_title_has_a_spec():
@@ -24,12 +25,12 @@ def test_every_engine_title_has_a_spec():
 
 
 def test_player_ranges_follow_the_user_decisions():
-    """3-6 players for new titles (1830: 2-6), within each title's own range: 1822PNW and 1822MX
+    """3-6 players for new titles (1830: 2-6), within each title's own range: 1822PNW, 1822MX and 1846
     have no 6-player game in Ruby."""
     assert title_spec("1830").player_counts == (2, 3, 4, 5, 6)
     for title in NEW_TITLES:
         spec = title_spec(title)
-        want = (3, 4, 5) if title in ("1822PNW", "1822MX") else (3, 4, 5, 6)
+        want = (3, 4, 5) if title in ("1822PNW", "1822MX", "1846") else (3, 4, 5, 6)
         assert spec.player_counts == want, title
         assert spec.eval_players == 4 and spec.eval_a_seats == (2, 1)
         with pytest.raises(ValueError, match="outside the pipeline's range"):
@@ -58,6 +59,13 @@ def test_1830_optional_rules_are_the_importers():
             continue
         assert title_spec(title).optional_rules == (), "the other new titles train on the base rules"
         assert title_spec(title).default_rules_mix() == {"base": 1.0}
+        # 1846's human games replay under Ruby's issue timing (an engine rule self-play never plays)
+        want = ("issue_until_dividends",) if title == "1846" else ()
+        assert title_spec(title).import_rules == want, title
+    with pytest.raises(ValueError, match="not used by the pipeline"):
+        new_game("1846", 4, optional_rules=["issue_until_dividends"])  # imported, never played
+    with pytest.raises(ValueError, match="not used by the pipeline"):
+        new_game("1846", 4, optional_rules=["first_ed"])
 
 
 def test_1822_optional_rules_reach_the_engine():
@@ -136,7 +144,9 @@ def test_new_titles_build_raw_rust_games(title, n):
 def test_new_title_games_step_through_their_generators(title):
     """A new title's game from the factory is driven by its own generator (wire dicts)."""
     game = new_game(title, 4, seed=3)
-    moves_json = game.g1867_legal_moves_json if title == "1867" else game.g1822_legal_moves_json
+    moves_json = {"1867": game.g1867_legal_moves_json, "1846": game.g1846_legal_moves_json}.get(
+        title, getattr(game, "g1822_legal_moves_json")
+    )
     for _ in range(25):
         if game.finished:
             break
@@ -164,7 +174,7 @@ def test_layout_metadata():
     meta = layout_metadata("1867")
     assert meta["layout_kind"] == "generator" and meta["layout_version"] == "1867-v1"
     assert meta["layout_fingerprint"] == engine_rs.rl_layout_info("1867")["fingerprint"]
-    for title in ("1822", "1822PNW", "1822MX", "1822CA"):
+    for title in ("1822", "1822PNW", "1822MX", "1822CA", "1846"):
         meta = layout_metadata(title)
         assert meta["layout_kind"] == "generator" and meta["layout_version"] == f"{title}-v1"
         assert meta["layout_fingerprint"] == engine_rs.rl_layout_info(title)["fingerprint"]
@@ -185,3 +195,5 @@ def test_game_records_carry_the_title_and_layout():
     assert [p["name"] for p in r67["players"]] == [f"Player {i}" for i in range(1, 6)]
     r22 = make_game_record([], 3, title="1822")
     assert r22["rl18xx"]["layout"] == layout_metadata("1822") and r22["players"][0]["id"] == 1001
+    r46 = make_game_record([], 5, title="1846", seed=4)
+    assert r46["rl18xx"]["layout"] == layout_metadata("1846") and [p["id"] for p in r46["players"]] == [1, 2, 3, 4, 5]

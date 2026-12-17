@@ -25,8 +25,9 @@ Records are made by a per-title :class:`TitleImporter`. 1830's is the legacy con
 the legacy converter's, index for index. 1867's (``generic_import_1867``, milestone A3) reads raw
 18xx.games exports and matches each human decision against the layout's indexed moves
 (``rl_legal_moves_json``, the matching of ``scripts/g1867_completeness.py --index``); the 1822 family's
-(``generic_import_1822``) likewise, with ``scripts/g1822_completeness.py --index``'s matching. Titles without
-an importer raise :class:`UnsupportedTitle`.
+(``generic_import_1822``) likewise, with ``scripts/g1822_completeness.py --index``'s matching, and 1846's
+(``generic_import_1846``) with ``scripts/g1846_completeness.py --index``'s, replaying every game under Ruby's issue
+timing (``titles.TitleSpec.import_rules``). Titles without an importer raise :class:`UnsupportedTitle`.
 
 Reading: :class:`GenericDataset` (meta, index, records); :func:`replay` (a record's decision positions);
 :func:`position_item` (one decision's encoding, legal rows and targets in the encoder's seat frame);
@@ -227,17 +228,25 @@ def _importer_1822_family(title: str, **options):
     return Importer1822Family(title, **options)
 
 
+def _importer_1846(**options):
+    from rl18xx.agent.alphazero.generic_import_1846 import Importer1846
+
+    return Importer1846(**options)
+
+
 _IMPORTERS = {
     "1830": Importer1830,
     "1867": _importer_1867,
     **{t: (lambda t=t, **kw: _importer_1822_family(t, **kw)) for t in ("1822", "1822PNW", "1822MX", "1822CA")},
+    "1846": _importer_1846,
 }
 
 
 def register_importer(title: str, factory) -> None:
     """Register a title's importer (a :class:`TitleImporter` subclass or factory). 1830's is the legacy
-    converter's matching; 1867's (``generic_import_1867``, milestone A3) and the 1822 family's
-    (``generic_import_1822``) match against the layout's indexed moves (``rl_legal_moves_json``)."""
+    converter's matching; 1867's (``generic_import_1867``, milestone A3), the 1822 family's
+    (``generic_import_1822``) and 1846's (``generic_import_1846``) match against the layout's indexed moves
+    (``rl_legal_moves_json``)."""
     _IMPORTERS[str(title)] = factory
 
 

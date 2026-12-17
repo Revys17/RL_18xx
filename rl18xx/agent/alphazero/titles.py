@@ -7,18 +7,18 @@ its eval defaults. :func:`new_game` builds an empty game of any registered title
 * **1830** delegates to :func:`start_positions.new_game` -- the Rust engine wrapped in a
   ``RustGameAdapter``, players "Player 1".."Player N" (ids 1..N), the rule against train shuffling
   on -- so 1830 games are built exactly as before;
-* **1867 and the 1822 family** (1822, 1822PNW, 1822MX, 1822CA) get the raw ``engine_rs.BaseGame``
+* **1867, the 1822 family** (1822, 1822PNW, 1822MX, 1822CA) **and 1846** get the raw ``engine_rs.BaseGame``
   (``BaseGame.new_titled``): new titles bypass the adapter, whose proxies are 1830's (design §5.3).
   Their legal moves come from the title's own generator (``g1867_legal_moves_json`` /
-  ``g1822_legal_moves_json``), and have indices in the title's RL layout (``1867-v1``; ``1822-v1``,
-  ``1822PNW-v1``, ``1822MX-v1``, ``1822CA-v1``; layout kind "generator": ``rl_legal_moves_json``,
-  ``rl_legal_indices``, ``rl_decode_index``, ``rl_apply_index``, ``rl_price_range``;
+  ``g1822_legal_moves_json`` / ``g1846_legal_moves_json``), and have indices in the title's RL layout
+  (``1867-v1``; ``1822-v1``, ``1822PNW-v1``, ``1822MX-v1``, ``1822CA-v1``; ``1846-v1``; layout kind "generator":
+  ``rl_legal_moves_json``, ``rl_legal_indices``, ``rl_decode_index``, ``rl_apply_index``, ``rl_price_range``;
   ``docs/rl_descriptors.md``). The 1830 index path (``factored_legal_indices``,
   ``apply_action_index``, the Rust MCTS) refuses them (:meth:`TitleSpec.layout_ready`,
   :func:`layout_metadata`).
 
 Player counts follow the user's decisions (``docs/rl_bridge_design.md``, 2026-10-16 / 2026-11-13):
-3-6 for every new title, 2-6 for 1830 (its 2-player game is trained since 2026-11-07).
+3-6 for every new title, 2-6 for 1830 (its 2-player game is trained since 2026-11-07); 1846 3-5 (Ruby's range).
 
 **Optional rules** (``docs/rl_model.md`` "1822+: the optional rules"): :attr:`TitleSpec.optional_rules` are the
 rules the pipeline imports human games with -- 1830's two engine rules, 1822's four (1822+, its No Removals /
@@ -30,6 +30,12 @@ other title plays base rules. A combination is named by :meth:`TitleSpec.rules_n
 ``"plus+nr+ss+th"``, ...) over its canonical rules (:meth:`TitleSpec.canonical_rules`: a modifier without the
 rule it needs changes nothing and is dropped); records, start lines and saved games carry the rules, and the
 token encoder flags them (encoder v3, ``docs/rl_encoder.md``).
+
+**Import rules** (:attr:`TitleSpec.import_rules`): engine rules every imported human game is replayed under on top of
+its own, never played by self-play. 1846's ``issue_until_dividends``: the human games were played on 18xx.games under
+Ruby's issue / redeem timing (until Dividend), while the engine's default -- what self-play plays -- is the printed
+rule 6.2 (step A only); the rule puts the humans' late issues on offer where they were played, and the token encoder
+flags it (encoder v4). 1846 trains base rules only: its ``first_ed`` / ``second_ed_co`` games are left out.
 
 The generic pipeline (package C, ``docs/rl_bridge_work_packages.md``) reads it: player ranges and start-file
 templates in ``generic_pg`` / ``generic_play`` / ``scripts/eval_generic.py`` /
@@ -100,7 +106,7 @@ class TitleSpec:
     """What the RL pipeline needs to know about one title."""
 
     title: str
-    #: The title family (shared rules lineage): "1830", "1867", "1822". Family pooling (design §4.2)
+    #: The title family (shared rules lineage): "1830", "1867", "1822", "1846". Family pooling (design §4.2)
     #: groups titles by it.
     family: str
     min_players: int
@@ -113,6 +119,10 @@ class TitleSpec:
     #: ``(modifier, needed)`` pairs: a modifier rule that does nothing without another (1822's No Removals /
     #: Single Stack without 1822+). :meth:`canonical_rules` drops such a modifier.
     rule_requires: Tuple[Tuple[str, str], ...] = ()
+    #: Engine rules every imported human game is replayed (and its record recorded) under on top of its own, which
+    #: self-play never plays: 1846's ``issue_until_dividends`` (Ruby's issue timing, the humans'; self-play plays the
+    #: printed rule 6.2). Start files need none: a recorded late issue replays under the default rules too.
+    import_rules: Tuple[str, ...] = ()
     #: The default rules mix of self-play and evals: ``((combination name, weight), ...)``
     #: (:meth:`rules_name`; each game draws its combination by weight). Empty: base rules only.
     rules_mix: Tuple[Tuple[str, float], ...] = ()
@@ -128,8 +138,9 @@ class TitleSpec:
     #: correctness"; 1830 keeps its unfinished games, as SL checkpoint 10's data did).
     supervised_finished_only: bool = False
     #: Start files per player count (``{n}``): post-opening human positions (1830 / 1867: the first Stock
-    #: Round after the auction; the 1822 family, which opens with its bid-box Stock Round: the end of that
-    #: Stock Round, ``generic_play.opening_end``), mid-game cuts (Stock Rounds 2-6).
+    #: Round after the auction; the 1822 family, which opens with its bid-box Stock Round, and 1846, which opens
+    #: with its draft and then its first Stock Round: the end of that Stock Round, ``generic_play.opening_end_cut``),
+    #: mid-game cuts (Stock Rounds 2-6).
     start_positions_template: Optional[str] = None
     midgame_positions_template: Optional[str] = None
     #: Eval defaults: the player count head-to-heads run at, and side A's seat counts at that table
@@ -322,6 +333,19 @@ TITLE_SPECS = {
             human_games_dirs=(_scrape("1822CA"),),
             start_positions_template="human_games/start_positions_1822CA_{n}p.jsonl",
             midgame_positions_template="human_games/midgame_positions_1822CA_{n}p.jsonl",
+            supervised_finished_only=True,
+        ),
+        TitleSpec(
+            title="1846",
+            family="1846",
+            min_players=NEW_TITLE_PLAYERS[0],
+            max_players=5,  # Ruby's range is 3-5 (its 2-player variant is another title)
+            # base rules only (first_ed / second_ed_co are not trained); the human games replay with Ruby's issue
+            # timing (the engine's optional rule), self-play plays the printed default (rules 6.2)
+            import_rules=("issue_until_dividends",),
+            human_games_dirs=(_scrape("1846"),),
+            start_positions_template="human_games/start_positions_1846_{n}p.jsonl",
+            midgame_positions_template="human_games/midgame_positions_1846_{n}p.jsonl",
             supervised_finished_only=True,
         ),
     )

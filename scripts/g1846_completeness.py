@@ -29,6 +29,11 @@ apart: "policy" (legal, one index, outside the title's cross-player policy).
 
     uv run python scripts/g1846_completeness.py --games-dir human_games/scrape_2026_10/1846 [--limit N] [--jobs 4]
     uv run python scripts/g1846_completeness.py --games-dir ... --index [--no-apply-check]
+    uv run python scripts/g1846_completeness.py --games-dir ... --index --ruby-timing   # as the importer replays them
+
+``--ruby-timing`` replays every game with ``issue_until_dividends`` (the engine's optional rule for Ruby's issue /
+redeem timing, which the records followed; without it the generator, which follows the printed rule 6.2 by default,
+misses every issue or redemption after the corporation's lay, station or run).
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from rl18xx.agent.alphazero import generic_import_1846 as gi46  # noqa: E402
 from tests.title_replay_harness import ReplayError, replay_game  # noqa: E402
 
 
@@ -50,114 +56,11 @@ class Stop(Exception):
     pass
 
 
-def _owner_of(snap: dict, share_id: str) -> str | None:
-    corp = share_id.rpartition("_")[0]
-    for sid, _pct, owner, _pres in snap["corps"].get(corp, {}).get("shares", []):
-        if sid == share_id:
-            return owner
-    return None
-
-
-def _pct_of(snap: dict, share_id: str) -> int:
-    corp = share_id.rpartition("_")[0]
-    return next((pct for sid, pct, _o, _p in snap["corps"].get(corp, {}).get("shares", []) if sid == share_id), 0)
-
-
-def matches(snap: dict, move: dict, action: dict) -> bool:
-    w = move["wire"]
-    t = action["type"]
-    if w["type"] != t or str(w["entity"]) != str(action["entity"]):
-        return False
-    if t == "bid":
-        return w.get("company") == action.get("company")
-    if t == "par":
-        return w.get("corporation") == action.get("corporation") and str(w.get("share_price")) == str(
-            action.get("share_price")
-        )
-    if t in ("buy_shares", "sell_shares"):
-        if not w["shares"] or not action.get("shares"):
-            return False
-        # (Ruby: no percent = the certificates' sum; the hotseat fixtures' older records leave it out)
-        pct = action.get("percent")
-        if pct is None:
-            pct = sum(_pct_of(snap, sid) for sid in action["shares"])
-        if w.get("percent") != pct:
-            return False
-        if w.get("entity_type") in ("corporation", "minor") and w.get("share_price") != action.get("share_price"):
-            return False
-        wc, ac = w["shares"][0].rpartition("_")[0], action["shares"][0].rpartition("_")[0]
-        return wc == ac and _owner_of(snap, w["shares"][0]) == _owner_of(snap, action["shares"][0])
-    if t == "lay_tile":
-        return (w.get("hex") == action.get("hex") and w.get("rotation") == action.get("rotation")
-                and str(w.get("tile")).rpartition("-")[0] == str(action.get("tile")).rpartition("-")[0])
-    if t == "place_token":
-        return w.get("city") == action.get("city")
-    if t == "dividend":
-        return w.get("kind") == action.get("kind")
-    if t == "discard_train":
-        return w.get("train") == action.get("train")
-    if t == "assign":
-        return w.get("target") == action.get("target")
-    if t == "buy_train":
-        if w.get("train") != action.get("train"):
-            return False
-        v = action.get("variant") or w["train"].rpartition("-")[0]
-        if w.get("variant") != v:
-            return False
-        if move["range"]:
-            lo, hi, _ = move["range"]
-            return lo <= action.get("price", -1) <= hi
-        return w.get("price") == action.get("price")
-    if t == "buy_company":
-        if w.get("company") != action.get("company"):
-            return False
-        lo, hi, _ = move["range"] or (w.get("price"), w.get("price"), 1)
-        return lo <= action.get("price", -1) <= hi
-    return True  # pass, bankrupt
-
-
-# ---------------------------------------------------------------------------
-# Index level (--index): 1846's RL layout
-# ---------------------------------------------------------------------------
-
-
-def _trains(g) -> dict:
-    """train id -> (name, holder): a corporation's / minor's sym, "depot" or "pool"."""
-    out = {}
-    for c in g.corporations:
-        for t in c.trains:
-            out[t.id] = (t.name, c.sym)
-    for t in g.depot.trains:
-        out[t.id] = (t.name, "depot")
-    for t in g.depot.discarded:
-        out[t.id] = (t.name, "pool")
-    return out
-
-
-def index_matches(g, snap: dict, row: dict, action: dict) -> bool:
-    """``matches``, but trains by type: the index API keeps one train of each type of a discard or another
-    corporation's train (``rl::g1846::rl_moves``; the record may name the other), and a record without a variant buys
-    the train as the variant it is (Ruby's ``Train#variant=`` ignores nil: a 4/6 bought without one stays a 4/6)."""
-    t = action["type"]
-    if t not in ("buy_train", "discard_train"):
-        return matches(snap, row, action)
-    w = row["wire"]
-    if w["type"] != t or str(w["entity"]) != str(action["entity"]):
-        return False
-    tr = _trains(g)
-    mine, theirs = tr.get(w.get("train")), tr.get(action.get("train"))
-    if mine is None or theirs is None:
-        return False
-    if w.get("train") != action.get("train"):
-        # another train: only one of a type a corporation holds (the depot's and the pool's are one per type)
-        if mine != theirs or mine[1] in ("depot", "pool"):
-            return False
-    if t == "discard_train":
-        return True
-    if w.get("variant") != (action.get("variant") or theirs[0]):
-        return False
-    lo, hi, _ = row["range"] or (w.get("price"), w.get("price"), 1)
-    return lo <= action.get("price", -1) <= hi
+# The matching lives in the 1846 importer (``rl18xx.agent.alphazero.generic_import_1846``), which labels the generic
+# supervised data with it (module docs there).
+matches = gi46.matches
+index_matches = gi46.index_matches
+_trains = gi46.trains
 
 
 def _tile_name(name: str) -> str:
@@ -240,7 +143,20 @@ def check_index(g, snap: dict, action: dict, stats: collections.Counter, misses:
     stats["index_exact"] += 1
 
 
-def check_game(game: dict, stats: collections.Counter, misses: list, index: bool = False, apply_check: bool = True):
+def check_game(
+    game: dict,
+    stats: collections.Counter,
+    misses: list,
+    index: bool = False,
+    apply_check: bool = True,
+    ruby_timing: bool = False,
+):
+    if ruby_timing:  # the engine's optional rule for Ruby's issue timing, as the importer replays the games
+        settings = dict(game.get("settings") or {})
+        rules = list(settings.get("optional_rules") or [])
+        settings["optional_rules"] = rules + [r for r in gi46.import_rules() if r not in rules]
+        game = dict(game, settings=settings)
+
     def on_action(g, i, action):
         if not g.g1846_round_ported() or g.finished:
             raise Stop()
@@ -274,10 +190,10 @@ def check_game(game: dict, stats: collections.Counter, misses: list, index: bool
             misses.append((game.get("id"), exc.step, exc.action, -1, str(exc)[:200]))
 
 
-def check_path(p: str, index: bool = False, apply_check: bool = True):
+def check_path(p: str, index: bool = False, apply_check: bool = True, ruby_timing: bool = False):
     stats: collections.Counter = collections.Counter()
     misses: list = []
-    check_game(json.load(open(p)), stats, misses, index, apply_check)
+    check_game(json.load(open(p)), stats, misses, index, apply_check, ruby_timing)
     stats["games"] += 1
     return stats, misses
 
@@ -290,10 +206,15 @@ def main() -> int:
     ap.add_argument("--json", help="write the counts and misses here")
     ap.add_argument("--index", action="store_true", help="also check 1846's RL layout (see the module docs)")
     ap.add_argument("--no-apply-check", action="store_true", help="--index: skip the apply-by-index state check")
+    ap.add_argument(
+        "--ruby-timing", action="store_true",
+        help="replay every game with the engine's optional rule issue_until_dividends (Ruby's issue timing, which the "
+        "records followed; the importer's replay: titles.TitleSpec.import_rules)",
+    )
     args = ap.parse_args()
     from functools import partial
 
-    check = partial(check_path, index=args.index, apply_check=not args.no_apply_check)
+    check = partial(check_path, index=args.index, apply_check=not args.no_apply_check, ruby_timing=args.ruby_timing)
     paths = [str(p) for p in sorted(Path(args.games_dir).glob("*.json"))[: args.limit]]
     stats: collections.Counter = collections.Counter()
     misses: list = []

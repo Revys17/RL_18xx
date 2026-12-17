@@ -1279,8 +1279,8 @@ def build_parser():
     finished.add_argument(
         "--finished-only", dest="finished_only", action="store_const", const=True, default=None,
         help="Drop every game whose record does not reach the game's end in our engine (replay rejections, records "
-        "that end early); default: the title's TitleSpec.supervised_finished_only (1867 and the 1822 family on, "
-        "1830 off)",
+        "that end early); default: the title's TitleSpec.supervised_finished_only (1867, the 1822 family and 1846 "
+        "on, 1830 off)",
     )
     finished.add_argument(
         "--keep-unfinished", dest="finished_only", action="store_const", const=False,
@@ -1288,10 +1288,10 @@ def build_parser():
     )
     p.add_argument(
         "--allow-optional-rules", action="store_true",
-        help="The 1822 family: also convert games with optional rules the pipeline does not play (MX's higher cert "
-        "limit, PNW's starting packets, ...), each replayed under its own rules -- a measurement. Without it a game "
-        "is in scope when its rules are the title's TitleSpec.optional_rules (1822: 1822+ and the tax haven; the "
-        "other family titles: base rules only)",
+        help="The 1822 family and 1846: also convert games with optional rules the pipeline does not play (MX's higher "
+        "cert limit, PNW's starting packets, 1846's first_ed / second_ed_co, ...), each replayed under its own rules "
+        "-- a measurement. Without it a game is in scope when its rules are the title's TitleSpec.optional_rules "
+        "(1822: 1822+ and the tax haven; the other family titles and 1846: base rules only)",
     )
 
     # pretrain-generic (two-stage supervised pretraining of the generic model)
