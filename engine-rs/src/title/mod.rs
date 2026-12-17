@@ -476,7 +476,7 @@ pub enum RlLayoutKind {
     /// (1830 v1, frozen; TEST-5SHARE).
     Factored,
     /// A registry layout from title data over the title's own legal-move
-    /// generator (`crate::rl::generator`; 1867).
+    /// generator (`crate::rl::generator`; 1867, the 1822 family, 1846).
     Generator,
 }
 
@@ -651,19 +651,21 @@ impl GameTitle for G1830 {
 pub fn all_titles() -> &'static [&'static dyn GameTitle] {
     #[cfg(test)]
     {
-        static TITLES: [&'static dyn GameTitle; 7] = [
+        static TITLES: [&'static dyn GameTitle; 8] = [
             &G1830,
             &g1867::G1867,
             &g1822::G1822,
             &g1822pnw::G1822Pnw,
             &g1822mx::G1822Mx,
             &g1822ca::G1822Ca,
+            &g1846::G1846,
             &test_title::Test5Share,
         ];
         &TITLES
     }
     // The wasm package trimmed to the site's titles (site/build-site.sh, docs/SITE_ENGINE_RS_1867.md §3.10; 1822 and
-    // 1822CA: docs/SITE_ENGINE_RS_1822.md §4.4, P4): the other titles left out of the registry.
+    // 1822CA: docs/SITE_ENGINE_RS_1822.md §4.4, P4): the other titles left out of the registry. 1846 stays a rules
+    // title there (`rules_titles`): the site plays it, nothing in the browser indexes it.
     #[cfg(all(not(test), feature = "site-titles"))]
     {
         static TITLES: [&'static dyn GameTitle; 4] = [&G1830, &g1867::G1867, &g1822::G1822, &g1822ca::G1822Ca];
@@ -671,13 +673,14 @@ pub fn all_titles() -> &'static [&'static dyn GameTitle] {
     }
     #[cfg(all(not(test), not(feature = "site-titles")))]
     {
-        static TITLES: [&'static dyn GameTitle; 6] = [
+        static TITLES: [&'static dyn GameTitle; 7] = [
             &G1830,
             &g1867::G1867,
             &g1822::G1822,
             &g1822pnw::G1822Pnw,
             &g1822mx::G1822Mx,
             &g1822ca::G1822Ca,
+            &g1846::G1846,
         ];
         &TITLES
     }
@@ -686,14 +689,25 @@ pub fn all_titles() -> &'static [&'static dyn GameTitle] {
 /// RULES titles: titles the engine plays and replays that are NOT in the RL
 /// registry `all_titles()` (no RL layout, encoder or vocabulary iterates
 /// them, so registering one leaves the training's per-title tables and pins
-/// untouched by construction). 1817, 1846 and 1871
-/// (docs/RUST_PORT_1817_1871_1846.md: bots later, at Caleb's discretion). The
-/// site's trimmed wasm package (`site-titles`) has them too: the site layer
-/// offers 1817, 1846 and 1871 (docs/SITE_ENGINE_RS_1817.md,
-/// docs/SITE_ENGINE_RS_1846.md, docs/SITE_ENGINE_RS_1871.md).
+/// untouched by construction). 1817 and 1871
+/// (docs/RUST_PORT_1817_1871_1846.md: bots later, at Caleb's discretion).
+/// 1846 moved into the RL registry with its layout `1846-v1`
+/// (`crate::rl::g1846`), except in the site's trimmed wasm package
+/// (`site-titles`), whose registry stays the site's RL titles: there it is
+/// still a rules title. The site layer offers 1817, 1846 and 1871 in every
+/// build (docs/SITE_ENGINE_RS_1817.md, docs/SITE_ENGINE_RS_1846.md,
+/// docs/SITE_ENGINE_RS_1871.md); a title is in exactly one of the two lists.
 pub fn rules_titles() -> &'static [&'static dyn GameTitle] {
-    static TITLES: [&'static dyn GameTitle; 3] = [&g1817::G1817, &g1846::G1846, &g1871::G1871];
-    &TITLES
+    #[cfg(all(not(test), feature = "site-titles"))]
+    {
+        static TITLES: [&'static dyn GameTitle; 3] = [&g1817::G1817, &g1846::G1846, &g1871::G1871];
+        &TITLES
+    }
+    #[cfg(any(test, not(feature = "site-titles")))]
+    {
+        static TITLES: [&'static dyn GameTitle; 2] = [&g1817::G1817, &g1871::G1871];
+        &TITLES
+    }
 }
 
 /// Whether `name` is a title this build can construct: the RL registry

@@ -20,9 +20,11 @@
 //! `two_player` optional rule are refused; `first_ed` and `second_ed_co`
 //! (mutually exclusive, as Ruby's MUTEX_RULES) are supported; 3-5 players.
 //!
-//! 1846 is a RULES title: it is registered for play and replay
-//! (`title::rules_titles`), not in the RL registry (`title::all_titles`), so
-//! no RL layout, encoder or vocabulary sees it (docs §0.1: bots later).
+//! 1846 is in the RL registry (`title::all_titles`) with the generator
+//! layout `1846-v1` (`crate::rl::g1846`, docs/rl_descriptors.md "1846"); its
+//! token encoder is not there yet (`rl_token_encoder_ready` false), and the
+//! legacy flat encoder never will be. The site's trimmed wasm package keeps
+//! it a rules title (`title::rules_titles`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -154,12 +156,14 @@ impl GameTitle for G1846 {
     fn generator_cross_player(&self) -> super::CrossPlayerPolicy {
         super::CrossPlayerPolicy::RESTRICTED
     }
-    /// A rules title: no RL bridge (no layout, no encoder; docs §0.1).
+    /// No legacy flat encoder (the 1830-shaped slot layout and encoder).
     fn alphazero_bridge_ready(&self) -> bool {
         false
     }
+    /// The RL layout `1846-v1` (`crate::rl::g1846`): a registry layout over
+    /// the generator's moves (`g1846/legal.rs`, `legal_or.rs`).
     fn rl_layout_kind(&self) -> super::RlLayoutKind {
-        super::RlLayoutKind::None
+        super::RlLayoutKind::Generator
     }
     /// The token encoder comes with the next step (its spec, vocabularies
     /// and the draft's hidden picks).

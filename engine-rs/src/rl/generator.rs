@@ -1,6 +1,7 @@
 //! The index API of the titles whose legal moves come from their own
 //! generator (`RlLayoutKind::Generator`; 1867, layout `1867-v1`; the 1822
-//! family, layouts `1822-v1`, `1822PNW-v1`, `1822MX-v1`, `1822CA-v1`): a
+//! family, layouts `1822-v1`, `1822PNW-v1`, `1822MX-v1`, `1822CA-v1`; 1846,
+//! layout `1846-v1`): a
 //! state's legal indices, index -> move (with its price), apply by index,
 //! the price range of an index -- in Rust and in Python
 //! (`rl_legal_indices`, `rl_legal_moves_json`, `rl_decode_index`,
@@ -12,12 +13,12 @@
 //! index; its legal `[lo, hi]` and step come from the move
 //! (`PriceRange`), never from the layout.
 //!
-//! The two generators have their own move types (`g1867::legal::Move`,
-//! `g1822::legal::Move`); [`GenMove`] is what the API needs from either.
-//! The Rust methods without a title in their name (`rl_indexed_moves`,
-//! `rl_move_for_index`, `rl_apply_index`, ...) are 1867's (typed on its
-//! `Move`); the 1822 family's are `rl_g1822_*`. The Python methods serve
-//! every generator title.
+//! The generators have their own move types (`g1867::legal::Move`,
+//! `g1822::legal::Move`, `g1846::legal::Move`); [`GenMove`] is what the API
+//! needs from each. The Rust methods without a title in their name
+//! (`rl_indexed_moves`, `rl_move_for_index`, `rl_apply_index`, ...) are
+//! 1867's (typed on its `Move`); the 1822 family's are `rl_g1822_*`, 1846's
+//! `rl_g1846_*`. The Python methods serve every generator title.
 
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
@@ -32,6 +33,7 @@ use serde_json::{json, Value};
 use super::layout::RlLayout;
 use crate::actions::{Action, GameError};
 use crate::g1822::legal::Move as G1822Move;
+use crate::g1846::legal::Move as G1846Move;
 use crate::g1867::legal::{Move, PriceRange};
 use crate::game::BaseGame;
 use crate::title::{CrossPlayerPolicy, GameTitle, RlLayoutKind};
@@ -41,6 +43,7 @@ pub(crate) fn registry_layout(title: &'static dyn GameTitle) -> Result<RlLayout,
     match title.name() {
         "1867" => super::g1867::registry(title),
         "1822" | "1822PNW" | "1822MX" | "1822CA" => super::g1822::registry(title),
+        "1846" => super::g1846::registry(title),
         other => Err(format!("{other}: no generator layout")),
     }
 }
@@ -145,6 +148,39 @@ impl GenMove for G1822Move {
     fn step_name(g: &BaseGame, _m: &Self) -> String {
         g.g1822_active_step()
             .map_or_else(|| "-".to_string(), |i| format!("{:?}", g.rnd().steps[i]))
+    }
+}
+
+impl GenMove for G1846Move {
+    fn action(&self) -> &Action {
+        &self.action
+    }
+    fn price_range(&self) -> Option<PriceRange> {
+        self.price
+    }
+    fn with_price(&self, p: i32) -> Self {
+        G1846Move::with_price(self, p)
+    }
+    /// The generator's moves, one per train type where it offers every
+    /// train (`rl::g1846::rl_moves`).
+    fn generate(g: &mut BaseGame, policy: CrossPlayerPolicy) -> Result<Vec<Self>, GameError> {
+        if g.g1846.is_none() {
+            return Err(GameError::new(format!("{}: not a 1846 game", g.title)));
+        }
+        super::g1846::rl_moves(g, policy)
+    }
+    fn index(g: &BaseGame, lo: &RlLayout, m: &Self) -> Result<u32, GameError> {
+        super::g1846::move_index(lo, g, m)
+    }
+    fn wire(g: &BaseGame, m: &Self) -> Value {
+        g.g1846_move_wire(m)
+    }
+    fn apply(g: &mut BaseGame, m: &Self) -> Result<(), GameError> {
+        g.g1846_apply_move(m)
+    }
+    fn step_name(g: &BaseGame, _m: &Self) -> String {
+        g.g1846_active_step()
+            .map_or_else(|| "-".to_string(), |i| format!("{:?}", g.r46().steps[i]))
     }
 }
 
@@ -354,6 +390,36 @@ impl BaseGame {
         self.rl_apply_index_of::<G1822Move>(idx, price, policy)
     }
 
+    // -- 1846 (its `Move`) ------------------------------------------------------
+
+    /// 1846: every legal move with its index.
+    pub fn rl_g1846_indexed_moves(
+        &mut self,
+        policy: CrossPlayerPolicy,
+    ) -> Result<Vec<IndexedMove<G1846Move>>, GameError> {
+        self.rl_indexed_moves_of::<G1846Move>(policy)
+    }
+
+    /// 1846: the legal move of index `idx` with its price set.
+    pub fn rl_g1846_move_for_index(
+        &mut self,
+        idx: u32,
+        price: Option<i32>,
+        policy: CrossPlayerPolicy,
+    ) -> Result<G1846Move, GameError> {
+        self.rl_move_for_index_of::<G1846Move>(idx, price, policy)
+    }
+
+    /// 1846: apply the move of index `idx` at `price` and log its wire dict.
+    pub fn rl_g1846_apply_index(
+        &mut self,
+        idx: u32,
+        price: Option<i32>,
+        policy: CrossPlayerPolicy,
+    ) -> Result<Value, GameError> {
+        self.rl_apply_index_of::<G1846Move>(idx, price, policy)
+    }
+
     // -- Python helpers ---------------------------------------------------------
 
     /// The legal moves as `rl_legal_moves_json` rows.
@@ -406,13 +472,15 @@ fn policy(game: &BaseGame, p: Option<&str>) -> PyResult<CrossPlayerPolicy> {
 #[pymethods]
 impl BaseGame {
     /// The state's legal indices in the title's RL layout (a generator
-    /// title: 1867, the 1822 family), ascending. `policy`: None = the
+    /// title: 1867, the 1822 family, 1846), ascending. `policy`: None = the
     /// title's cross-player policy, "rules" = every move Ruby accepts.
     #[pyo3(signature = (policy=None))]
     fn rl_legal_indices(&mut self, policy: Option<&str>) -> PyResult<Vec<u32>> {
         let p = self::policy(self, policy)?;
         Ok(if self.g1822.is_some() {
             self.rl_g1822_indexed_moves(p)?.into_iter().map(|x| x.index).collect()
+        } else if self.g1846.is_some() {
+            self.rl_g1846_indexed_moves(p)?.into_iter().map(|x| x.index).collect()
         } else {
             self.rl_indexed_moves(p)?.into_iter().map(|x| x.index).collect()
         })
@@ -427,6 +495,8 @@ impl BaseGame {
         let p = self::policy(self, policy)?;
         let rows = if self.g1822.is_some() {
             self.rl_moves_rows::<G1822Move>(p)?
+        } else if self.g1846.is_some() {
+            self.rl_moves_rows::<G1846Move>(p)?
         } else {
             self.rl_moves_rows::<Move>(p)?
         };
@@ -441,6 +511,8 @@ impl BaseGame {
         let p = self::policy(self, policy)?;
         let w = if self.g1822.is_some() {
             self.rl_decode_wire::<G1822Move>(idx, price, p)?
+        } else if self.g1846.is_some() {
+            self.rl_decode_wire::<G1846Move>(idx, price, p)?
         } else {
             self.rl_decode_wire::<Move>(idx, price, p)?
         };
@@ -454,6 +526,8 @@ impl BaseGame {
         let p = self::policy(self, policy)?;
         if self.g1822.is_some() {
             self.rl_g1822_apply_index(idx, price, p)?;
+        } else if self.g1846.is_some() {
+            self.rl_g1846_apply_index(idx, price, p)?;
         } else {
             self.rl_apply_index(idx, price, p)?;
         }
@@ -463,7 +537,7 @@ impl BaseGame {
     /// `(lo, hi, step)` of a legal index of ANY layout; None for an index
     /// without a price; RuntimeError if the index is not legal.
     ///
-    /// * A generator layout (1867, the 1822 family): the move's
+    /// * A generator layout (1867, the 1822 family, 1846): the move's
     ///   `PriceRange`; legal prices are `lo + step * k <= hi` (the layout's
     ///   `price_units` "step").
     /// * 1830 (factored): `(lo, hi)` exactly as `price_range_for_index`
@@ -488,6 +562,8 @@ impl BaseGame {
         let p = self::policy(self, policy)?;
         Ok(if self.g1822.is_some() {
             self.rl_range_of::<G1822Move>(idx, p)?
+        } else if self.g1846.is_some() {
+            self.rl_range_of::<G1846Move>(idx, p)?
         } else {
             self.rl_range_of::<Move>(idx, p)?
         })
