@@ -1,15 +1,16 @@
 # Title-generic token encoder (RL bridge milestone B1)
 
 *2026-11-13. Design: `docs/rl_bridge_design.md` §3 (and the user's decisions of 2026-11-13 at its top);
-package B of `docs/rl_bridge_work_packages.md`. Encoder version 3 (`ENCODER_VERSION`): version 2 added the
+package B of `docs/rl_bridge_work_packages.md`. Encoder version 4 (`ENCODER_VERSION`): version 2 added the
 1822 family's state (section "Version 2: the 1822 family"); 1830's and 1867's encodings are version 1's
 bit for bit, with every appended column 0. Version 3 (2026-11-14) appended 1822's optional rules as four global
 flags (section "Version 3: 1822's optional rules"); every other title's and base-rules 1822's encodings are
-version 2's bit for bit.*
+version 2's bit for bit. Version 4 (2026-12-17) added 1846 (section "Version 4: 1846"): its state, the blind
+draft's hidden picks, the receivership mover; every other title's encodings are version 3's bit for bit.*
 
 The 1830 encoder (`engine-rs/src/encoder.rs`, `encoder.py`) is a flat vector whose layout is tied to 1830's
 corporations, privates and map; it stays frozen for the 1830 models. This encoder turns a position of **any**
-registered title (1830, 1867, 1822, 1822PNW, 1822MX, 1822CA) into a bundle of typed tokens for a transformer:
+registered title (1830, 1867, 1822, 1822PNW, 1822MX, 1822CA, 1846) into a bundle of typed tokens for a transformer:
 
 * **hex tokens**, one per map hex, with title-generic tile, track, stop, revenue, terrain/cost and border features.
   A token in a city slot is a **pointer** to the owning corporation's entity token, not a per-corporation one-hot;
@@ -58,7 +59,7 @@ H, E, R are the batch maxima (hexes, entities, relations); padding is masked.
 |---|---|---|---|
 | `hex_feat` | (M, H, 117) | f32 | hex features (0) |
 | `hex_ptr` | (M, H, 8) | i32 | entity index of the token in each slot; -1 empty slot / no slot, -2 a token of no corporation (1867's neutral placeholders) |
-| `hex_res` | (M, H, 8) | i32 | entity index of the corporation a slot is reserved for (home reservations, 1867's CN reserve, 1822's city / tile reservations); -1 none |
+| `hex_res` | (M, H, 8) | i32 | entity index of the corporation a slot is reserved for (home reservations, 1867's CN reserve, 1822's and 1846's city / tile reservations; 1846's C&WI holds a Chicago slot: its company token); -1 none |
 | `hex_slot_city` | (M, H, 8) | i32 | the city (0..) each slot belongs to; -1 = no such slot |
 | `hex_ids` | (M, H, 2) | i32 | (label id, tile id) -- see Vocabularies |
 | `hex_mask` | (M, H) | bool | real hexes |
@@ -95,6 +96,7 @@ title-data order (`rl_spec_info(title)["entity_names"]`, `["entity_offsets"]`).
 | 1822PNW | pointy | 163 | 102 | 31 | 45 | 12 | 7 | 57 |
 | 1822MX | pointy | 130 | 108 | 32 | 49 | 13 | 7 | 53 |
 | 1822CA | flat | 279 | 138 | 41 | 70 | 13 | 7 | 97 |
+| 1846 | pointy | 76 | 44 | 9 (7 major, MS and BIG4 minor) | 17 (12 privates incl. the minors' cards, 5 Pass cards) | 7 (2 4 3/5 5 4/6 6 7/8) | 4 | 48 |
 
 Entity types (`ENTITY_TYPES`): 0 pad, 1 global, 2 player, 3 major, 4 minor, 5 national, 6 private,
 7 concession, 8 minor_proxy, 9 train_type, 10 phase. Corporation kinds come from `CorpType`, except 1822MX's
@@ -103,20 +105,26 @@ it, its shareholders lay its track and it pays out by itself, as 1867's CN does.
 except in the 1822 family, where `C<n>` is a concession (linked to the major it founds) and `M<x>` is the
 bid-box proxy of minor `<x>` (linked to it).
 
-Closed corporations and companies keep their tokens (with `closed` = 1): indices never move during a game.
+Closed corporations and companies keep their tokens (with `closed` = 1): indices never move during a game. 1846
+(v4): a corporation the setup removed (the GREEN group's) reads `closed`, and so does a company of the title's list
+the game does not hold (`first_ed`'s Boomtown and Little Miami, the Pass cards beyond the player count).
 
 ### Seats
 
 Seats are the players in seating order (`BaseGame.players`, the descriptor vocabulary's players), rotated so that
 seat 0 is the player deciding the current move -- the mover rule of 1830's canonical encoding
 (`acting_player_id_pub`: the active player, or the active corporation's president), and for the 1822 family Ruby's
-`acting_for_entity` (`g1822_acting_player`'s logic: a company's owner, the NdeM's chooser, ...). With nobody to move
+`acting_for_entity` (`g1822_acting_player`'s logic: a company's owner, the NdeM's chooser, ...), and for 1846
+`g1846_acting_player`'s rule plus its receivership rule (v4: the first non-bankrupt player decides a receivership
+corporation's moves; "Version 4"). With nobody to move
 (a finished game) the rotation is 0. `meta[5]` is the rotation: seat k is player `(k + rotation) mod n` of the seating
 order. (1830's legacy encoder rotates the players sorted by id; every game `titles.new_game` builds numbers its
 players 1..n in seating order, so the two agree there.) The 1822 family reorders `BaseGame.players` every Stock Round
 (by cash, Ruby's `reorder_players`), so there the rotation indexes the order *as it stands*, not the order the game
 started in: per-player values kept in the starting order (outcomes, rewards) reach the seats by player id
-(`generic_data.seat_order`; `docs/rl_model.md` "1822 family", "Seats"). Seats beyond the player count are padding
+(`generic_data.seat_order`; `docs/rl_model.md` "1822 family", "Seats"). 1846 reorders its players every Stock Round
+too (Ruby's `reorder_players`, after the last to act): the same holds. Python reads the mover as
+`BaseGame.rl_mover()` (= `players[meta[5]]`). Seats beyond the player count are padding
 (type 0, masked).
 Every per-seat column (`pct_seat_k`, `bid_seat_k`) and seat pointer uses the rotated seats. `MAX_SEATS` stays 6.
 
@@ -127,7 +135,8 @@ price; stop revenues by its highest stop revenue (catalog tiles, preprinted hexe
 costs by its highest such cost; train prices by its dearest train; company revenue by its highest company revenue.
 The values are in `rl_spec_info(title)["normalizers"]`.
 
-Version 2's columns (marked v2) come after version 1's in every schema and are 0 for 1830 and 1867.
+Version 2's columns (marked v2) come after version 1's in every schema and are 0 for 1830 and 1867; version 4's
+(v4) come last and are 0 for every title but 1846.
 
 **global** (41)
 
@@ -151,6 +160,9 @@ Version 2's columns (marked v2) come after version 1's in every schema and are 0
 | upgraded_this_turn (v2) | the operator has upgraded a tile this turn |
 | pullman_attached, grain_attached, attach_skipped (v2) | this turn's route choices: the pullman / 1822CA's grain train attached; attachments declined / 2 |
 | rule_plus_expansion, rule_plus_no_removals, rule_plus_single_stack, rule_tax_haven_multiple (v3) | 1822's optional rules in play (`schema::RULE_FLAGS`): 1822+, its No Removals / Single Stack modifiers (0 without 1822+, which they need), the multi-share tax haven; 0 for every other title |
+| rule_first_ed, rule_second_ed_co, rule_issue_until_dividends (v4) | 1846's optional rules in play (`schema::RULE_FLAGS_1846`); 0 for every other title |
+| issue_window_open (v4) | 1846: the operating corporation may still issue or redeem this turn (rules 6.2: step A only; with `issue_until_dividends` until Dividend) |
+| draft_cards_left (v4) | 1846: cards left in the blind draft's deck / 20 (public: the deck's size) |
 
 **player** (22): present, is_mover, cash (/ sc), certs (/ cert limit, counted as the engine's
 `num_certs_internal`; the 1822 family: `g1822_num_certs`, which takes P16 / P11 off and leaves the NdeM and owner-only
@@ -162,7 +174,8 @@ sold_corps (corporations sold this stock round / 4), debt (1822 player debt / sc
 not on a company / tokens per player: the generator's bid limit), certs_with_bids (certificates + winning bids / cert
 limit: the limit a new bid checks), double_cash (chose P7 / P9's double cash this round), in_queue and queue_pos
 (the player is in the current sub-step's queue and where, / (n - 1): 1822MX's NdeM tile layers, token choosers,
-bidders still in), tax_haven_value (the tax haven this player owns, its cash + shares / sc).
+bidders still in), tax_haven_value (the tax haven this player owns, its cash + shares / sc); v4: draft_picks (cards
+the player has taken in 1846's blind draft / 4: public, one a turn).
 
 **corporation** (major / minor / national, 58)
 
@@ -202,13 +215,15 @@ unbid at the round's end it is removed with the next train exported; 1822MX: the
 (remaining ability uses / 3, an ability without a count 1, P5's own token ability included), used_this_or (per-OR uses
 spent / allowed: 1822CA's P14-P18), assigned (its assignment is on the map; its `ent_hex` home is that hex),
 subject (a company mid-use: SpecialTrack / SpecialChoose; 1822CA's sawmill while its owner chooses), holds_train (a
-train private's reserved train: also a `trains` relation to the type).
+train private's reserved train: also a `trains` relation to the type); v4: hidden (its holder is hidden from the
+mover: 1846's blind draft, the deck below the offered cards or another player's pick).
 
 **train type** (17): distance (/ 8, capped), unlimited_distance (>= 99: 1822's E, P+), multiplier (/ 2), price
 (/ max), depot_count (/ base count; unlimited supply: 1 while any), depot_log (log1p / log1p(20)), pool_count (/ 4),
 unlimited_supply, base_count (/ 10; unlimited 1), held_count (/ 8), rusted, obsolete (its phase reached), available
 (next up, or `available_on` reached with cards in the depot), next_up, max_discount (best trade-in / price), events
-(/ 3), variant (a type without cards of its own: 1822's '2', 'E').
+(/ 3), variant (a type without cards of its own: 1822's '2', 'E'; 1846's N/M variants); v4: visit (an N/M train's
+stops visited / 8: 1846's 3/5, 4/6, 7/8, whose `distance` is the N they pay; 0 for a plain train).
 
 **phase** (22): current, past, index (/ (n - 1)), train_limit, minor_train_limit (/ 4), operating_rounds (/ 3), tiles
 yellow / green / brown / gray, a flag per `PHASE_STATUSES` entry, st_other.
@@ -219,7 +234,7 @@ yellow / green / brown / gray, a flag per `PHASE_STATUSES` entry, st_other.
 |---|---|---|---|---|
 | global | acting entity | priority-deal seat | current phase | current lot (company or corporation); 1822 family (v2): the decision's subject, the first corporation (else company) with the `subject` feature |
 | corporation | president seat | 1822PNW: associated major (of a minor); 1822: the founding concession (of a major) | | |
-| company | owning seat or corporation (1822CA's closed sawmill, v2: the corporation its bonus goes to) | 1822: the minor a proxy stands for / the major a concession founds | | |
+| company | owning seat or corporation (1822CA's closed sawmill, v2: the corporation its bonus goes to; 1846's draft: only the mover's own picks) | 1822: the minor a proxy stands for / the major a concession founds; 1846 (v4): the corporation it is assigned to (Meat Packing, the Steamboat, Boomtown) | | |
 | train type | | | rusts-on phase | obsolete-on phase, else available-on phase |
 | phase | | | train type whose purchase starts it | |
 
@@ -290,8 +305,10 @@ the walks: 80 (1830), 69 (1867), 52 (1822CA).
 `meta[b]` = (title id, round kind, step kind, acting entity index or -1, number of seats, rotation, finished, OR k of
 the set or 0).
 
-* **Round kind**: the live round (1822 family: its own round, `Choices` and PNW's `Merger` included).
-* **Step kind**: the step the current decision belongs to. 1822 family: Ruby's `active_step`. 1830 / 1867: read off the
+* **Round kind**: the live round (1822 family: its own round, `Choices` and PNW's `Merger` included; 1846: its own,
+  the blind draft `Draft`, which `g1846_sync_round_view` mirrors as a stock round).
+* **Step kind**: the step the current decision belongs to. 1822 family and 1846: Ruby's `active_step` (1846's two
+  BuyCompany steps are one id). 1830 / 1867: read off the
   round state without the step machinery's `&mut` evaluation: MajorTrainless, pending home tokens, discards and a
   pending DH teleport first, then the auction / stock / merger round's step or the operating turn's program counter;
   1867's in-stock-round minor auction is its own id (`BuySellParSharesViaBid`). On 9,318 positions of 1867 walks it
@@ -301,10 +318,10 @@ the set or 0).
 
 | list | ids |
 |---|---|
-| `TITLES` | 1830, 1867, 1822, 1822PNW, 1822MX, 1822CA -> 1..6 (0 unknown) |
-| `ROUND_KINDS` | none, Auction, Stock, Operating, Merger, Choices |
-| `STEP_KINDS` | none + the shared `StepKind` names + the 1822 `g1822::Step` names (a shared name is one id) + `BuySellParSharesViaBid` (38) |
-| `LABELS` | 0 none, 1 unknown, then B, NY, OO, M, O, T, Y, BM, C, EC, L, S, Por, Sea, MC, A, CP, Q, W, YP |
+| `TITLES` | 1830, 1867, 1822, 1822PNW, 1822MX, 1822CA, 1846 -> 1..7 (0 unknown) |
+| `ROUND_KINDS` | none, Auction, Stock, Operating, Merger, Choices, Draft (6, v4: 1846's blind draft) |
+| `STEP_KINDS` | none + the shared `StepKind` names + the 1822 `g1822::Step` names (a shared name is one id) + `BuySellParSharesViaBid` (38 entries to version 3), then 1846's own: DraftDistribution (38), TrackAndToken (39); its other steps share existing names |
+| `LABELS` | 0 none, 1 unknown, then B, NY, OO, M, O, T, Y, BM, C, EC, L, S, Por, Sea, MC, A, CP, Q, W, YP, then 1846's Chi, E, Z (v4) |
 | `TERRAINS` | mountain, water, hill, swamp, forest, river (+ other) |
 | `PHASE_STATUSES` | can_buy_companies, export_train, can_buy_trains, can_acquire_minor_bidbox, can_par, full_capitalisation, minors_green_upgrade, minor_float_phase1/2/3on, can_convert_concessions (+ other) |
 | `MARKET_ZONES` | par, par_1, par_2, convert_range, max_price, no_cert_limit, unlimited, multiple_buy, endgame |
@@ -348,6 +365,10 @@ tokens: per company and corporation several `BTreeMap<String, _>` lookups into t
 reservations ~6 us, relations ~2 us, the family state (bid boxes, subjects, assignments) ~2-6 us, the clip pass ~4 us.
 A further 1.5-2x would need those per-entity string-keyed lookups turned into per-title indexed arrays; not done (the
 encoder is ~1% of a position's model forward on the CPU, see `docs/rl_model.md` "Model fit across titles").
+
+**Version 4, 1846** (same bench, 2026-12-17, the machine loaded by a training run): 1846 4p 44.5 us (~22k/s; its
+active step is the round's memo); the other titles as before (1830 22.7, 1867 47.7, 1822 88.3, 1822PNW 91.4,
+1822MX 87.4, 1822CA 5p 113.9 us).
 
 ## Tests
 
@@ -481,10 +502,89 @@ the tax-haven option encodes as the base game but for its flag; other titles' fl
 `test_v3_rule_flags_name_the_1822_options`, `test_v2_columns_are_zero_for_1830_and_1867` (now also the v3 columns),
 `test_checkpoint_round_trip_and_refusals` (a version 2 checkpoint loads, version 1 does not).
 
+## Version 4: 1846 (2026-12-17)
+
+Step 2 of making 1846 an RL title (step 1: its layout `1846-v1`, `docs/rl_descriptors.md` §10). 1846 runs on its own
+step machine (`crate::g1846`) with its own share pool, market and round state in `G1846State`; the shared fields the
+encoder reads for 1830 / 1867 (`Corporation::shares`, `share_price`, the shared stock and operating round) stay empty
+or are a fresh mirror for it, so version 4 reads 1846's state where it lives, as version 2 does for the 1822 family:
+
+| | 1846's source |
+|---|---|
+| mover, round, step | `g1846_active_step` (Ruby's memo) and its current entity; the draft is round kind `Draft`; steps by Ruby class (DraftDistribution and TrackAndToken new ids) |
+| holdings | the share pool: a corporation's own certificates are its treasury (`ipo_*`), the pool's the market's, a player's their seat's (`rl_g1846_holdings`); presidents are `Corporation#owner` (none before the par and in receivership), a minor's owner |
+| corporations | the 1-D market cell (price, row / column, `zone_par`; no par price is kept: `par_price` 0, `market_price_ipo` 1), `CorpSt` (`ipoed` = started, `operated?`), units from the pool (10, the president's 2), trains toward the limit without the obsolete ones, live token abilities (ERIE's, IC's, PRR's, B&O's reserved stations); a removed corporation is `closed`; a receivership one is started, floated and without a president |
+| companies | the family's ability table for the `ab_*` flags and `uses_left` / `used_this_or` (the Steamboat's per-OR use), the hex it is assigned to (`assigned`, `ent_hex`), the corporation it is assigned to (the `link` pointer), a bankrupt player's inert private as `no_buy`, a company mid-way through its paired lays as `subject` |
+| seats | `g1846_num_certs` (companies count once the draft has paid them), `Player#value` as `net_worth`, `passed` / `order_pos` from its draft / stock round (from the player to act), its stock round's sales |
+| global | the game-end trigger, the operating turn's lays / token / revenue, the stock turn's sale / buy / par, passes, crowded corporations, `upgraded_this_turn`, the draft's last company as the lot (`auction_active`, the lot pointer) |
+| hexes | the borders still standing (a paid one is gone on both sides), MC's and O&I's blocked hexes (`blocks_hexes`, a bankrupt player's inert private's too), the turn's laid hexes, the reservations (`city_reservations` / `tile_reservations`); the v2 columns `assigned` / `assignment_bonus` (Meat Packing $30, Boomtown $20, the Steamboat $20 a port icon), `port_west` / `port_east` (the `W` hexes and the `E` group: the east-west route bonus) and `hex_bonus` (the E/W icons' amount there) |
+| trains | the N/M variants are train types of their own (`GameTitle::rl_train_types`: 2 4 3/5 5 4/6 6 7/8; a variant has its train's phases, its own price and pay, `variant` 1, `visit` its M); counts by player count (`num_trains`); rust / obsolete triggers name trains, so the spec maps them to the phase that train starts |
+
+**The blind draft (hidden information).** Ruby's `DraftDistribution` sets `company.owner` at once and keeps the deck
+in order, but at the table a player sees only their own picks and their hand. While the draft runs the encoding
+shows the mover (seat 0) their own picks (owner seat 0, their price in `committed_bids`), the offered cards (the
+deck's top `players + 2`: `up_for_auction` with their price) and every other card -- below the offer in the deck or
+picked by another player -- the same way: no owner, `hidden` 1. The number of cards each player has taken is public
+(`draft_picks`, one a turn), and so is the deck's size (`draft_cards_left`). Nothing else reads the picks: certs and
+net worth come from Ruby's own counts, which add a company once the draft pays for it; MC's and O&I's blocks hold
+whether a player or nobody owns them. After the draft every owner is public. Tested by cargo
+`g1846_draft_hides_other_picks`: at every draft position of 12 drafts (3-5 players), the deck below the offer
+reversed (60 positions) and each other player's pick traded with an unseen card (156) encode identically for the
+mover, while the same trade of the mover's own pick changes the encoding (24); `g1846_check` (below) asserts the
+view on every walk position. The legal moves never showed more (the generator offers the chooser their hand). A
+search tree still holds the true state (out of scope here: see the open points).
+
+**The receivership mover.** A receivership corporation has no president (`g1846_acting_player` is None). Its run is
+one forced move; a crowded one's DiscardTrain is a real decision that Ruby and the site take from any non-bankrupt
+player. The RL rule (agreed with the site session): **the first non-bankrupt player in the current order**
+(`BaseGame.players`, reordered every stock round) decides every move of a receivership corporation's turn. It is
+`rl_mover_id`, so it is the encoder's seat 0 / rotation (`meta[5]`), the seat a search tree backs up (`mcts.rs`), and
+Python's new `BaseGame.rl_mover()`. Tested by cargo `g1846_receivership_discard_mover` (8 discards built from walk
+positions: a receivership corporation crowded with trains of two types during another operator's BuyTrain; seat 0,
+the step kind, the acting entity, the generator's discard moves, a bankrupt first player passing it on) and on every
+walk and human-game position.
+
+**Rule flags.** `rule_first_ed`, `rule_second_ed_co` and `rule_issue_until_dividends` (the issue / redeem timing:
+the printed rule 6.2 by default, Ruby's timing with the option; human games replay with it, self-play plays the
+default) are global flags, and `issue_window_open` says whether the operator may still issue now.
+
+**Widths and checkpoints.** The appended columns fit the packed widths: global 41 -> 46, player 22 -> 23, company
+37 -> 38, train 17 -> 18 (`F_ENT` stays 58, the corporation's width; `F_HEX` stays 117), so model shapes do not
+change. Version 2 and 3 checkpoints load (`model_generic.COMPATIBLE_ENCODER_VERSIONS = {4: (2, 3)}`): their inputs
+are bit for bit the same on their titles, and they refuse 1846 positions (`check_inputs`: title id 7 is past their
+vocabulary) until extended and trained.
+
+**Verification (2026-12-17).**
+
+* Bit-identity with version 3: 442,208 positions encoded by the version 3 engine (this branch's base, 2fd7788) and by
+  version 4, every array compared by digest (`rl_encode_batch` of each position: shapes, dtypes, bytes): all
+  identical. Fixtures of the six titles, `human_games/scrape_2026_10` samples (1830 120 raw exports, 1867 90, 1822
+  110, 1822PNW / MX / CA 50 each) and 150 games of `human_games/1830_clean_all`: 1830 117,105, 1867 48,729, 1822
+  100,445, 1822PNW 59,853, 1822MX 53,313, 1822CA 62,763 positions. Cargo `v1_columns_of_1830_and_1867_unchanged`
+  (digests unchanged) and every earlier encoder test pass unchanged.
+* Checkpoints: gpg1867_a4 u2000, gpg1822_a4 u800, gpg1822CA_a4 u1000 and bridge_1822PNW_sl final load under version 4
+  and give bit-identical outputs (policy log-probs, price cells, win logits, scores) to version 3 on 160 positions
+  each of their titles' scrape games.
+* 1846: every position of step 1's index fuzz walks (`rl::g1846::tests::walks(1)`: 3-5 players x five rule sets x
+  both policies, 30 games to their ends: 11,645 positions, 362 in the draft, 29 receivership turns) through the shared
+  invariants and `g1846_check` (mover, draft view, scores, prices, removals) and on clones (cargo
+  `g1846_fuzz_walks_encode`); random walks at 3-5 players (`random_walks_1846`); two lockstep walks, one encoded at
+  every position, offer the same moves throughout (`g1846_encoding_leaves_the_game_alone`); 1,000 scrape games
+  replayed with `issue_until_dividends` (949 base, 32 `second_ed_co`, 19 `first_ed`): 368,993 positions encoded
+  without a panic, seat 0 = `rl_mover()` everywhere, 19 receivership runs, a fresh model's `check_inputs` on 10,745
+  of their positions with legal rows; pytest `test_g1846_encodes`, `test_v4_columns_are_zero_for_other_titles`,
+  `test_v4_rule_flags_name_the_1846_options`, `test_g1846_positions` (a small `GenericPolicyValueModel` forward /
+  backward on 1846 batches mixed with 1830 / 1867, the Draft round included; a six-title model refuses them).
+
 ## Open points for B2 and later
 
 * The per-(title, entity) learned id embedding of design §3.3 is left to the model: an entity's index is stable within a
   title, so `(title, index)` keys it.
+* 1846's hidden draft is hidden from the encoding only: a search tree over draft positions (`mcts.rs`) clones the
+  true state, so its leaves would see the other players' picks through the values of later positions. Searching the
+  draft needs determinization (sampling the unseen cards' holders) or policy-only play there.
+* 1846 keeps no par price (`par_price` 0) and no per-hex id embedding carries the E/W bonus amounts beyond
+  `hex_bonus`; the Steamboat's, Meat Packing's and Boomtown's candidate hexes are only their `ent_hex` first hex.
 * Not encoded (version 2): the order of the companies still in the stacks behind the bid boxes (the shuffled stack
   order is hidden information at the table; only what sits in the boxes is encoded), 1822's consent rights on
   London's stub hexes and minor 14's London exit (rotation constraints the legal moves already carry), 1822PNW's

@@ -817,8 +817,9 @@ MX 7.6 -> 3.7, CA 10.5 -> 4.1.
 
 ## 10. 1846's layout (`1846-v1`) -- draft
 
-*Step 1 of making 1846 an RL title (2026-12-17, branch `claude/rl-1846`; the encoder, the pipeline's
-`TitleSpec`, start files, recipes, bots and search are later steps).* 1846 moved from the rules
+*Step 1 of making 1846 an RL title (2026-12-17, branch `claude/rl-1846`; the pipeline's `TitleSpec`,
+start files, recipes, bots and search are later steps; step 2, the token encoder, is `docs/rl_encoder.md`
+"Version 4").* 1846 moved from the rules
 titles (`title::rules_titles`) into the RL registry (`title::all_titles`) with `rl_layout_kind`
 `Generator`; the site's trimmed wasm package (`site-titles`) keeps it a rules title, so the site plays
 it exactly as before. A registry layout from title data (`rl/g1846.rs::block_specs`: the 1846 family
@@ -928,13 +929,14 @@ Open questions for the next steps:
 
 - **The draft's hidden information.** The legal set reveals only the chooser's own offered cards,
   but the state (and `g1846_sync_round_view`, which reports the draft as a stock round) holds every
-  player's picks and the deck's order: the encoder must hide the other players' picks and the deck
-  until the draft ends, and a value trained on full information there would cheat.
+  player's picks and the deck's order. Resolved in the token encoder (version 4, step 2:
+  `docs/rl_encoder.md` "Version 4"): the mover sees their own picks and hand, every other card the
+  same way (`hidden`), the draft as its own round kind. A search tree still clones the true state.
 - **Receivership.** A receivership corporation has no president (`g1846_acting_player` is None):
   its run is one move (the router's: forced), but a crowded receivership corporation holding trains
-  of several types has a real discard decision that no seat owns. The pipeline must play it by a rule
-  (e.g. the first index, or Ruby's) or attribute it to a seat; the encoder needs an acting seat
-  either way.
+  of several types has a real discard decision that no seat owns. Resolved (step 2, agreed with the
+  site session): the first non-bankrupt player in the current order decides it -- `rl_mover_id`,
+  the encoder's seat 0, Python's `BaseGame.rl_mover()`.
 - **Search.** The Rust tree's `TreeMoves::Generator` knows 1867's and the 1822 family's move types
   only: a 1846 root errs there until its branch is added.
 
