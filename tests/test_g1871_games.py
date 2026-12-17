@@ -71,50 +71,70 @@ def test_the_fixtures_reach_every_round_and_both_ends():
     assert {"split", "choose", "buy_company", "bankrupt", "run_routes", "lay_tile", "place_token", "buy_train"} <= kinds
 
 
-# -- Ruby's dead end at a Union-Bank-presided forced train buy (docs/RUST_PORT_1817_1871_1846.md §13.23) ----------------
+# -- A Union-Bank-presided forced train buy (docs/RUST_PORT_1817_1871_1846.md §13.23, §13.49) -------------------------
 
-DEAD_END = HERE / "fixtures" / "1871_games" / "ub_emr_dead_end.json"
+UB_EMR = HERE / "fixtures" / "1871_games" / "ub_emr_dead_end.json"
 
 
-def test_the_union_banks_forced_buy_dead_end_takes_the_printed_rules_bankruptcy():
-    """A generator walk (scripts/g1871_fuzz.py --full --pick long, 4 players, seed 8) that reaches Ruby's dead end:
-    So, which the Union Bank presides, must buy a train that it, the Union Bank and the owner can't pay together;
-    Ruby takes no move there (scripts/g1871_dead_end_probe.rb: every train, every bundle of the owner, the Union
-    Bank and the corporation, the pass, all refused) and refuses the bankruptcy (its test counts So's money twice,
-    upstream #8831). Ruby replays the walk equal to the engine up to that action (scripts/ruby_diff.py). The engine
-    follows the printed rules there: the bankruptcy, noted in ``ruby_dead_ends``."""
+def test_the_union_banks_forced_buy_bankruptcy_counts_each_partys_money_once():
+    """A generator walk (scripts/g1871_fuzz.py --full --pick long, 4 players, seed 8): So, which the Union Bank
+    presides, must buy a train that it, the Union Bank and the owner can't pay together. Under 0721e11 this was Ruby's
+    dead end (its bankruptcy test counted So's money twice, upstream #8831; the engine took the printed rules'
+    bankruptcy and noted it). Since upstream cc975d0c8 ("[1871] fixes EMR for Union Bank", 2026-12-15, PR #12685)
+    Ruby's own test (G1871#total_emr_buying_power: the Union Bank's, So's and the owner's money once each) allows it:
+    the bankruptcy is the only move and nothing is noted, under the code's reading and under ``pdf_ub_emr_order``."""
     import engine_rs
 
-    game = json.loads(DEAD_END.read_text())
+    game = json.loads(UB_EMR.read_text())
     ids = {p["id"]: p["name"] for p in game["players"]}
-    g = engine_rs.BaseGame.new_titled(TITLE, ids, None, game["settings"]["seed"])
-    for a in game["actions"][:-1]:
-        g.process_action(dict(a))
     last = game["actions"][-1]
     assert last["type"] == "bankrupt"
-    for policy in (None, "rules"):
-        moves = json.loads(g.g1871_legal_moves_json(policy))
-        assert [m["wire"]["type"] for m in moves] == ["bankrupt"], policy
-    assert json.loads(g.g1871_snapshot(False))["ruby_dead_ends"] == []
-    g.process_action(dict(last))
-    snap = json.loads(g.g1871_snapshot(False))
-    assert g.finished and snap["game_end_reason"] == "bankrupt"
-    assert len(snap["ruby_dead_ends"]) == 1 and "printed rules" in snap["ruby_dead_ends"][0]
+    for rules in (None, ["pdf_ub_emr_order"]):
+        g = engine_rs.BaseGame.new_titled(TITLE, ids, rules, game["settings"]["seed"])
+        for a in game["actions"][:-1]:
+            g.process_action(dict(a))
+        for policy in (None, "rules"):
+            moves = json.loads(g.g1871_legal_moves_json(policy))
+            assert [m["wire"]["type"] for m in moves] == ["bankrupt"], (rules, policy)
+        g.process_action(dict(last))
+        snap = json.loads(g.g1871_snapshot(False))
+        assert g.finished and snap["game_end_reason"] == "bankrupt", rules
+        assert snap["ruby_dead_ends"] == [] and snap["leniencies"] == [], rules
 
 
-def test_under_pdf_ub_emr_order_the_bankruptcy_is_the_rule_not_a_dead_end():
-    """Under ``pdf_ub_emr_order`` (the Union Bank card's order) the same position's bankruptcy is the printed rules'
-    money test itself (each party's money once), so nothing is noted as a dead end."""
+UB_ORDER = HERE / "fixtures" / "1871_games" / "ub_owner_sells_after_ub.json"
+
+
+def test_the_union_banks_owner_sells_only_after_the_union_bank():
+    """A generator walk (scripts/g1871_fuzz.py --full, 3 players, seed 102, the code's rules; replayed by upstream Ruby
+    389f41a, §13.49): C, which the Union Bank presides, at its BuyTrain with $72; the Union Bank has $18 and Gt_7 to
+    sell, its owner (Player 1) S_3 and S_0. Since upstream cc975d0c8 the owner sells only once the Union Bank has
+    nothing left to sell and its cash and C's are short of the cheapest train (``ub_owner_must_help?``): before the
+    Union Bank's sale the owner's is neither offered nor taken; after it, it is. Under ``pdf_ub_emr_order`` the order is
+    the same; the owner's sale counts the Union Bank's cash too, so only S_3 (the code offers 20% as well)."""
     import engine_rs
 
-    game = json.loads(DEAD_END.read_text())
+    game = json.loads(UB_ORDER.read_text())
     ids = {p["id"]: p["name"] for p in game["players"]}
-    g = engine_rs.BaseGame.new_titled(TITLE, ids, ["pdf_ub_emr_order"], game["settings"]["seed"])
-    for a in game["actions"]:
-        g.process_action(dict(a))
-    snap = json.loads(g.g1871_snapshot(False))
-    assert g.finished and snap["game_end_reason"] == "bankrupt"
-    assert snap["ruby_dead_ends"] == []
+    ub_sale, owner_sale = game["actions"][168], game["actions"][169]
+    assert (ub_sale["entity"], ub_sale["shares"]) == (-1, ["Gt_7"])
+    assert (owner_sale["entity"], owner_sale["shares"]) == (1, ["S_3"])
+    for rules, after in ((None, [["S_3"], ["S_3", "S_0"]]), (["pdf_ub_emr_order"], [["S_3"]])):
+        g = engine_rs.BaseGame.new_titled(TITLE, ids, rules, game["settings"]["seed"])
+        for a in game["actions"][:168]:
+            g.process_action(dict(a))
+
+        def sales(who):
+            return [w["shares"] for w in _wires(g, "rules") if w["type"] == "sell_shares" and w["entity"] == who]
+
+        assert sales(-1) == [["Gt_7"]] and sales(1) == [], rules
+        with pytest.raises(Exception):
+            g.process_action(dict(owner_sale))
+        g.process_action(dict(ub_sale))
+        assert sales(-1) == [] and sales(1) == after, rules
+        g.process_action(dict(owner_sale))
+        snap = json.loads(g.g1871_snapshot(False))
+        assert snap["ruby_dead_ends"] == [] and snap["leniencies"] == [], rules
 
 
 # -- pdf_vr_owner_only: the printed rules' consent on N18 read strictly (§13.24) -------------------------------------
@@ -191,13 +211,15 @@ TREASURY_DEAD_END = HERE / "fixtures" / "1871_games" / "treasury_dead_end.json.g
 
 
 def test_the_treasury_dead_end_takes_the_printed_rules_sale():
-    """A generator walk (scripts/g1871_fuzz.py --full --pick long, 3 players, seed 132, the code's rules) that reaches
-    the other form of Ruby's forced-buy dead end: C must buy the $500 7; its president sold a C share after C's
-    emergency issue, so C is in the turn's shared ``corporations_sold`` and ``can_sell?`` refuses its last treasury
-    share C_8; Ruby's money test (``emergency_issuable_cash``) still counts C_8 ($172 + $322 + $55 >= $500), so the
-    bankruptcy is refused and every other move too (validation probe ``probe_end.rb``). The printed rules (7.6.4: the
-    company first sells all its treasury shares) take that sale: the generator offers it, noted in ``ruby_dead_ends``,
-    and the train is then bought with the president's money."""
+    """A generator walk (3 players, seed 77, the code's rules; a pick that issues the fewest treasury shares and then
+    sells the president's shares of the same company: the scratch tool of §13.49) that reaches the treasury form of
+    Ruby's forced-buy dead end, which upstream cc975d0c8 leaves in place: C must buy the  7; it issued C_5, then
+    C_2, and its president (Player 2) then sold C_7 (the issue made, must_issue_before_ebuy? no longer holds), so C
+    is in the turn's shared corporations_sold and can_sell? refuses its last treasury shares; Ruby's money test
+    (emergency_issuable_cash) still counts them ( >= ), so the bankruptcy is refused, and every other move
+    too (upstream 389f41a, probed: the treasury's sales, the bankruptcy, the 7 with the president's , the pass).
+    The printed rules (7.6.4: the company first sells all its treasury shares) take that sale: the generator offers
+    it, noted in ruby_dead_ends, and the train is then bought with the president's money."""
     import engine_rs
 
     game = json.loads(gzip.open(TREASURY_DEAD_END, "rt").read())
@@ -205,14 +227,17 @@ def test_the_treasury_dead_end_takes_the_printed_rules_sale():
     g = engine_rs.BaseGame.new_titled(TITLE, ids, None, game["settings"]["seed"])
     for a in game["actions"]:
         g.process_action(dict(a))
+
+    def sale(shares):
+        return {"type": "sell_shares", "entity": "C", "entity_type": "corporation", "shares": shares,
+                "percent": 10 * len(shares)}  # fmt: skip
+
     for policy in (None, "rules", "restricted"):
-        assert _wires(g, policy) == [
-            {"type": "sell_shares", "entity": "C", "entity_type": "corporation", "shares": ["C_8"], "percent": 10}
-        ], policy
+        assert _wires(g, policy) == [sale(["C_1"]), sale(["C_1", "C_4"]), sale(["C_1", "C_4", "C_6"])], policy
     snap = json.loads(g.g1871_snapshot(False))
     assert snap["ruby_dead_ends"] == [] and snap["leniencies"] == []
     n = len(game["actions"])
-    g.process_action(dict(_wires(g)[0], id=n + 1))
+    g.process_action(dict(sale(["C_1"]), id=n + 1))
     snap = json.loads(g.g1871_snapshot(False))
     assert len(snap["ruby_dead_ends"]) == 1 and "7.6.4" in snap["ruby_dead_ends"][0]
     buys = [m for m in _wires(g) if m["type"] == "buy_train"]
@@ -305,24 +330,26 @@ def test_a_closed_peirs_train_is_a_noted_leniency_never_generated():
 EMR_ORDER = HERE / "fixtures" / "1871_games" / "emr_order_267157.json.gz"
 
 
-def test_pdf_emr_treasury_first_the_company_sells_its_treasury_first():
+def test_the_company_sells_its_treasury_before_the_president_code_and_pdf():
     """Scraped game 267157, its last two file actions: C must buy the $500 7 with $0 and three treasury shares; its
-    president (Player 3) sells CB_4 (474) and declares C bankrupt (475), the treasury unsold. Ruby takes both: G1871's
-    ``BuyTrain#can_sell?`` never calls the base ``Train#can_sell?``, whose guard (``must_issue_before_ebuy?``, which
-    G1871's MUST_EMERGENCY_ISSUE_BEFORE_EBUY switches on) makes the president wait for the company's issue, and Ruby's
-    money test counts the unsold treasury. The printed rules (7.6.4: "the company must first sell all of its own
-    shares held in its treasury ... If the company still does not have the necessary cash, responsibility for funding
-    the train purchase moves to the president") are ``pdf_emr_treasury_first``: the only move is the company's issue
-    of its whole treasury (the site's "Emergency Issue" button), the president's sale and the bankruptcy wait for it.
-    28 of the scrape's games have such a sale (§13.39); the code's reading replays them all."""
+    president (Player 3) sells CB_4 (474) and declares C bankrupt (475), the treasury unsold. Ruby took both when the
+    game was played: G1871's ``BuyTrain#can_sell?`` dropped the base ``Train#can_sell?``'s guard
+    (``must_issue_before_ebuy?``). Upstream cc975d0c8 ("[1871] fixes EMR for Union Bank", 2026-12-15) restored it: no
+    one but the company sells while its emergency issue is due, so the code refuses the president's sale now, as the
+    printed rules do (7.6.4, ``pdf_emr_treasury_first``; the game is "an upstream rules change after the game",
+    docs/RUST_PORT_1817_1871_1846.md §13.49). The readings still differ in the company's sale: the code's any part of
+    its treasury (the cumulative bundles of its buyable shares), the printed rules' all of it at once (the site's
+    "Emergency Issue"). The bankruptcy: Ruby's money test leaves the president's shares out while the issue is due,
+    so the code's engine accepts it there (a replay-only opening the generator never offers); the printed rules
+    refuse it until the treasury is sold."""
     from tests.title_replay_harness import ReplayError, replay_game
 
     game = json.loads(gzip.open(EMR_ORDER, "rt").read())
-    assert replay_game(game).finished
     pdf = dict(game, settings=dict(game.get("settings") or {}))
     pdf["settings"]["optional_rules"] = ["pdf_emr_treasury_first"]
-    with pytest.raises(ReplayError, match="Cannot sell shares of CB"):
-        replay_game(pdf)
+    for record in (game, pdf):
+        with pytest.raises(ReplayError, match="Cannot sell shares of CB"):
+            replay_game(record)
 
     def at(a):
         return a.get("type") == "sell_shares" and a.get("shares") == ["CB_4"]
@@ -332,9 +359,15 @@ def test_pdf_emr_treasury_first_the_company_sells_its_treasury_first():
                 "percent": 10 * len(shares)}  # fmt: skip
 
     issue = sale("C", "corporation", ["C_2", "C_3", "C_6"])
-    code = _wires(_engine_before(game, at), "rules")
-    assert issue in code and sale("C", "corporation", ["C_2"]) in code
-    assert any(m["type"] == "sell_shares" and m["entity"] == 3 for m in code)
+    code = _engine_before(game, at)
+    for policy in (None, "rules", "restricted"):
+        assert _wires(code, policy) == [
+            sale("C", "corporation", ["C_2"]), sale("C", "corporation", ["C_2", "C_3"]), issue
+        ], policy  # fmt: skip
+    with pytest.raises(Exception, match="Cannot sell shares of CB"):
+        code.process_action(sale(3, "player", ["CB_4"]))
+    code.process_action({"type": "bankrupt", "entity": "C", "entity_type": "corporation"})
+    assert code.finished
     g = _engine_before(pdf, at)
     for policy in (None, "rules", "restricted"):
         assert _wires(g, policy) == [issue], policy
@@ -342,9 +375,10 @@ def test_pdf_emr_treasury_first_the_company_sells_its_treasury_first():
         g.process_action({"type": "bankrupt", "entity": "C", "entity_type": "corporation"})
     with pytest.raises(Exception, match="Cannot sell shares of CB"):
         g.process_action(sale(3, "player", ["CB_4"]))
-    g.process_action(dict(issue))
-    after = _wires(g)
-    assert after and all(m["type"] == "sell_shares" and m["entity"] == 3 for m in after)
-    assert sale(3, "player", ["CB_4"]) in after
-    snap = json.loads(g.g1871_snapshot(False))
-    assert snap["corps"]["C"]["cash"] == 180 and snap["ruby_dead_ends"] == [] and snap["leniencies"] == []
+    for engine in (g, _engine_before(game, at)):
+        engine.process_action(dict(issue))
+        after = _wires(engine)
+        assert after and all(m["type"] == "sell_shares" and m["entity"] == 3 for m in after)
+        assert sale(3, "player", ["CB_4"]) in after
+        snap = json.loads(engine.g1871_snapshot(False))
+        assert snap["corps"]["C"]["cash"] == 180 and snap["ruby_dead_ends"] == [] and snap["leniencies"] == []

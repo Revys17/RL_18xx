@@ -29,8 +29,11 @@
 //! **Printed rules over Ruby's openings** (never generated, replay accepts
 //! them): `bankrupt` outside BuyTrain (Ruby's Bankrupt step takes it at any
 //! step when the money test holds; the printed rules: only a corporation that
-//! must buy a train and can't), and BuyCompany's `pass` while it does not
-//! block.
+//! must buy a train and can't), `bankrupt` while the corporation's emergency
+//! issue is due and can be made (the printed rules, 7.6.4: the treasury is
+//! sold first; Ruby's money test leaves the president's shares out while
+//! the issue is due, upstream cc975d0c8, so it can hold before the issue
+//! and not after), and BuyCompany's `pass` while it does not block.
 //!
 //! **`generator_cross_player`** (RESTRICTED by default, `policy="rules"` for
 //! Ruby's set): RESTRICTED leaves out a train from a corporation another
@@ -263,15 +266,17 @@ impl BaseGame {
             }
         }
         if acts.contains(&"sell_shares") {
-            // the corporation's own treasury (when it must buy; under
-            // `pdf_emr_treasury_first` only `emergency_issuable_bundles`' bundle,
-            // all its buyable treasury shares, which need not be one of the
-            // cumulative bundles below)
+            // the corporation's own treasury (when it must buy): the code's
+            // reading, any of the cumulative bundles of its buyable treasury
+            // shares (`g1871_treasury_bundles`: never the Shortline's reserved
+            // exchange shares, which Ruby builds no bundle of); under
+            // `pdf_emr_treasury_first` only `emergency_issuable_bundles`'
+            // bundle, the largest of them
             let mine = EntityId::corporation(corp);
             let bundles = if self.g1871_pdf("emr_treasury_first") {
                 self.g1871_emergency_issuable_bundles(corp)
             } else {
-                self.g1871_bundles_for_corporation(&mine, corp)
+                self.g1871_treasury_bundles(corp)
             };
             for b in bundles {
                 if self.g1871_ebuy_can_sell(&mine, &b) {
@@ -308,14 +313,14 @@ impl BaseGame {
             }
         }
         // the bankruptcy (printed rules: only when the corporation must buy a
-        // train and can't)
+        // train and can't, its treasury sold first: never while its emergency
+        // issue is due and can be made, which Ruby's money test allows since
+        // upstream cc975d0c8 left the president's shares out of it then)
         if let Some(p) = me {
             // (and Ruby's dead end's printed-rules bankruptcy: the engine decides)
             if self.g1871_must_buy_train(corp)
-                && !self.g1871_emr_treasury_due(corp)
-                && (self.g1871_can_go_bankrupt(p, corp)
-                    || self.g1871_ub_bankrupt_once(p, corp)
-                    || self.g1871_bankrupt_raisable(p, corp))
+                && !self.g1871_issue_due_now(corp)
+                && (self.g1871_can_go_bankrupt(p, corp) || self.g1871_bankrupt_raisable(p, corp))
             {
                 out.push(Move::plain(Action::Bankrupt { entity_id: corp.to_string() }));
             }

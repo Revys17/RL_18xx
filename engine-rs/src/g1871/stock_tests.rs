@@ -470,3 +470,35 @@ fn presidency_ties_code_and_printed_reading() {
         check_holders(&g);
     }
 }
+
+/// Upstream c6f8bd434 ("[1871] Add support for auto-floating from market", 2026-12-14; its spec
+/// auto_buy_shares_spec.rb "keeps an exchange private owner on turn with pass instead of buy_shares after buying"):
+/// an exchange company's owner who can no longer buy keeps the turn with `pass` alone, and a player's `buy_shares`
+/// is then refused (it was listed, through `can_exchange_any?`, before).
+#[test]
+fn an_exchange_owner_who_cannot_buy_keeps_the_turn_with_pass_only() {
+    let mut g = game(3, 18);
+    let co = ["MC", "VR", "SB"]
+        .into_iter()
+        .find(|c| g.g1871_co_idx(c).map_or(false, |i| g.companies[i].owner.player_id().is_some()))
+        .unwrap();
+    let owner = g.companies[g.g1871_co_idx(co).unwrap()].owner.player_id().unwrap();
+    turn_of(&mut g, owner);
+    let ml = g.g1871_mainline();
+    let acts = g.g1871_bsps_actions(&Ent::Player(owner));
+    assert!(acts.contains(&"buy_shares") && acts.contains(&"pass"), "{acts:?}");
+    let first = g.g71().shares.shares_of(&EntityId::market(), &ml)[0];
+    act_buy(&mut g, owner, &ml, first, Pending::default()).unwrap();
+    assert_eq!(g.g1871_round_entity(), Some(Ent::Player(owner)), "the exchange keeps the turn open");
+    let acts = g.g1871_bsps_actions(&Ent::Player(owner));
+    assert!(!acts.contains(&"buy_shares"), "{acts:?}");
+    assert!(acts.contains(&"pass"), "{acts:?}");
+    // the generator offers no player purchase, and a posted one is refused as Ruby refuses it (the step's
+    // actions no longer list buy_shares)
+    assert!(g.g1871_legal_moves().iter().all(|m| !(m.action.action_type() == "buy_shares" && m.pending.entity_type.as_deref() != Some("company"))));
+    let next = g.g71().shares.shares_of(&EntityId::market(), &ml)[0];
+    assert!(act_buy(&mut g, owner, &ml, next, Pending::default()).is_err());
+    // the company's exchange is still on offer
+    assert!(g.g1871_legal_moves().iter().any(|m| m.pending.entity_type.as_deref() == Some("company")));
+    check_holders(&g);
+}

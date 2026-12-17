@@ -70,30 +70,39 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // refused). (`track.rs`.)
     ("vr_owner_only", false, true),
     // The Union Bank's forced train buy: the UB pays as much as it can and
-    // sells shares if needed before its owner contributes (the UB card). The
-    // code pools the two with two acknowledged bugs (upstream #8831: no
-    // bankruptcy when the UB presides, its corporation's cash counted twice;
-    // #11197: the owner can't sell a company the UB already sold in the
-    // same turn; open PR #12685). This rule: the UB's sales and the owner's
-    // are tracked apart, the owner sells only once the UB has nothing left
-    // it may sell and needs only what the UB's and the corporation's cash
-    // leave, a $0 contribution is skipped, and the bankruptcy test adds the
-    // two once. (`trains.rs`.)
+    // sells shares if needed before its owner contributes (the UB card).
+    // Since upstream cc975d0c8 ("[1871] fixes EMR for Union Bank",
+    // 2026-12-15, PR #12685, which fixed #8831 and most of #11197) the code
+    // does too: the owner sells only once the UB has nothing left to sell
+    // and the UB's and the corporation's cash are short of the cheapest
+    // train (`ub_owner_must_help?`), a $0 contribution is skipped, and the
+    // bankruptcy test counts the UB's, the corporation's and the owner's money
+    // once each. What is left of the PDF's reading here: the UB's sales and
+    // the owner's are tracked apart (the code's one sale of a company's
+    // shares a turn, MUST_SELL_IN_BLOCKS, is shared by the two), and the
+    // owner's sale raises only what the UB's and the corporation's cash
+    // leave short (the code's `selling_minimum_shares?` counts the owner's
+    // and the corporation's cash only). (`trains.rs`.)
     ("ub_emr_order", false, true),
     // The forced train buy's order (PDF 7.6.4: the company's cash, then "the
     // company must first sell all of its own shares held in its treasury"
     // in one sale, then the president contributes and sells; the cheat
     // sheet: "EMR: company issues treasury shares, then president must
-    // contribute"). The code sets MUST_EMERGENCY_ISSUE_BEFORE_EBUY, but
-    // G1871's BuyTrain#can_sell? drops the base Train#can_sell?'s guard
-    // (`must_issue_before_ebuy?`), so the president may sell before the
-    // company's issue, and the company may sell any part of its treasury
-    // (the Shortline's reserved exchange shares too) whenever it must buy a
-    // train, its cash short or not. This rule: the company's sale is
+    // contribute"). The code sets MUST_EMERGENCY_ISSUE_BEFORE_EBUY, and since
+    // upstream cc975d0c8 G1871's BuyTrain#can_sell? has the base guard back
+    // (`must_issue_before_ebuy?`): no one but the company sells while its
+    // issue is due. The company may still sell any part of its buyable
+    // treasury whenever it must buy a train, its cash short or not (Ruby's
+    // engine takes even the Shortline's reserved exchange shares; the
+    // generator offers the bundles of its buyable ones, Ruby's: `trains.rs`
+    // `g1871_treasury_bundles`), and Ruby's money test leaves the president's
+    // shares out while the issue is due (a bankruptcy before the issue, which
+    // the generator never offers). This rule: the company's sale is
     // `emergency_issuable_bundles`' bundle (all its buyable treasury shares,
     // only when its cash is under the cheapest depot train), and the
     // president's (or the Union Bank's) sales, the contribution and the
-    // bankruptcy wait for it. (`trains.rs` `g1871_emr_treasury_due`.)
+    // bankruptcy wait for it where it can be made.
+    // (`trains.rs` `g1871_emr_treasury_due`.)
     ("emr_treasury_first", false, true),
     // The 4-player starting cash: $460 (PDF 3, the setup chart, and the
     // cheat sheet: "$580 | $460"); the code's STARTING_CASH is 480 since

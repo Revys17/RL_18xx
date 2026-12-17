@@ -8,12 +8,13 @@
 //! BuyTrain, Train and EmergencyMoney: the PEIR's one depot train a round,
 //! no train from another company after a treasury sale, the president's
 //! contribution with the Union Bank's owner lending, the emergency sales by
-//! the president — or the Union Bank — and by a split company of its
-//! treasury), Engine::Step::DiscardTrain (DISCARDED_TRAINS `:remove`: a
-//! discarded train leaves the game), and the bankruptcy's buying power
-//! (G1871#can_go_bankrupt?, `total_emr_buying_power`, `liquidity`), and
-//! `pdf_emr_treasury_first` (the printed rules' order: the company's whole
-//! treasury first, then the president) —
+//! the president — or the Union Bank, then its owner — and by a split
+//! company of its treasury first), Engine::Step::DiscardTrain
+//! (DISCARDED_TRAINS `:remove`: a discarded train leaves the game), and the
+//! bankruptcy's buying power (Game::Base#can_go_bankrupt?, G1871's
+//! `total_emr_buying_power`, `liquidity`), as upstream cc975d0c8 has them,
+//! and `pdf_emr_treasury_first` (the printed rules' order: the company's
+//! whole treasury first, then the president) —
 //! docs/RUST_PORT_1817_1871_1846.md §13.
 //!
 //! The shared `Depot::trains` is Ruby's `@upcoming`; a corporation's trains
@@ -183,6 +184,25 @@ impl BaseGame {
         if self.corporations[ci].cash >= t.price {
             return Vec::new();
         }
+        let bundles = self.g1871_treasury_bundles(corp);
+        bundles.into_iter().max_by_key(|b| b.shares.len()).into_iter().collect()
+    }
+
+    /// The bundles a corporation may sell of its own treasury: Ruby's
+    /// `bundles_for_corporation(corp, corp, shares: corp.shares_of(corp)
+    /// .select(&:buyable))`, the bundles `emergency_issuable_bundles` picks
+    /// its largest from (and so the one the site's "Emergency Issue" posts).
+    /// The Shortline's reserved exchange certificates (`buyable` false, set
+    /// aside for MC, VR and SB: PDF 3, "reserved as exchange shares"; Ruby's
+    /// `event_close_companies!` hands them out on the 4+) are never among
+    /// them: Ruby's engine would take a bundle that names them (G1871's
+    /// BuyTrain#can_sell? does not ask), but nothing in Ruby builds one, and
+    /// the cumulative bundles over the whole treasury the generator offered
+    /// put them first (the lowest `seq`): scrape 264026 @358, A's 10% issue
+    /// was the exchange share A_7 alone and its 30% A_7, A_8 and A_2 (with
+    /// 40% and 50% besides) where Ruby's, and the record's, is A_2, A_3 and
+    /// A_5; likewise 252530 @430, 254771 @280 and 260109 @362.
+    pub(crate) fn g1871_treasury_bundles(&self, corp: &str) -> Vec<Bundle> {
         let me = EntityId::corporation(corp);
         let shares: Vec<usize> = self
             .g71()
@@ -191,8 +211,7 @@ impl BaseGame {
             .into_iter()
             .filter(|&i| self.g71().shares.all[i].buyable)
             .collect();
-        let bundles = self.g1871_bundles_from(corp, shares);
-        bundles.into_iter().max_by_key(|b| b.shares.len()).into_iter().collect()
+        self.g1871_bundles_from(corp, shares)
     }
 
     /// `bundles_for_corporation(corp, corp, shares:)` over given certificates
@@ -233,9 +252,9 @@ impl BaseGame {
     /// has no train and its cash is under the cheapest depot train) where
     /// that issue can be made now. While it is due, the president's (or the
     /// Union Bank's) emergency sales, the president's contribution and the
-    /// bankruptcy wait for it. Ruby (the code's reading) lets the president
-    /// sell first: G1871's BuyTrain#can_sell? never calls the base
-    /// Train#can_sell?, whose guard this is.
+    /// bankruptcy wait for it. The code's reading (since upstream cc975d0c8)
+    /// has the same guard on the sales alone, `must_issue_before_ebuy?`
+    /// whether or not the issue can be made (`g1871_ebuy_can_sell`).
     pub(crate) fn g1871_emr_treasury_due(&self, corp: &str) -> bool {
         if !self.g1871_pdf("emr_treasury_first")
             || self.g1871_or_entity().as_deref() != Some(corp)
@@ -251,6 +270,20 @@ impl BaseGame {
             && self.g1871_sellable_bundle(&b)
             && !self.or71().corporations_sold.iter().any(|c| c == corp)
             && self.g1871_must_buy_train(corp)
+    }
+
+    /// Whether the operating corporation's emergency issue is due and can be
+    /// made now: under `pdf_emr_treasury_first` [`Self::g1871_emr_treasury_due`];
+    /// under the code's reading `must_issue_before_ebuy?` with one of its
+    /// treasury bundles sellable. The generator offers no bankruptcy then.
+    pub(crate) fn g1871_issue_due_now(&self, corp: &str) -> bool {
+        if self.g1871_pdf("emr_treasury_first") {
+            return self.g1871_emr_treasury_due(corp);
+        }
+        let me = EntityId::corporation(corp);
+        self.g1871_or_entity().as_deref() == Some(corp)
+            && self.g1871_must_issue_before_ebuy(corp)
+            && self.g1871_treasury_bundles(corp).iter().any(|b| self.g1871_ebuy_can_sell(&me, b))
     }
 
     /// `pdf_emr_treasury_first`: whether `b` is the operating corporation's
@@ -305,7 +338,14 @@ impl BaseGame {
 
     // -- the step's actions ----------------------------------------------------
 
-    /// G1871 BuyTrain#actions(entity).
+    /// G1871 BuyTrain#actions(entity). The corporation's owner (its
+    /// president, or the Union Bank) sells; since upstream cc975d0c8 ("[1871]
+    /// fixes EMR for Union Bank", 2026-12-15, PR #12685) the Union Bank's
+    /// owner sells for a corporation the Union Bank presides only when it must
+    /// help (`ub_owner_must_help?`: the Union Bank has nothing left to sell and
+    /// its cash and the corporation's are short of the cheapest depot train).
+    /// Under `pdf_ub_emr_order` the owner keeps the action and `can_sell?`
+    /// orders the sales (the Union Bank's first).
     pub(crate) fn g1871_buy_train_actions(&self, ent: &Ent) -> Vec<&'static str> {
         let Some(cur) = self.g1871_or_entity() else { return vec![] };
         let owner = self.g71().corps.get(&cur).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
@@ -317,7 +357,8 @@ impl BaseGame {
         };
         if let Some(h) = &as_holder {
             let is_acting = matches!(ent, Ent::Player(p) if Some(*p) == acting);
-            if *h == owner || is_acting {
+            let helps = is_acting && (self.g1871_pdf("ub_emr_order") || self.g1871_ub_owner_must_help(&cur));
+            if *h == owner || helps {
                 return vec!["sell_shares"];
             }
             return vec![];
@@ -333,6 +374,25 @@ impl BaseGame {
             return vec!["buy_train", "pass"];
         }
         vec![]
+    }
+
+    /// G1871 BuyTrain#ub_owner_must_help?(entity) (upstream cc975d0c8), for
+    /// the acting player of the operating corporation `cur`: the Union Bank
+    /// presides it, has nothing left to sell (`nothing_left_to_sell?`: its
+    /// emergency liquidity is its cash), and its cash and the corporation's
+    /// are short of `needed_cash` (EBUY_DEPOT_TRAIN_MUST_BE_CHEAPEST: the
+    /// cheapest depot train).
+    pub(crate) fn g1871_ub_owner_must_help(&self, cur: &str) -> bool {
+        let ub = ub_id();
+        self.g71().corps.get(cur).map_or(false, |c| c.owner == ub)
+            && self.g1871_nothing_left_to_sell(&ub)
+            && self.corporations[self.g1871_ci(cur)].cash + self.g71().ub_cash < self.g1871_min_depot_price()
+    }
+
+    /// G1871 BuyTrain#nothing_left_to_sell?(entity): `liquidity(entity,
+    /// emergency: true) == entity.cash`.
+    pub(crate) fn g1871_nothing_left_to_sell(&self, holder: &EntityId) -> bool {
+        self.g1871_liquidity(holder, true) == self.g1871_cash_of(holder)
     }
 
     /// G1871 BuyTrain#process_buy_train.
@@ -403,10 +463,7 @@ impl BaseGame {
             // G1871 BuyTrain#buy_train_action: the Union Bank's owner lends
             // when the Union Bank presides and can only pay with its cash
             let borrow_from = match &acting {
-                Some(a) if *a != owner
-                    && self.g1871_cash_of(&owner) < price
-                    && self.g1871_liquidity(&owner, true) == self.g1871_cash_of(&owner) =>
-                {
+                Some(a) if *a != owner && self.g1871_cash_of(&owner) < price && self.g1871_nothing_left_to_sell(&owner) => {
                     Some(a.clone())
                 }
                 _ => None,
@@ -415,20 +472,11 @@ impl BaseGame {
             let pcash = self.g1871_cash_of(&owner);
             match borrow_from {
                 Some(b) if pcash < remaining => {
-                    // (`pdf_ub_emr_order`: a $0 contribution is skipped; Ruby's
-                    // `spend(0)` refuses the buy — where that leaves Ruby no
-                    // move, the engine skips it too: `g1871_emr_dead_end`)
-                    let skip = pcash == 0
-                        && (self.g1871_pdf("ub_emr_order") || {
-                            let stuck = self.g1871_emr_dead_end();
-                            if stuck {
-                                self.g71m().ruby_dead_ends.push(format!(
-                                    "{corp}: the Union Bank's $0 share of a forced train buy skipped (Ruby: spend(0))"
-                                ));
-                            }
-                            stuck
-                        });
-                    if !skip {
+                    // a $0 contribution is skipped (Train#buy_train_action's
+                    // `current_cash.positive?` guard, upstream cc975d0c8; before
+                    // it Ruby's `spend(0)` refused the buy, a dead end; the
+                    // printed rules and `pdf_ub_emr_order` skip it too)
+                    if pcash > 0 {
                         self.g1871_spend(&owner, &to, pcash, None)?;
                     }
                     self.g1871_spend(&b, &to, remaining - pcash, None)?;
@@ -733,8 +781,10 @@ impl BaseGame {
     /// G1871 BuyTrain#can_sell?(entity, bundle): the seller's own bundle,
     /// its corporation operated, `sellable_bundle?` (`can_dump?`, the pool's
     /// limit, no presidency swap of the operating corporation), one block a
-    /// corporation, a treasury's any; a player's at most 30% and only what the
-    /// train needs (`selling_minimum_shares?`).
+    /// corporation, no one but the operating corporation while its emergency
+    /// issue is due (`must_issue_before_ebuy?`, upstream cc975d0c8), a
+    /// treasury's any; a player's at most 30% and only what the train needs
+    /// (`selling_minimum_shares?`).
     pub(crate) fn g1871_ebuy_can_sell(&self, seller: &EntityId, b: &Bundle) -> bool {
         if b.shares.is_empty() || self.g1871_bundle_owner(b) != *seller {
             return false;
@@ -755,6 +805,17 @@ impl BaseGame {
         let sold = if ub_order && *seller == ub_id() { &self.or71().ub_corporations_sold } else { &self.or71().corporations_sold };
         if sold.contains(&b.corp) && !self.g1871_treasury_sale_relief(seller, b) {
             return false;
+        }
+        if !emr_first {
+            // the code (upstream cc975d0c8, the base Train#can_sell?'s guard
+            // restored): no one but the operating corporation sells while its
+            // emergency issue is due (`must_issue_before_ebuy?`), the president,
+            // the Union Bank and its owner alike
+            if let Some(cur) = self.g1871_or_entity() {
+                if *seller != EntityId::corporation(&cur) && self.g1871_must_issue_before_ebuy(&cur) {
+                    return false;
+                }
+            }
         }
         if *seller == EntityId::corporation(&b.corp) {
             return true;
@@ -886,53 +947,36 @@ impl BaseGame {
         self.g1871_emergency_issuable_bundles(corp).iter().map(|b| self.g1871_bundle_price(b)).max().unwrap_or(0)
     }
 
-    /// Game::Base#total_emr_buying_power(holder, corp).
-    pub(crate) fn g1871_total_emr_buying_power(&self, holder: &EntityId, corp: &str) -> i32 {
+    /// Game::Base#total_emr_buying_power(holder, corp): the holder's emergency
+    /// liquidity, the corporation's cash and its emergency issue.
+    fn g1871_base_emr_buying_power(&self, holder: &EntityId, corp: &str) -> i32 {
         self.g1871_liquidity(holder, true) + self.corporations[self.g1871_ci(corp)].cash + self.g1871_emergency_issuable_cash(corp)
     }
 
-    /// G1871#can_go_bankrupt?(player, corp): never the Union Bank; for a
-    /// corporation the Union Bank presides, its owner's and the Union Bank's
-    /// buying power together (each with the corporation's cash); else
-    /// Game::Base's.
-    pub(crate) fn g1871_can_go_bankrupt(&self, pid: u32, corp: &str) -> bool {
-        let owner = self.g71().corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
-        let me = EntityId::player(pid);
-        let need = self.g1871_min_depot_price();
-        if owner == ub_id() && self.g1871_ub_owner() == Some(pid) {
-            if self.g1871_pdf("ub_emr_order") {
-                return self.g1871_ub_bankrupt_once(pid, corp);
+    /// G1871#total_emr_buying_power(holder, corp) (upstream cc975d0c8): for a
+    /// corporation the Union Bank presides, Game::Base's for the Union Bank
+    /// (its liquidity, the corporation's cash and emergency issue) plus its
+    /// owner's emergency liquidity, each party's money once, whoever asks;
+    /// else Game::Base's.
+    pub(crate) fn g1871_total_emr_buying_power(&self, holder: &EntityId, corp: &str) -> i32 {
+        let ub_presides = self.g71().corps.get(corp).map_or(false, |c| c.owner == ub_id());
+        match self.g1871_ub_owner() {
+            Some(o) if ub_presides => {
+                self.g1871_base_emr_buying_power(&ub_id(), corp) + self.g1871_liquidity(&EntityId::player(o), true)
             }
-            return self.g1871_total_emr_buying_power(&me, corp) + self.g1871_total_emr_buying_power(&ub_id(), corp) < need;
+            _ => self.g1871_base_emr_buying_power(holder, corp),
         }
-        self.g1871_total_emr_buying_power(&me, corp) < need
     }
 
-    /// The printed rules' money test for a corporation the Union Bank
-    /// presides: its owner's, the Union Bank's and the corporation's money,
-    /// each once (Ruby's counts the corporation's cash and emergency issue
-    /// twice, upstream #8831), under the cheapest depot train.
-    pub(crate) fn g1871_ub_bankrupt_once(&self, pid: u32, corp: &str) -> bool {
-        let owner = self.g71().corps.get(corp).map(|c| c.owner.clone()).unwrap_or_else(EntityId::none);
-        owner == ub_id()
-            && self.g1871_ub_owner() == Some(pid)
-            && self.g1871_total_emr_buying_power(&EntityId::player(pid), corp) + self.g1871_liquidity(&ub_id(), true)
-                < self.g1871_min_depot_price()
-    }
-
-    /// Ruby's dead end at a forced train buy: Ruby takes no move here (the
-    /// generator's moves under Ruby's whole set, `policy="rules"`, the
-    /// bankruptcy left out, applied to a clone where no printed-rules way
-    /// out applies, `no_relief`). The two Union Bank bugs of the code
-    /// (upstream #8831 / #11197, open PR #12685) leave a corporation the
-    /// Union Bank presides there: a bankruptcy test that counts the
-    /// corporation's money twice, and a $0 Union Bank contribution that
-    /// Ruby's `spend(0)` refuses. Where Ruby is stuck the engine follows the
-    /// printed rules (the Union Bank card's order: each party's money once,
-    /// a $0 share skipped) and notes it in `ruby_dead_ends`; everywhere
-    /// else it is Ruby's.
-    pub(crate) fn g1871_emr_dead_end(&self) -> bool {
-        self.g1871_ruby_stuck(true)
+    /// Game::Base#can_go_bankrupt?(player, corp) (G1871's own override, which
+    /// counted the corporation's money twice for a corporation the Union Bank
+    /// presides, upstream #8831, is gone since cc975d0c8): the buying power
+    /// under the cheapest depot train. For a corporation the Union Bank
+    /// presides it counts the Union Bank's, the corporation's and the owner's
+    /// money once each, the printed rules' test (the UB card) and
+    /// `pdf_ub_emr_order`'s.
+    pub(crate) fn g1871_can_go_bankrupt(&self, pid: u32, corp: &str) -> bool {
+        self.g1871_total_emr_buying_power(&EntityId::player(pid), corp) < self.g1871_min_depot_price()
     }
 
     /// Whether Ruby takes no move here (the generator's moves under Ruby's
@@ -977,8 +1021,9 @@ impl BaseGame {
     /// refuses it. Used only where Ruby takes no move.
     pub(crate) fn g1871_bankrupt_raisable(&self, pid: u32, corp: &str) -> bool {
         let me = EntityId::corporation(corp);
+        // (the treasury bundles the generator offers: its buyable shares)
         let treasury = self
-            .g1871_bundles_for_corporation(&me, corp)
+            .g1871_treasury_bundles(corp)
             .into_iter()
             .filter(|b| self.g1871_ebuy_can_sell(&me, b))
             .map(|b| self.g1871_bundle_price(&b))

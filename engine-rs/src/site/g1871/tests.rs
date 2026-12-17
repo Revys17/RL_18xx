@@ -532,3 +532,129 @@ fn companies_are_named_and_say_what_they_come_with() {
     }
     assert!(seen > 0);
 }
+
+/// An emergency issue sells Ruby's bundle: the treasury's buyable shares, never the Shortline's reserved exchange shares
+/// (`g1871_treasury_bundles`). `site/fixtures/g1871_cases/emr_reserved_264026.json` is scrape game 264026 up to its action
+/// 358, anonymized: there A, the Shortline, must buy a train with A_7 and A_8 reserved (MC's and SB's exchange shares)
+/// and A_2, A_5, A_3 in its treasury, and the record issues A_2, A_5 and A_3, Ruby's `emergency_issuable_bundles`. The
+/// generator's cumulative bundles over the whole treasury used to start with the reserved two (its 30% was A_7, A_8,
+/// A_2, and it offered 40% and 50% with both), so the site's "issue" fact posted a bundle Ruby never builds.
+#[test]
+fn an_emergency_issue_sells_the_buyable_treasury_shares_only() {
+    use crate::actions::Action;
+    use crate::entities::EntityId;
+    use crate::title::CrossPlayerPolicy;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1871_cases/emr_reserved_264026.json");
+    let data: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rec = data["actions"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!((rec["id"].as_i64(), rec["type"].as_str(), rec["entity"].as_str()), (Some(358), Some("sell_shares"), Some("A")));
+    let sorted = |v: &Value| -> Vec<String> {
+        let mut x: Vec<String> = v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect();
+        x.sort();
+        x
+    };
+    let ruby = vec!["A_2".to_string(), "A_3".to_string(), "A_5".to_string()];
+    assert_eq!(sorted(&rec["shares"]), ruby);
+    let mut before = data.clone();
+    before["actions"] = json!(data["actions"].as_array().unwrap()[..data["actions"].as_array().unwrap().len() - 1]);
+    let mut g = SiteGame::load(&before).unwrap();
+    g.site_log = false;
+    g.run_to(None);
+    assert!(g.stopped.is_none(), "{:?}", g.stopped);
+
+    // the treasury: two reserved exchange shares, three buyable ones
+    let st = g.game.g71();
+    let tre: Vec<(String, bool)> =
+        st.shares.shares_of(&EntityId::corporation("A"), "A").into_iter().map(|i| (st.shares.all[i].id(), st.shares.all[i].buyable)).collect();
+    let reserved: Vec<&str> = tre.iter().filter(|x| !x.1).map(|x| x.0.as_str()).collect();
+    assert_eq!(reserved, ["A_7", "A_8"], "{tre:?}");
+    assert_eq!(tre.len(), 5, "{tre:?}");
+    let ruby_bundle: Vec<String> = {
+        let b = g.game.g1871_emergency_issuable_bundles("A");
+        assert_eq!(b.len(), 1);
+        let mut v: Vec<String> = b[0].shares.iter().map(|&i| st.shares.all[i].id()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ruby_bundle, ruby);
+
+    // the generator (Ruby's set and the title's): 10%, 20% and 30% of the buyable shares; the 30% is Ruby's bundle
+    for policy in [CrossPlayerPolicy::RULES, g.game.title_def().generator_cross_player()] {
+        let issues: Vec<(u8, Vec<String>)> = g
+            .game
+            .g1871_legal_moves_with(policy)
+            .into_iter()
+            .filter_map(|m| match &m.action {
+                Action::SellShares { entity_id, percent, .. } if entity_id == "A" => Some((*percent, m.shares.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(issues.iter().map(|x| x.0).collect::<Vec<_>>(), [10, 20, 30], "{issues:?}");
+        for (_, sh) in &issues {
+            assert!(sh.iter().all(|s| !reserved.contains(&s.as_str())), "a reserved exchange share offered: {issues:?}");
+        }
+        let mut whole = issues[2].1.clone();
+        whole.sort();
+        assert_eq!(whole, ruby);
+    }
+
+    // the site's menu: the "issue" fact's moves are the same, its 30% posts Ruby's bundle
+    let p = super::menu_players(&g)[0];
+    let m = super::menu::menu(&mut g, p);
+    let issue = m["issue"].as_array().unwrap_or_else(|| panic!("no issue fact: {m}"));
+    assert_eq!(issue.iter().map(|x| x["percent"].as_i64().unwrap()).collect::<Vec<_>>(), [10, 20, 30]);
+    for x in issue {
+        assert!(sorted(&x["action"]["shares"]).iter().all(|s| !reserved.contains(&s.as_str())), "{x}");
+    }
+    assert_eq!(sorted(&issue[2]["action"]["shares"]), ruby);
+    assert!(m["trainBuy"]["canIssue"].as_bool().unwrap(), "{}", m["trainBuy"]);
+
+    // the record (Ruby's bundle) is stored as posted, and so is the menu's own move: the same certificates
+    for posted in [rec.clone(), issue[2]["action"].clone()] {
+        let mut copy = g.clone();
+        copy.raw.truncate(copy.pos);
+        copy.kept.truncate(copy.pos);
+        let (stored, _) = copy.act(&posted).unwrap_or_else(|e| panic!("{e} {posted}"));
+        assert_eq!(sorted(&stored["shares"]), ruby, "{stored}");
+        assert_eq!(stored["percent"], json!(30));
+    }
+}
+
+/// Upstream c6f8bd434 ("[1871] Add support for auto-floating from market", 2026-12-14; its spec
+/// auto_buy_shares_spec.rb "disables the program for a corporation that has not been started"): a buy program for a
+/// company not started is disabled at once ("<corp> has not been started yet"), before Base's end condition, where
+/// it would have bought the company's market share (a buy Ruby's `can_buy?` takes); a started company's is not.
+#[test]
+fn a_buy_program_for_a_company_not_started_is_disabled_at_once() {
+    use crate::g1871::{Ent, RoundKind, Step};
+    let name = "1871_game_end_final_phase.json";
+    let ids: Vec<i64> = fixture(name)["actions"].as_array().unwrap().iter().map(|a| a["id"].as_i64().unwrap()).collect();
+    let mut found = None;
+    for &at in &ids {
+        let g = cut(name, at);
+        if g.game.r71().kind == RoundKind::Stock {
+            if let Some((_, Step::BuySellParSplitShares, Ent::Player(p))) = super::active(&g.game) {
+                found = Some((at, g, p));
+                break;
+            }
+        }
+    }
+    let (at, g, p) = found.expect("a stock round turn");
+    let site = g.site_id(p);
+    let st = g.game.g71();
+    let unstarted = st.corporations.iter().find(|c| !st.corps[*c].ipoed && c.as_str() != crate::g1871::PEIR).cloned().unwrap();
+    let started = st.corporations.iter().find(|c| st.corps[*c].ipoed && c.as_str() != crate::g1871::PEIR).cloned().unwrap();
+    for (corp, disabled) in [(unstarted, true), (started, false)] {
+        let mut g2 = cut(name, at);
+        g2.apply(&json!({"type": "program_buy_shares", "entity": site, "entity_type": "player", "corporation": corp,
+                         "until_condition": "float", "from_market": true}))
+            .unwrap();
+        let autos = super::autos::auto_actions(&mut g2, 0);
+        let reason = format!("{corp} has not been started yet");
+        let off = autos.iter().any(|a| a["type"] == "program_disable" && a["reason"] == json!(reason));
+        assert_eq!(off, disabled, "{corp}: {autos:?}");
+        if disabled {
+            assert_eq!(autos.len(), 1, "{autos:?}");
+        }
+    }
+}

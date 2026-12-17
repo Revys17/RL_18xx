@@ -333,22 +333,28 @@ fn cases_1871_full() -> Vec<(u32, u64, usize, bool)> {
 const CASES_1871_LONG: [(u32, u64, usize, bool); 4] = [(3, 3874, 1, false), (3, 3930, 1, true), (4, 3873, 0, true), (4, 3879, 1, true)];
 
 /// (players, seed, rule set (RULES_1871_FULL), rules policy?, digest): pinned at mechanisms B (the operating round).
+/// 2872, 2875, 2876, 2877 and 2878 re-pinned, intended, for upstream cc975d0c8 (the Union Bank's emergency money, no
+/// sale but the company's while its issue is due): was 0x54923eb86deddc47 (563 moves), 0x2f1a858dd5cd2bd8 (344),
+/// 0xfd47b10d009fcaa1 (377), 0x5a12013e31114c76 (531), 0xfec5651797684972 (639); every walk still ends in a bankruptcy.
 const PINNED_1871_FULL: &[(u32, u64, usize, bool, u64)] = &[
     (3, 2871, 0, false, 0x55548d3ed7a0150f), // 247 moves, finished (bankrupt)
-    (3, 2872, 0, true, 0x54923eb86deddc47),  // 563 moves, finished (bankrupt)
+    (3, 2872, 0, true, 0xf90e2474ee82f63c),  // 520 moves, finished (bankrupt)
     (3, 2873, 1, false, 0x0765b9a7143eb8b2), // 183 moves, finished (bankrupt)
     (3, 2874, 1, true, 0x52e210613328cfd4),  // 281 moves, finished (bankrupt)
-    (4, 2875, 0, false, 0x2f1a858dd5cd2bd8), // 344 moves, finished (bankrupt)
-    (4, 2876, 0, true, 0xfd47b10d009fcaa1),  // 377 moves, finished (bankrupt)
-    (4, 2877, 1, false, 0x5a12013e31114c76), // 531 moves, finished (bankrupt)
-    (4, 2878, 1, true, 0xfec5651797684972),  // 639 moves, finished (bankrupt)
+    (4, 2875, 0, false, 0xddbdd8aad15040ec), // 349 moves, finished (bankrupt)
+    (4, 2876, 0, true, 0xb684aa23fd66ed39),  // 377 moves, finished (bankrupt)
+    (4, 2877, 1, false, 0xb8dde09b7284962c), // 546 moves, finished (bankrupt)
+    (4, 2878, 1, true, 0x6ad1fd9cbf3109a8),  // 670 moves, finished (bankrupt)
 ];
-/// The same for CASES_1871_LONG.
+/// The same for CASES_1871_LONG. (4, 3879) re-pinned, intended, when the treasury's sale took its buyable shares only
+/// (`g1871_treasury_bundles`: was 0x8434586fb7331ba0, the same 854 moves and end); (4, 3873) and (4, 3879) re-pinned,
+/// intended, for upstream cc975d0c8 (was 0x39df962b3412b740, 655 moves, and 0x652e0ce4ebe9fdee, 854 moves; both still
+/// end in a bankruptcy).
 const PINNED_1871_LONG: &[(u32, u64, usize, bool, u64)] = &[
     (3, 3874, 1, false, 0xcf8e3624ae9b8016), // 865 moves, finished (final_phase)
     (3, 3930, 1, true, 0xe239d3d448f79afa),  // 1347 moves, finished (final_phase)
-    (4, 3873, 0, true, 0x39df962b3412b740),  // 655 moves, finished (bankrupt)
-    (4, 3879, 1, true, 0x8434586fb7331ba0),  // 854 moves, finished (bankrupt)
+    (4, 3873, 0, true, 0x3775b168b9243a7a),  // 451 moves, finished (bankrupt)
+    (4, 3879, 1, true, 0x9c5ad17b3c3ebac6),  // 839 moves, finished (bankrupt)
 ];
 
 #[test]
@@ -623,13 +629,15 @@ fn cases_1871_legal() -> Vec<(u32, u64, usize, bool)> {
 /// (players, seed, rule set (RULES_1871_LEGAL), rules policy?, digest): pinned on branch port/g1871 when the port
 /// was finished for review (first with ten printed-rules options; the all-options walks re-pinned, intended, when
 /// `pdf_starting_cash` and `pdf_private_values` joined the set: the code's and `pdf_emr_treasury_first`'s walks
-/// unchanged).
+/// unchanged). 5872 and 5874 (the code's, 4 players) re-pinned, intended, for upstream cc975d0c8 (was
+/// 0xef6494feb93dfb57 and 0x4d0859b10478fd67; the same moves played, the lists at the forced buys differ): the
+/// all-options and `pdf_emr_treasury_first` walks unchanged.
 #[rustfmt::skip]
 const PINNED_1871_LEGAL: &[(u32, u64, usize, bool, u64)] = &[
     (3, 5871, 0, false, 0xf0c25014b3509a9e), // 831 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 118 positions
-    (4, 5872, 0, false, 0xef6494feb93dfb57), // 667 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 130 positions
+    (4, 5872, 0, false, 0xd0d8cc144ef9c561), // 667 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 130 positions
     (3, 5873, 0, true, 0xeea7ef7cae13b394), // 779 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 87 positions
-    (4, 5874, 0, true, 0x4d0859b10478fd67), // 635 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 110 positions
+    (4, 5874, 0, true, 0xeea00b9019de75e2), // 635 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 110 positions
     (3, 5875, 1, false, 0xf1fbf7d23d259f94), // 916 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 177 positions
     (4, 5876, 1, false, 0x714f88b87917a662), // 758 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 278 positions
     (3, 5877, 1, true, 0x412914c99183c860), // 822 moves, finished (final_phase), ends in Operating (phase D), rules-only moves at 108 positions
