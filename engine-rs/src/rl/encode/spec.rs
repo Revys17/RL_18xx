@@ -718,11 +718,19 @@ fn write_tile_features(t: &TileDef, max_stop: f32, max_cost: f32, supply: f32, o
 }
 
 /// The token-encoder spec of a registered title (memoized; panics on an
-/// unknown title string -- engine-internal, as `title::resolve`).
+/// unknown title string -- engine-internal, as `title::resolve` -- and on a
+/// registered title the encoder does not cover yet,
+/// `GameTitle::rl_token_encoder_ready`: 1846).
 pub fn rl_spec_for(title_name: &str) -> &'static RlSpec {
     static SPECS: OnceLock<HashMap<&'static str, RlSpec>> = OnceLock::new();
     SPECS
-        .get_or_init(|| crate::title::all_titles().iter().map(|t| (t.name(), RlSpec::build(*t))).collect())
+        .get_or_init(|| {
+            crate::title::all_titles()
+                .iter()
+                .filter(|t| t.rl_token_encoder_ready())
+                .map(|t| (t.name(), RlSpec::build(*t)))
+                .collect()
+        })
         .get(title_name)
         .unwrap_or_else(|| panic!("no token-encoder spec for title {title_name}"))
 }

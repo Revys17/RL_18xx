@@ -396,7 +396,7 @@ fn schema_is_consistent() {
 #[test]
 fn vocab_covers_every_title() {
     let mut missing: Vec<String> = Vec::new();
-    for t in crate::title::all_titles() {
+    for t in crate::title::all_titles().iter().filter(|t| t.rl_token_encoder_ready()) {
         let name = t.name();
         if name.starts_with("TEST") {
             continue;
@@ -472,7 +472,7 @@ fn vocab_covers_every_title() {
 #[test]
 fn spec_geometry_matches_adjacency() {
     const DIRS: [[i32; 2]; 6] = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
-    for t in crate::title::all_titles() {
+    for t in crate::title::all_titles().iter().filter(|t| t.rl_token_encoder_ready()) {
         let spec = rl_spec_for(t.name());
         assert_eq!(spec.hex_coords.len(), t.hex_definitions().len(), "{}", t.name());
         for i in 0..spec.num_hexes() {
@@ -503,7 +503,7 @@ fn spec_geometry_matches_adjacency() {
 /// companies and train types in title-data order.
 #[test]
 fn token_orders_are_the_descriptor_vocabularies() {
-    for t in crate::title::all_titles() {
+    for t in crate::title::all_titles().iter().filter(|t| t.rl_token_encoder_ready()) {
         let spec = rl_spec_for(t.name());
         let vocab = crate::rl::Vocab::for_title(*t);
         assert_eq!(spec.hex_coords, vocab.hexes, "{} hexes", t.name());

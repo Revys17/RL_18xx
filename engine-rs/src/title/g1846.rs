@@ -161,6 +161,28 @@ impl GameTitle for G1846 {
     fn rl_layout_kind(&self) -> super::RlLayoutKind {
         super::RlLayoutKind::None
     }
+    /// The token encoder comes with the next step (its spec, vocabularies
+    /// and the draft's hidden picks).
+    fn rl_token_encoder_ready(&self) -> bool {
+        false
+    }
+    /// The trains and, after each, its N/M variants (TRAIN_VARIANTS): 2, 4,
+    /// 3/5, 5, 4/6, 6, 7/8. A train bought as a variant is that type (its
+    /// `name`), so the descriptors and the encoder name it as one.
+    fn rl_train_types(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for t in data::trains() {
+            if !out.contains(&t.name) {
+                out.push(t.name);
+            }
+            for (base, variant, _, _, _) in data::TRAIN_VARIANTS {
+                if *base == t.name && !out.contains(variant) {
+                    out.push(variant);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Parse one Ruby market code (`p` par; `c` close reads as Normal — see

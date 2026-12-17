@@ -220,8 +220,13 @@ pub fn rl_encoder_schema<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
 /// normalizers.
 #[pyfunction]
 pub fn rl_spec_info<'py>(py: Python<'py>, title: &str) -> PyResult<Bound<'py, PyDict>> {
-    if !crate::title::all_titles().iter().any(|t| t.name() == title) {
+    let Some(t) = crate::title::all_titles().iter().find(|t| t.name() == title) else {
         return Err(pyo3::exceptions::PyValueError::new_err(format!("unknown title {title:?}")));
+    };
+    if !t.rl_token_encoder_ready() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "title {title:?} has no token-encoder spec yet (GameTitle::rl_token_encoder_ready)"
+        )));
     }
     let s = rl_spec_for(title);
     let h = s.num_hexes();

@@ -24,8 +24,9 @@ pub struct Vocab {
     pub corporations: Vec<&'static str>,
     /// `GameTitle::companies()` order (auctionable or not).
     pub companies: Vec<&'static str>,
-    /// `GameTitle::trains()` names in order, variants included (1822's "2"
-    /// is a variant of the L card).
+    /// `GameTitle::rl_train_types()`: the `trains()` names in order,
+    /// variants included (1822's "2" is a variant of the L card; 1846's N/M
+    /// variants 3/5, 4/6, 7/8 follow their trains).
     pub trains: Vec<&'static str>,
     /// `GameTitle::hex_definitions()` order = `BaseGame.hexes` order.
     pub hexes: Vec<&'static str>,
@@ -35,16 +36,11 @@ pub struct Vocab {
 
 impl Vocab {
     pub fn for_title(title: &dyn GameTitle) -> Self {
-        let mut trains: Vec<&'static str> = Vec::new();
-        for t in title.trains() {
-            if !trains.contains(&t.name) {
-                trains.push(t.name);
-            }
-        }
         Vocab {
             corporations: title.corporations().iter().map(|c| c.sym).collect(),
             companies: title.companies().iter().map(|c| c.sym).collect(),
-            trains,
+            // the `trains()` names (1846: and their N/M variants)
+            trains: title.rl_train_types(),
             hexes: title.hex_definitions().iter().map(|h| h.coord).collect(),
             tiles: title.tile_counts().iter().map(|(t, _)| *t).collect(),
         }

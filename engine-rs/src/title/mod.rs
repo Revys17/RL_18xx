@@ -417,6 +417,31 @@ pub trait GameTitle: Sync {
         self.alphazero_bridge_ready()
     }
 
+    /// Whether the title-generic token encoder (`crate::rl::encode`,
+    /// `docs/rl_encoder.md`) covers this title: `rl_spec_for` builds its
+    /// spec and `rl_spec_info` serves it. Default true; false for a title
+    /// whose action layout landed before its encoder (1846: `1846-v1`
+    /// first, the encoder is the next step), so no encoder table, test or
+    /// vocabulary iterates it until then.
+    fn rl_token_encoder_ready(&self) -> bool {
+        true
+    }
+
+    /// The train types the RL vocabularies name (`crate::rl::Vocab::trains`:
+    /// the descriptors' train entities, the encoder's train-type tokens), in
+    /// order. Default: the `trains()` names (first occurrence). A title
+    /// whose trains turn into another type when bought lists those types
+    /// too: 1846's N/M variants (a 4 bought as a 3/5 is a 3/5 from then on).
+    fn rl_train_types(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for t in self.trains() {
+            if !out.contains(&t.name) {
+                out.push(t.name);
+            }
+        }
+        out
+    }
+
     /// Whether the title is 1822 or one of its `G1822::Game` subclasses.
     /// Such games are driven end to end by `crate::g1822` (a Ruby-faithful
     /// step machine) instead of the shared 1830/1867 round code; every
