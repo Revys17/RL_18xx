@@ -25,9 +25,10 @@ Records are made by a per-title :class:`TitleImporter`. 1830's is the legacy con
 the legacy converter's, index for index. 1867's (``generic_import_1867``, milestone A3) reads raw
 18xx.games exports and matches each human decision against the layout's indexed moves
 (``rl_legal_moves_json``, the matching of ``scripts/g1867_completeness.py --index``); the 1822 family's
-(``generic_import_1822``) likewise, with ``scripts/g1822_completeness.py --index``'s matching, and 1846's
+(``generic_import_1822``) likewise, with ``scripts/g1822_completeness.py --index``'s matching, 1846's
 (``generic_import_1846``) with ``scripts/g1846_completeness.py --index``'s, replaying every game under Ruby's issue
-timing (``titles.TitleSpec.import_rules``). Titles without an importer raise :class:`UnsupportedTitle`.
+timing (``titles.TitleSpec.import_rules``), and 1871's (``generic_import_1871``) with
+``scripts/g1871_completeness.py``'s. Titles without an importer raise :class:`UnsupportedTitle`.
 
 Reading: :class:`GenericDataset` (meta, index, records); :func:`replay` (a record's decision positions);
 :func:`position_item` (one decision's encoding, legal rows and targets in the encoder's seat frame);
@@ -234,26 +235,38 @@ def _importer_1846(**options):
     return Importer1846(**options)
 
 
+def _importer_1871(**options):
+    from rl18xx.agent.alphazero.generic_import_1871 import Importer1871
+
+    return Importer1871(**options)
+
+
 _IMPORTERS = {
     "1830": Importer1830,
     "1867": _importer_1867,
     **{t: (lambda t=t, **kw: _importer_1822_family(t, **kw)) for t in ("1822", "1822PNW", "1822MX", "1822CA")},
     "1846": _importer_1846,
+    "The Old Prince 1871": _importer_1871,
 }
 
 
 def register_importer(title: str, factory) -> None:
     """Register a title's importer (a :class:`TitleImporter` subclass or factory). 1830's is the legacy
     converter's matching; 1867's (``generic_import_1867``, milestone A3), the 1822 family's
-    (``generic_import_1822``) and 1846's (``generic_import_1846``) match against the layout's indexed moves
-    (``rl_legal_moves_json``)."""
-    _IMPORTERS[str(title)] = factory
+    (``generic_import_1822``), 1846's (``generic_import_1846``) and 1871's (``generic_import_1871``) match against the
+    layout's indexed moves (``rl_legal_moves_json``)."""
+    from rl18xx.agent.alphazero.titles import canonical_title
+
+    _IMPORTERS[canonical_title(title)] = factory
 
 
 def importer_for(title: str, **options) -> TitleImporter:
-    """A new importer of ``title``; ``options`` go to its factory (the 1822 family's ``allow_optional_rules``)."""
+    """A new importer of ``title`` (its engine name or short name: ``titles.canonical_title``); ``options`` go to its
+    factory (the 1822 family's ``allow_optional_rules``)."""
+    from rl18xx.agent.alphazero.titles import canonical_title
+
     try:
-        factory = _IMPORTERS[str(title)]
+        factory = _IMPORTERS[canonical_title(title)]
     except KeyError:
         raise UnsupportedTitle(f"no human-game importer for {title!r} (have: {', '.join(_IMPORTERS)})") from None
     return factory(**options) if options else factory()
@@ -263,6 +276,9 @@ def new_engine_game(title: str, players: Dict[int, str], optional_rules: Sequenc
     """A fresh ``engine_rs.BaseGame`` for replaying a record (rule variants off, as human import)."""
     import engine_rs
 
+    from rl18xx.agent.alphazero.titles import canonical_title
+
+    title = canonical_title(title)
     players = {int(k): str(v) for k, v in players.items()}
     if title == "1830":  # as pretraining / titles.new_game build 1830 games
         return engine_rs.BaseGame(players, optional_rules=list(optional_rules))
@@ -579,6 +595,9 @@ def convert_dataset(
     from rl18xx.agent.alphazero.action_descriptors import action_descriptors
     from rl18xx.agent.alphazero.generic_tokens import schema
 
+    from rl18xx.agent.alphazero.titles import canonical_title
+
+    title = canonical_title(title)  # (a short name: 1871)
     importer_options = dict(importer_options or {})
     importer_for(title, **importer_options)  # fail early for a title without an importer
     if finished_only is None:

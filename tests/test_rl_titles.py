@@ -6,15 +6,27 @@ import pytest
 
 import engine_rs
 from rl18xx.agent.alphazero import start_positions
-from rl18xx.agent.alphazero.titles import TITLE_SPECS, TitleSpec, layout_metadata, new_game, title_spec, titles
+from rl18xx.agent.alphazero.titles import (
+    TITLE_ALIASES,
+    TITLE_SPECS,
+    TitleSpec,
+    canonical_title,
+    layout_metadata,
+    new_game,
+    short_title,
+    title_spec,
+    titles,
+)
 from rl18xx.rust_adapter import RustGameAdapter
 
-NEW_TITLES = ("1867", "1822", "1822PNW", "1822MX", "1822CA", "1846")
+NEW_TITLES = ("1867", "1822", "1822PNW", "1822MX", "1822CA", "1846", "The Old Prince 1871")
+T1871 = "The Old Prince 1871"
 
 # Rules titles: the engine plays and replays them, but they are not in the RL registry and the pipeline has no
 # spec for them until bots are wanted (engine-rs `title::rules_titles`; docs/RUST_PORT_1817_1871_1846.md §0.1).
-# 1846 left them on 2026-12-17 (layout 1846-v1, encoder v4, its TitleSpec).
-RULES_ONLY_TITLES = {"1817", "The Old Prince 1871"}
+# 1846 left them on 2026-12-17 (layout 1846-v1, encoder v4, its TitleSpec), and 1871 the same day (layout 1871-v1,
+# encoder v5, its TitleSpec).
+RULES_ONLY_TITLES = {"1817"}
 
 
 def test_every_engine_title_has_a_spec():
@@ -24,13 +36,24 @@ def test_every_engine_title_has_a_spec():
         title_spec("1899")
 
 
+def test_title_names_and_the_short_name():
+    """A title is its engine name; 1871's short name (files, recipes, command lines) maps to it in one place."""
+    assert TITLE_ALIASES == {"1871": T1871}
+    assert canonical_title("1871") == T1871 and canonical_title(T1871) == T1871 and canonical_title("1846") == "1846"
+    assert short_title(T1871) == short_title("1871") == "1871" and short_title("1822CA") == "1822CA"
+    assert title_spec("1871") is title_spec(T1871) and title_spec("1871").title == T1871
+    assert set(TITLE_ALIASES.values()) <= set(titles()) and not set(TITLE_ALIASES) & set(titles())
+    assert layout_metadata("1871") == layout_metadata(T1871)
+    assert new_game("1871", 3, seed=1).title == T1871
+
+
 def test_player_ranges_follow_the_user_decisions():
     """3-6 players for new titles (1830: 2-6), within each title's own range: 1822PNW, 1822MX and 1846
-    have no 6-player game in Ruby."""
+    have no 6-player game in Ruby, 1871 neither a 5-player one."""
     assert title_spec("1830").player_counts == (2, 3, 4, 5, 6)
     for title in NEW_TITLES:
         spec = title_spec(title)
-        want = (3, 4, 5) if title in ("1822PNW", "1822MX", "1846") else (3, 4, 5, 6)
+        want = (3, 4, 5) if title in ("1822PNW", "1822MX", "1846") else (3, 4) if title == T1871 else (3, 4, 5, 6)
         assert spec.player_counts == want, title
         assert spec.eval_players == 4 and spec.eval_a_seats == (2, 1)
         with pytest.raises(ValueError, match="outside the pipeline's range"):
@@ -121,6 +144,7 @@ def test_1830_optional_rules_reach_the_engine():
 @pytest.mark.parametrize("title", NEW_TITLES)
 @pytest.mark.parametrize("n", [3, 5])
 def test_new_titles_build_raw_rust_games(title, n):
+    n = min(n, title_spec(title).max_players)  # (1871: 3-4)
     game = new_game(title, n, seed=7)
     assert isinstance(game, engine_rs.BaseGame)
     assert game.title == title
@@ -144,9 +168,11 @@ def test_new_titles_build_raw_rust_games(title, n):
 def test_new_title_games_step_through_their_generators(title):
     """A new title's game from the factory is driven by its own generator (wire dicts)."""
     game = new_game(title, 4, seed=3)
-    moves_json = {"1867": game.g1867_legal_moves_json, "1846": game.g1846_legal_moves_json}.get(
-        title, getattr(game, "g1822_legal_moves_json")
-    )
+    moves_json = {
+        "1867": game.g1867_legal_moves_json,
+        "1846": game.g1846_legal_moves_json,
+        T1871: game.g1871_legal_moves_json,
+    }.get(title, getattr(game, "g1822_legal_moves_json"))
     for _ in range(25):
         if game.finished:
             break
@@ -174,9 +200,9 @@ def test_layout_metadata():
     meta = layout_metadata("1867")
     assert meta["layout_kind"] == "generator" and meta["layout_version"] == "1867-v1"
     assert meta["layout_fingerprint"] == engine_rs.rl_layout_info("1867")["fingerprint"]
-    for title in ("1822", "1822PNW", "1822MX", "1822CA", "1846"):
+    for title in ("1822", "1822PNW", "1822MX", "1822CA", "1846", T1871):
         meta = layout_metadata(title)
-        assert meta["layout_kind"] == "generator" and meta["layout_version"] == f"{title}-v1"
+        assert meta["layout_kind"] == "generator" and meta["layout_version"] == f"{short_title(title)}-v1"
         assert meta["layout_fingerprint"] == engine_rs.rl_layout_info(title)["fingerprint"]
     with pytest.raises(ValueError):
         layout_metadata("1899")
@@ -197,3 +223,6 @@ def test_game_records_carry_the_title_and_layout():
     assert r22["rl18xx"]["layout"] == layout_metadata("1822") and r22["players"][0]["id"] == 1001
     r46 = make_game_record([], 5, title="1846", seed=4)
     assert r46["rl18xx"]["layout"] == layout_metadata("1846") and [p["id"] for p in r46["players"]] == [1, 2, 3, 4, 5]
+    r71 = make_game_record([], 4, title=T1871, seed=4)
+    assert r71["title"] == T1871 and r71["rl18xx"]["layout"] == layout_metadata(T1871)
+    assert [p["id"] for p in r71["players"]] == [1, 2, 3, 4]

@@ -234,6 +234,9 @@ class GenericPGConfig:
     seed: Optional[int] = None
 
     def __post_init__(self):
+        from rl18xx.agent.alphazero.titles import canonical_title
+
+        self.title = canonical_title(self.title)  # (a short name -- 1871 -- is the engine's title from here on)
         for name in ("player_mix", "max_decisions_by_players", "auction_stall_by_players"):
             value = getattr(self, name)
             if value is not None:

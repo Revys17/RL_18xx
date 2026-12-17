@@ -16,9 +16,10 @@ optionally (off by default) a share of games starts at a *practice* position (``
 mid-game-format file of situations picked for a tactic, e.g. a Stock Round shortly before a loot-and-dump;
 robustness arm A5p).
 A title whose opening auction *is* its first Stock Round (the 1822 family's bid boxes,
-:data:`OPENS_WITH_STOCK_ROUND`), or whose opening is a draft and then its first Stock Round (1846,
-:data:`OPENS_WITH_DRAFT`), starts at the fresh game (``auction``, its setup shuffled by a drawn seed) or where that
-Stock Round ends (``human:<id>``, ``random``): :func:`opening_rounds`.
+:data:`OPENS_WITH_STOCK_ROUND`), whose opening is a draft and then its first Stock Round (1846,
+:data:`OPENS_WITH_DRAFT`), or an auction of its setup's piles and then its first Stock Round (1871,
+:data:`OPENS_WITH_PILE_AUCTION`), starts at the fresh game (``auction``, its setup shuffled by a drawn seed) or where
+that Stock Round ends (``human:<id>``, ``random``): :func:`opening_rounds`.
 Start files hold one title's games, one per line::
 
     {"id": "...", "title": "1867", "num_players": 4, "seed": 1234, "actions": [...]}                (SR1 starts)
@@ -70,6 +71,14 @@ DRAFT_ROUND = "Draft"
 #: (the deck shuffled by the seed), and human / random starts are where that first Stock Round has just ended (OR1's
 #: first position): the humans' draft and SR1, every later decision the policy's.
 OPENS_WITH_DRAFT = frozenset({"1846"})
+#: Titles whose game opens with an auction of the companies dealt into the players' piles and then the first Stock
+#: Round: 1871's opening auction (round type ``Auction``: the auctioneer offers a company of their pile, the others bid
+#: or pass, a lot nobody takes is the receiver's -- the richest player's) deals every company and the Union Bank, and
+#: the first Stock Round, where the corporations are parred, follows. As 1846's draft, the "auction" start is the fresh
+#: game (the piles dealt by the seed), and human / random starts are where that first Stock Round has just ended (OR1's
+#: first position): the humans' auction and SR1, every later decision the policy's. (By its engine name, as every spec:
+#: ``titles.TITLE_ALIASES``.)
+OPENS_WITH_PILE_AUCTION = frozenset({"The Old Prince 1871"})
 
 
 def raw_game(game):
@@ -77,10 +86,24 @@ def raw_game(game):
     return getattr(game, "_game", game)
 
 
+#: Action types whose price travels under another field than ``price``.
+_PRICE_FIELDS = {
+    "payoff_player_debt_partial": "amount",  # the 1822 family's partial debt payoff
+    "choose": "choice",  # 1871's split: the money given to the branch (``Choose.money``, price kind ``amount``)
+}
+
+
 def price_field(wire: dict) -> str:
-    """The field of a generated action dict that holds its price: ``price`` (bids, trains, companies), or
-    ``amount`` for the 1822 family's partial debt payoff (``payoff_player_debt_partial``)."""
-    return "amount" if wire.get("type") == "payoff_player_debt_partial" else "price"
+    """The field of a generated action dict that holds its price: ``price`` (bids, trains, companies), ``amount``
+    for the 1822 family's partial debt payoff (``payoff_player_debt_partial``), ``choice`` for 1871's split money
+    (a ``choose`` -- the only priced one in any layout)."""
+    return _PRICE_FIELDS.get(str(wire.get("type")), "price")
+
+
+def _canonical(title) -> str:
+    from rl18xx.agent.alphazero.titles import canonical_title
+
+    return canonical_title(title)
 
 
 def opens_with_stock_round(title: str) -> bool:
@@ -90,14 +113,16 @@ def opens_with_stock_round(title: str) -> bool:
 
 def opening_rounds(title: str) -> Optional[frozenset]:
     """The round types of a title whose opening ends with its first Stock Round -- ``{"Stock"}`` for the 1822
-    family (:data:`OPENS_WITH_STOCK_ROUND`), ``{"Draft", "Stock"}`` for 1846 (:data:`OPENS_WITH_DRAFT`) --, or None
-    (1830 / 1867: the opening is the auction before the first Stock Round). Such a title's human and random starts
-    are the first position past these rounds (``"start": "sr1_end"``), and its auction start is the fresh game
-    with a drawn seed."""
+    family (:data:`OPENS_WITH_STOCK_ROUND`), ``{"Draft", "Stock"}`` for 1846 (:data:`OPENS_WITH_DRAFT`),
+    ``{"Auction", "Stock"}`` for 1871 (:data:`OPENS_WITH_PILE_AUCTION`) --, or None (1830 / 1867: the opening is the
+    auction before the first Stock Round). Such a title's human and random starts are the first position past these
+    rounds (``"start": "sr1_end"``), and its auction start is the fresh game with a drawn seed."""
     if opens_with_stock_round(title):
         return frozenset({STOCK_ROUND})
     if str(title) in OPENS_WITH_DRAFT:
         return frozenset({DRAFT_ROUND, STOCK_ROUND})
+    if _canonical(title) in OPENS_WITH_PILE_AUCTION:
+        return frozenset({AUCTION_ROUND, STOCK_ROUND})
     return None
 
 
@@ -109,7 +134,8 @@ def opening_ends_after_sr1(title: str) -> bool:
 def opening_done(title: str, raw) -> bool:
     """Whether a game that began at the fresh position has played its opening: 1830 / 1867 are at a Stock
     Round (the auction is over); a title whose opening ends with its first Stock Round (the 1822 family's bid-box
-    Stock Round, 1846's draft and first Stock Round: :func:`opening_rounds`) is past it (another round)."""
+    Stock Round, 1846's draft and first Stock Round, 1871's pile auction and first Stock Round: :func:`opening_rounds`)
+    is past it (another round)."""
     rounds = opening_rounds(title)
     if rounds is not None:
         return raw.round.round_type not in rounds
@@ -221,8 +247,8 @@ class TitlePlay:
 
 class GeneratorTitlePlay(TitlePlay):
     """A title whose rules side has a JSON legal-move generator (1867 ``g1867_legal_moves_json``, the 1822
-    family ``g1822_legal_moves_json``, 1846 ``g1846_legal_moves_json``). Its RL layout (A2) gives :meth:`legal`;
-    random openings use the generator, so they work before the layout exists."""
+    family ``g1822_legal_moves_json``, 1846 ``g1846_legal_moves_json``, 1871 ``g1871_legal_moves_json``). Its RL
+    layout (A2) gives :meth:`legal`; random openings use the generator, so they work before the layout exists."""
 
     def __init__(self, title: str, method: str):
         super().__init__(title)
@@ -243,6 +269,7 @@ _PLAY: Dict[str, Callable[[], TitlePlay]] = {
         for t in ("1822", "1822PNW", "1822MX", "1822CA")
     },
     "1846": lambda: GeneratorTitlePlay("1846", "g1846_legal_moves_json"),
+    "The Old Prince 1871": lambda: GeneratorTitlePlay("The Old Prince 1871", "g1871_legal_moves_json"),
 }
 _PLAY_CACHE: Dict[str, TitlePlay] = {}
 
@@ -255,7 +282,7 @@ def register_title_play(title: str, factory: Callable[[], TitlePlay]) -> None:
 
 
 def title_play(title: str) -> TitlePlay:
-    title = str(title)
+    title = _canonical(title)
     if title not in _PLAY_CACHE:
         if title not in _PLAY:
             raise ValueError(f"no play adapter for title {title!r} (have {sorted(_PLAY)})")
@@ -321,7 +348,8 @@ def random_opening_actions(
     the privates). Ranged prices are uniform multiples of the range's step in ``[lo, max_price_multiple * lo]``
     (clipped to the range; a range from $0 -- a private's opening bid in the 1822 family -- takes
     ``[lo, lo + 20 steps]``). A title that opens with a Stock Round (the 1822 family) plays that Stock Round,
-    its opening auction, to its end; 1846 its draft and its first Stock Round (:func:`opening_done`).
+    its opening auction, to its end; 1846 its draft and its first Stock Round, 1871 its pile auction and its first
+    Stock Round (:func:`opening_done`).
     ``optional_rules``: the game's rules combination (1822's)."""
     rng = rng or random.Random()
     if str(title) == "1830":
@@ -380,7 +408,7 @@ _LOADED: dict = {}
 
 def _check_title(record: dict, title: str, path) -> None:
     found = record.get("title", "1830")  # 1830's legacy files carry no title
-    if str(found) != str(title):
+    if _canonical(found) != _canonical(title):
         raise ValueError(f"{path}: a {found} start file, not {title}")
 
 
@@ -476,7 +504,7 @@ def sample_start(
     if auction_fraction > 0 and rng.random() < auction_fraction:
         if opening_ends_after_sr1(title):
             # the 1822 family's setup shuffles the company stacks by the engine seed (None = 0: every opening
-            # would deal the same bid boxes); 1846's the draft's deck and its removals
+            # would deal the same bid boxes); 1846's the draft's deck and its removals; 1871's the piles
             return GenericStart(AUCTION_START, (), rng.randrange(1 << 31), rules)
         return GenericStart(AUCTION_START, (), None, rules)
     if midgame_path and midgame_fraction > 0 and rng.random() < midgame_fraction:
@@ -904,7 +932,7 @@ def opening_end_cut(
     optional_rules: Sequence[str] = (),
 ) -> Optional[int]:
     """The prefix length after which a title whose opening ends with its first Stock Round (:func:`opening_rounds`:
-    the 1822 family, 1846) has played its opening -- the first position whose round is none of the opening's (OR1,
+    the 1822 family, 1846, 1871) has played its opening -- the first position whose round is none of the opening's (OR1,
     or the 1822 family's Choices round before it) --, or None if the log never gets there. Replays the log on a
     fresh game."""
     rounds = opening_rounds(title) or frozenset({STOCK_ROUND})
@@ -969,7 +997,7 @@ def _load_1830(game: dict) -> Tuple[Optional[ReplayedGame], Optional[str]]:
 
 
 def _load_titled(game: dict) -> Tuple[Optional[ReplayedGame], Optional[str]]:
-    """1867 / the 1822 family / 1846: a raw 18xx.games export replayed as the corpus audits replay it
+    """1867 / the 1822 family / 1846 / 1871: a raw 18xx.games export replayed as the corpus audits replay it
     (``tests/title_replay_harness.replay_game``: Ruby's filtered actions, auto-actions, seats renumbered), under its
     own optional rules (1846's recorded late issues -- Ruby's timing -- replay under the default rules too)."""
     try:
@@ -1000,6 +1028,7 @@ _LOADERS: Dict[str, Callable[[dict], Tuple[Optional[ReplayedGame], Optional[str]
     "1822MX": _load_titled,
     "1822CA": _load_titled,
     "1846": _load_titled,
+    "The Old Prince 1871": _load_titled,
 }
 
 
@@ -1009,8 +1038,9 @@ def register_replay_loader(title: str, loader) -> None:
 
 
 def replay_human_game(title: str, game: dict) -> Tuple[Optional[ReplayedGame], Optional[str]]:
+    title = _canonical(title)
     try:
-        loader = _LOADERS[str(title)]
+        loader = _LOADERS[title]
     except KeyError:
         raise ValueError(f"no human-game replay for {title!r} (have {sorted(_LOADERS)})") from None
     if str(game.get("title", title)) != str(title):
@@ -1024,11 +1054,13 @@ def start_records(
     """The start record and the mid-game record (Stock Rounds ``first_round``..``last_round``) of a replayed
     human game, each prefix checked to replay strictly to a Stock Round; ``(start, midgame, reason)`` with
     None for a part the game has not got. The start is SR1's beginning (1830, 1867: after the auction) or, for
-    a title whose opening ends with its first Stock Round (the 1822 family; 1846, after its draft), SR1's end
+    a title whose opening ends with its first Stock Round (the 1822 family; 1846, after its draft; 1871, after its
+    pile auction), SR1's end
     (:func:`opening_end_cut`; such a record carries ``"start": "sr1_end"``). A title that plays optional rules (``titles.TitleSpec.rules_mix``: 1822) records
     each line's canonical ``optional_rules`` (``[]`` for base rules), and the prefixes replay under them."""
     from rl18xx.agent.alphazero.titles import title_spec
 
+    title = _canonical(title)  # (lines carry the engine name)
     n = replayed.num_players
     spec = title_spec(title)
     rules = spec.canonical_rules(replayed.optional_rules, strict=False) if replayed.optional_rules else ()
@@ -1086,6 +1118,7 @@ __all__ = [
     "ReplayedGame",
     "TitlePlay",
     "OPENS_WITH_DRAFT",
+    "OPENS_WITH_PILE_AUCTION",
     "OPENS_WITH_STOCK_ROUND",
     "PRACTICE_PREFIX",
     "PRIORITIZED_KINDS",

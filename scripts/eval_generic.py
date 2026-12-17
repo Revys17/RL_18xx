@@ -430,7 +430,7 @@ def save_game_logs(out: Path, match_index: int, a: str, b: str, title: str, reco
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--title", default="1830")
+    parser.add_argument("--title", default="1830", help="(1871 = \"The Old Prince 1871\": titles.TITLE_ALIASES)")
     parser.add_argument("--match", nargs=2, action="append", metavar=("A", "B"), required=True)
     parser.add_argument("--games", type=int, default=400)
     parser.add_argument("--num-players", type=int, default=4)
@@ -473,6 +473,7 @@ def main():
     from rl18xx.agent.alphazero.titles import title_spec
 
     spec = title_spec(args.title)
+    args.title = spec.title  # (a short name -- 1871 -- is the engine's title from here on)
     spec.check_players(args.num_players)
     try:
         args.rules_mix = spec.parse_rules_mix(args.rules if args.rules is not None else args.rules_mix)

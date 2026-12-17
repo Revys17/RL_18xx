@@ -21,7 +21,8 @@ At the matched row, ``rl_decode_index`` must give the row back at the record's p
 leave the state the recorded action leaves (``g1871_snapshot`` with interchangeable objects by kind: certificates as
 (percent, holder, president, buyable), trains by name, tiles by name). Counted apart: "policy" (legal, one index,
 outside the title's cross-player policy). ``--census`` prints where the priced rows' recorded prices fall in their
-ranges (the price kinds' cells).
+ranges (the price kinds' cells). The matching (``index_matches``) lives in the 1871 importer,
+``rl18xx.agent.alphazero.generic_import_1871``, which labels the generic supervised data with it.
 
     uv run python scripts/g1871_completeness.py --games-dir human_games/scrape_2026_10/The_Old_Prince_1871 \\
         [--limit N] [--jobs 4] [--no-apply-check] [--json out.json] [--census]
@@ -39,115 +40,19 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from rl18xx.agent.alphazero import generic_import_1871 as gi71  # noqa: E402
 from tests.title_replay_harness import ReplayError, replay_game  # noqa: E402
 
-TYPE_ONLY = ("pass", "bankrupt", "run_routes", "purchase_train")
-PRICE_KEY = {"bid": "price", "buy_train": "price", "buy_company": "price", "choose": "choice"}
+# The matching lives in the 1871 importer (``rl18xx.agent.alphazero.generic_import_1871``), which labels the generic
+# supervised data with it (module docs there).
+TYPE_ONLY = gi71.TYPE_ONLY
+PRICE_KEY = gi71.PRICE_KEY
+index_matches = gi71.index_matches
+_tile_name = gi71.tile_name
 
 
 class Stop(Exception):
     pass
-
-
-def _tile_name(name) -> str:
-    base, _, n = str(name).rpartition("-")
-    return base if base and n.isdigit() else str(name)
-
-
-def _share_id(snap: dict, sid: str) -> str:
-    """A record's share id with Ruby's ``mainline_`` / ``shortline_`` aliases resolved."""
-    for alias in ("mainline", "shortline"):
-        if sid.startswith(alias + "_"):
-            return snap[alias] + sid[len(alias) :]
-    return sid
-
-
-def _cert(snap: dict, sid: str):
-    """(corporation, holder, president) of a certificate id, None if unknown."""
-    sid = _share_id(snap, sid)
-    corp = sid.rpartition("_")[0]
-    for s in (snap["corps"].get(corp) or {}).get("shares") or []:
-        if s[0] == sid:
-            return corp, s[2], s[3]
-    return None
-
-
-def _in_range(row: dict, price) -> bool:
-    try:
-        p = int(price)
-    except (TypeError, ValueError):
-        return False
-    lo, hi, step = row["range"]
-    return lo <= p <= hi and (p - lo) % max(step, 1) == 0
-
-
-def _train_key(g, tid):
-    return g.rl_g1871_train_key(str(tid)) if tid is not None else None
-
-
-def index_matches(g, snap: dict, row: dict, a: dict) -> bool:
-    """Whether the recorded action ``a`` is the indexed move ``row`` (see the module docs)."""
-    w = row["wire"]
-    t = a["type"]
-    if w["type"] != t or str(w["entity"]) != str(a["entity"]):
-        return False
-    if a.get("entity_type") and w.get("entity_type") and a["entity_type"] != w["entity_type"]:
-        # (the Union Bank's own sale: the record's entity -1 is a "player", as the wire's)
-        return False
-    if a.get("purchase_for") != w.get("purchase_for"):
-        return False
-    if t in TYPE_ONLY:
-        return True
-    if t == "offer":
-        return w.get("company") == a.get("company")
-    if t == "bid":
-        return w.get("company") == a.get("company") and _in_range(row, a.get("price"))
-    if t == "par":
-        if w.get("corporation") != a.get("corporation"):
-            return False
-        ws, rs = str(w.get("share_price")), str(a.get("share_price"))
-        return ws == rs or ws.partition(",")[0] == rs.partition(",")[0] and "," not in rs
-    if t in ("buy_shares", "sell_shares"):
-        if not w.get("shares") or not a.get("shares"):
-            return False
-        if w.get("percent") != a.get("percent"):
-            return False
-        return _cert(snap, w["shares"][0])[:2] == (_cert(snap, a["shares"][0]) or (None, None))[:2]
-    if t == "split":
-        corp = a.get("corporation")
-        corp = snap.get(corp, corp) if corp in ("mainline", "shortline") else corp
-        return w.get("corporation") == corp
-    if t == "choose":
-        if row["range"]:
-            return _in_range(row, a.get("choice"))
-        wc, ac = str(w.get("choice")), str(a.get("choice"))
-        if wc == ac:
-            return True
-        # a split's train: by its key
-        wk, ak = _train_key(g, wc), _train_key(g, ac)
-        return wk is not None and wk == ak
-    if t == "lay_tile":
-        return (
-            w.get("hex") == a.get("hex")
-            and w.get("rotation") == a.get("rotation")
-            and _tile_name(w.get("tile")) == _tile_name(a.get("tile"))
-        )
-    if t == "place_token":
-        return w.get("city") == a.get("city")
-    if t == "dividend":
-        return w.get("kind") == a.get("kind")
-    if t in ("buy_train", "discard_train"):
-        wk, ak = _train_key(g, w.get("train")), _train_key(g, a.get("train"))
-        if wk is None or wk != ak:
-            return False
-        if t == "discard_train":
-            return True
-        if row["range"]:
-            return _in_range(row, a.get("price"))
-        return w.get("price") == a.get("price")
-    if t == "buy_company":
-        return w.get("company") == a.get("company") and _in_range(row, a.get("price"))
-    return False
 
 
 def _norm(g) -> str:

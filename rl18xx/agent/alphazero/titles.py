@@ -7,18 +7,26 @@ its eval defaults. :func:`new_game` builds an empty game of any registered title
 * **1830** delegates to :func:`start_positions.new_game` -- the Rust engine wrapped in a
   ``RustGameAdapter``, players "Player 1".."Player N" (ids 1..N), the rule against train shuffling
   on -- so 1830 games are built exactly as before;
-* **1867, the 1822 family** (1822, 1822PNW, 1822MX, 1822CA) **and 1846** get the raw ``engine_rs.BaseGame``
+* **1867, the 1822 family** (1822, 1822PNW, 1822MX, 1822CA), **1846 and 1871** get the raw ``engine_rs.BaseGame``
   (``BaseGame.new_titled``): new titles bypass the adapter, whose proxies are 1830's (design §5.3).
   Their legal moves come from the title's own generator (``g1867_legal_moves_json`` /
-  ``g1822_legal_moves_json`` / ``g1846_legal_moves_json``), and have indices in the title's RL layout
-  (``1867-v1``; ``1822-v1``, ``1822PNW-v1``, ``1822MX-v1``, ``1822CA-v1``; ``1846-v1``; layout kind "generator":
+  ``g1822_legal_moves_json`` / ``g1846_legal_moves_json`` / ``g1871_legal_moves_json``), and have indices in the
+  title's RL layout (``1867-v1``; ``1822-v1``, ``1822PNW-v1``, ``1822MX-v1``, ``1822CA-v1``; ``1846-v1``;
+  ``1871-v1``; layout kind "generator":
   ``rl_legal_moves_json``, ``rl_legal_indices``, ``rl_decode_index``, ``rl_apply_index``, ``rl_price_range``;
   ``docs/rl_descriptors.md``). The 1830 index path (``factored_legal_indices``,
   ``apply_action_index``, the Rust MCTS) refuses them (:meth:`TitleSpec.layout_ready`,
   :func:`layout_metadata`).
 
 Player counts follow the user's decisions (``docs/rl_bridge_design.md``, 2026-10-16 / 2026-11-13):
-3-6 for every new title, 2-6 for 1830 (its 2-player game is trained since 2026-11-07); 1846 3-5 (Ruby's range).
+3-6 for every new title, 2-6 for 1830 (its 2-player game is trained since 2026-11-07); 1846 3-5 and 1871 3-4 (Ruby's
+ranges).
+
+**Title names**: a title is named by its engine name everywhere -- specs, records, start-file lines, checkpoints, the
+encoder's vocabulary. 1871's engine name is "The Old Prince 1871" (Ruby's ``title``, which the 18xx.games exports
+carry); its short name ``1871`` names its files and recipe (``title_1871.sh``, ``generic_1871_finished_v1``,
+``{start,midgame}_positions_1871_{n}p.jsonl``) and is accepted wherever a title is looked up or given on a command
+line. :data:`TITLE_ALIASES` is that one mapping (:func:`canonical_title`, :func:`short_title`).
 
 **Optional rules** (``docs/rl_model.md`` "1822+: the optional rules"): :attr:`TitleSpec.optional_rules` are the
 rules the pipeline imports human games with -- 1830's two engine rules, 1822's four (1822+, its No Removals /
@@ -35,7 +43,9 @@ token encoder flags them (encoder v3, ``docs/rl_encoder.md``).
 its own, never played by self-play. 1846's ``issue_until_dividends``: the human games were played on 18xx.games under
 Ruby's issue / redeem timing (until Dividend), while the engine's default -- what self-play plays -- is the printed
 rule 6.2 (step A only); the rule puts the humans' late issues on offer where they were played, and the token encoder
-flags it (encoder v4). 1846 trains base rules only: its ``first_ed`` / ``second_ed_co`` games are left out.
+flags it (encoder v4). 1846 trains base rules only: its ``first_ed`` / ``second_ed_co`` games are left out. 1871 plays
+the code's rules (the engine's ``pdf_*`` options at their defaults, the user 2026-12-01): no optional rules, no import
+rule.
 
 The generic pipeline (package C, ``docs/rl_bridge_work_packages.md``) reads it: player ranges and start-file
 templates in ``generic_pg`` / ``generic_play`` / ``scripts/eval_generic.py`` /
@@ -94,6 +104,24 @@ _1822_RULES_MIX = (
     ("plus+ss", 9),
 )
 
+#: Short names of titles whose engine name is not a short word (``short name -> engine name``): the one place the
+#: pipeline maps them. File names and recipes use the short name; specs, records, start lines and checkpoints the
+#: engine name (:func:`canonical_title`, :func:`short_title`).
+TITLE_ALIASES = {"1871": "The Old Prince 1871"}
+_SHORT_NAMES = {engine: short for short, engine in TITLE_ALIASES.items()}
+
+
+def canonical_title(title) -> str:
+    """A title's engine name: a short name (:data:`TITLE_ALIASES`: ``1871``) resolved, any other name as given."""
+    return TITLE_ALIASES.get(str(title), str(title))
+
+
+def short_title(title) -> str:
+    """A title's file-name stem: its short name (``1871``) when it has one, else its name (``1846``)."""
+    title = canonical_title(title)
+    return _SHORT_NAMES.get(title, title)
+
+
 # New titles train at 3-6 players (the user's decision), within each title's own Ruby range: the
 # engine accepts 1867 at 2-6 and 1822 / 1822CA at 2-7 (the pipeline trains 3-6), but 1822PNW
 # (Ruby 3-5) and 1822MX (Ruby 2-5) have no 6-player game, so theirs is 3-5.
@@ -106,7 +134,7 @@ class TitleSpec:
     """What the RL pipeline needs to know about one title."""
 
     title: str
-    #: The title family (shared rules lineage): "1830", "1867", "1822", "1846". Family pooling (design §4.2)
+    #: The title family (shared rules lineage): "1830", "1867", "1822", "1846", "1871". Family pooling (design §4.2)
     #: groups titles by it.
     family: str
     min_players: int
@@ -138,9 +166,9 @@ class TitleSpec:
     #: correctness"; 1830 keeps its unfinished games, as SL checkpoint 10's data did).
     supervised_finished_only: bool = False
     #: Start files per player count (``{n}``): post-opening human positions (1830 / 1867: the first Stock
-    #: Round after the auction; the 1822 family, which opens with its bid-box Stock Round, and 1846, which opens
-    #: with its draft and then its first Stock Round: the end of that Stock Round, ``generic_play.opening_end_cut``),
-    #: mid-game cuts (Stock Rounds 2-6).
+    #: Round after the auction; the 1822 family, which opens with its bid-box Stock Round, 1846, which opens
+    #: with its draft and then its first Stock Round, and 1871, which opens with its pile auction and then its first
+    #: Stock Round: the end of that Stock Round, ``generic_play.opening_end_cut``), mid-game cuts (Stock Rounds 2-6).
     start_positions_template: Optional[str] = None
     midgame_positions_template: Optional[str] = None
     #: Eval defaults: the player count head-to-heads run at, and side A's seat counts at that table
@@ -348,6 +376,17 @@ TITLE_SPECS = {
             midgame_positions_template="human_games/midgame_positions_1846_{n}p.jsonl",
             supervised_finished_only=True,
         ),
+        TitleSpec(
+            title="The Old Prince 1871",  # its short name "1871" (TITLE_ALIASES) names its files
+            family="1871",
+            min_players=NEW_TITLE_PLAYERS[0],
+            max_players=4,  # Ruby's range is 3-4
+            # the code's rules (the pdf_* options at their defaults: the user, 2026-12-01); no import rule
+            human_games_dirs=(_scrape("The_Old_Prince_1871"),),
+            start_positions_template="human_games/start_positions_1871_{n}p.jsonl",
+            midgame_positions_template="human_games/midgame_positions_1871_{n}p.jsonl",
+            supervised_finished_only=True,
+        ),
     )
 }
 
@@ -375,8 +414,8 @@ def layout_metadata(title: str) -> Optional[dict]:
     ``{"title", "layout_kind", "layout_version", "layout_fingerprint"}`` (None for a title without a
     layout). Design step S1: written into records so a reader can tell which index space they use, not
     yet enforced by any reader."""
-    title_spec(title)  # ValueError for an unknown title
-    meta = _layout_metadata(str(title))
+    title = title_spec(title).title  # ValueError for an unknown title; a short name resolved
+    meta = _layout_metadata(title)
     return dict(meta) if meta is not None else None
 
 
@@ -402,9 +441,10 @@ def draw_rules(mix: dict, rng, title: str) -> Tuple[str, ...]:
 
 
 def title_spec(title: str) -> TitleSpec:
-    """The spec of ``title``; ValueError for a title the pipeline does not know."""
+    """The spec of ``title`` (its engine name or short name, :func:`canonical_title`); ValueError for a title the
+    pipeline does not know."""
     try:
-        return TITLE_SPECS[str(title)]
+        return TITLE_SPECS[canonical_title(title)]
     except KeyError:
         raise ValueError(f"unknown title {title!r}; known: {', '.join(TITLE_SPECS)}") from None
 

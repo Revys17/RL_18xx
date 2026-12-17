@@ -16,12 +16,16 @@ games under any combination of its ``optional_rules`` are kept, each line with i
     midgame_positions_<title>_<N>p<suffix>.jsonl  {"id", "title", "num_players", ["seed",] ["optional_rules",]
                                                    "actions", "cuts"}
 
+(``<title>`` in a file name is the title's short name, ``titles.short_title``: ``1871`` for "The Old Prince 1871",
+whose lines carry the engine name.)
+
 Sources: 1830 reads cleaned exports (``main.py clean``; replayed as the generic importer replays them,
 ``--raw-dir`` consulted for optional rules as the legacy builders do); 1867 and the 1822 family read raw
 18xx.games exports (replayed as the corpus audits do, ``tests/title_replay_harness``: run from the repository
-root). A title whose opening auction is its first Stock Round (the 1822 family's bid boxes) gets the position
-where that Stock Round ends instead (OR1, or the Choices round before it; ``generic_play.opening_end_cut``;
-lines carry ``"start": "sr1_end"``): what an SR1 start is to 1830's and 1867's auctions.
+root). A title whose opening auction is its first Stock Round (the 1822 family's bid boxes), or whose opening is a
+draft (1846) or a pile auction (1871) and then its first Stock Round, gets the position where that Stock Round ends
+instead (OR1, or the Choices round before it; ``generic_play.opening_end_cut``; lines carry ``"start": "sr1_end"``):
+what an SR1 start is to 1830's and 1867's auctions.
 
 Random openings are not built here: generators play them at run time (``generic_play.random_opening_actions``).
 Random starts and auction starts need no file.
@@ -143,7 +147,7 @@ def _write(path: Path, records: list) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--title", default="1830")
+    parser.add_argument("--title", default="1830", help="(1871 = \"The Old Prince 1871\": titles.TITLE_ALIASES)")
     parser.add_argument("--source", action="append", default=None, help="Game JSON directories or files")
     parser.add_argument(
         "--raw-dir", action="append", default=None,
@@ -168,9 +172,10 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
-    from rl18xx.agent.alphazero.titles import title_spec
+    from rl18xx.agent.alphazero.titles import short_title, title_spec
 
     spec = title_spec(args.title)
+    args.title = spec.title  # the engine's name (a short name -- 1871 -- resolved); file names take the short name
     if not args.num_players:
         args.num_players = list(spec.player_counts)
     if args.source is None:
@@ -211,8 +216,8 @@ def main():
         print(f"  excluded {reason}: {count}")
     print(f"  mid-game starts by Stock Round: {dict(sorted(rounds.items()))}")
     for n in sorted(args.num_players):
-        s_path = out_dir / f"start_positions_{args.title}_{n}p{args.suffix}.jsonl"
-        m_path = out_dir / f"midgame_positions_{args.title}_{n}p{args.suffix}.jsonl"
+        s_path = out_dir / f"start_positions_{short_title(args.title)}_{n}p{args.suffix}.jsonl"
+        m_path = out_dir / f"midgame_positions_{short_title(args.title)}_{n}p{args.suffix}.jsonl"
         if args.only != "midgame":
             _write(s_path, sorted(starts[n], key=key))
         if args.only != "start":

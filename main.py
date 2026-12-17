@@ -1267,7 +1267,10 @@ def build_parser():
         help="Cleaned game JSON directories or files (default: human_games/1830_clean_all, lmdb_v6k's source)",
     )
     p.add_argument("--output", type=str, required=True, help="New dataset directory")
-    p.add_argument("--title", type=str, default="1830", help="Title of the games (needs an importer; default 1830)")
+    p.add_argument(
+        "--title", type=str, default="1830",
+        help="Title of the games (needs an importer; default 1830; 1871 = \"The Old Prince 1871\")",
+    )
     p.add_argument("--workers", type=int, default=4, help="Conversion processes (default 4)")
     p.add_argument("--limit", type=int, default=None, help="Convert only the first N games by id")
     p.add_argument(
@@ -1279,8 +1282,8 @@ def build_parser():
     finished.add_argument(
         "--finished-only", dest="finished_only", action="store_const", const=True, default=None,
         help="Drop every game whose record does not reach the game's end in our engine (replay rejections, records "
-        "that end early); default: the title's TitleSpec.supervised_finished_only (1867, the 1822 family and 1846 "
-        "on, 1830 off)",
+        "that end early); default: the title's TitleSpec.supervised_finished_only (1867, the 1822 family, 1846 and "
+        "1871 on, 1830 off)",
     )
     finished.add_argument(
         "--keep-unfinished", dest="finished_only", action="store_const", const=False,
@@ -1391,7 +1394,10 @@ def build_parser():
     )
     p.add_argument("--policy", type=str, default=None, help="Starting generic checkpoint (e.g. pretrain-generic's final.pth)")
     p.add_argument("--value", type=str, default=None, help="Critic's starting generic checkpoint (default: --policy)")
-    p.add_argument("--title", type=str, default="1830", help="Title (needs an RL layout; default 1830)")
+    p.add_argument(
+        "--title", type=str, default="1830",
+        help="Title (needs an RL layout; default 1830; 1871 = \"The Old Prince 1871\", titles.TITLE_ALIASES)",
+    )
     p.add_argument("--out-dir", type=str, default="model_checkpoints_generic_pg")
     p.add_argument("--run-name", type=str, default=None)
     p.add_argument("--resume", type=str, default=None, help="Run directory to continue from its last snapshot")
