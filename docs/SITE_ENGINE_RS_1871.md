@@ -427,6 +427,15 @@ The pins never moved: the branch changes no file they read (§2), and `src/neutr
   run (`routes.routerOnly`); phones per `docs/MOBILE.md`.
 - **Training session**: E1 (the merge's `rules_titles` doc comment, 4f3dbdb), E2 (site tooling, ad1924e); no rules
   change, no engine edit; the pins unchanged.
+- **1871 as an RL title (2026-12-17, branch `claude/rl-1871`)**: natively 1871 is in the RL registry
+  (`title::all_titles()`: layout `1871-v1`, encoder v5), while the site's wasm build (`site-titles`) keeps it a rules
+  title (the `site-titles` lists are unchanged). **`src/site` and `src/g1871` stay off the RL registry**: nothing there
+  branches on `all_titles()` / `rules_titles()` membership, `crate::rl` or a layout (only `title::resolve`, which
+  searches both lists), so the site plays 1871 alike in every build. The one shared table built over `all_titles()`,
+  `crate::abilities`' ability maps, has nothing for 1871 in either build because 1871's `CompanyDef::abilities` stay
+  empty (its abilities are `COMPANY_ABILITIES`, read by `crate::g1871`); cargo
+  `rl::g1871::tests::shared_company_abilities_stay_empty_for_1871` pins that. The RL side's one new hook in the title,
+  `GameTitle::rl_companies` (P1-P7 for the RL vocabularies), is read by `crate::rl` alone.
 
 ## 12. Package B (the server, rl18xx-next `next/rust-1871`; 2026-12-01)
 
