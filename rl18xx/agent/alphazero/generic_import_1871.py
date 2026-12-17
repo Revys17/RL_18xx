@@ -1,5 +1,6 @@
-"""1871's human-game importer for the title-generic supervised data (``docs/rl_model.md`` "1871: data, starts, caps and
-the CPU dry run"; the layout ``1871-v1``: ``docs/rl_descriptors.md`` §11; the encoder version 5: ``docs/rl_encoder.md``).
+"""1871's human-game importer for the title-generic supervised data (``docs/rl_model.md`` "1871: data, starts, caps
+and the CPU dry run"; the layout ``1871-v1``: ``docs/rl_descriptors.md`` §11; the encoder version 5:
+``docs/rl_encoder.md``).
 
 1871 is "The Old Prince 1871" to the engine and in every record (``titles.TITLE_ALIASES``: its short name ``1871``
 names its files); :data:`TITLE` is the engine name.

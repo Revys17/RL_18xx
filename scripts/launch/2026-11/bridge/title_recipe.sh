@@ -1,7 +1,8 @@
 #!/bin/bash
-# Shared steps of the new titles' GPU recipes (1867, 1822 = 1822+ rules mix, 1822PNW, 1822MX, 1822CA): sourced by
-# title_<title>.sh, which sets the per-title variables below and calls `title_main "$@"`. The plan, the per-title
-# settings and the GPU estimates are in docs/rl_model.md "GPU run queue".
+# Shared steps of the new titles' GPU recipes (1867, 1822 = 1822+ rules mix, 1822PNW, 1822MX, 1822CA, 1846, 1871):
+# sourced by title_<title>.sh, which sets the per-title variables below and calls `title_main "$@"`. TITLE names the
+# files and is passed to --title (1871: the short name of "The Old Prince 1871", titles.TITLE_ALIASES). The plan, the
+# per-title settings and the GPU estimates are in docs/rl_model.md "GPU run queue".
 #
 # Steps (any subset, in this order; none = pretrain critic pg):
 #   pretrain  supervised two-stage pretraining (default-size model) on the title's human dataset, as the 1830 GPU check

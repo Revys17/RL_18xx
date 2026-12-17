@@ -6,7 +6,7 @@ positions of each registered title, so the 1822 family (1822CA: 279 hexes, 138 e
 Modes:
 
 * ``value``: the value path alone (``value_only=True``): map encoder, entities, fusion, trunk, value heads;
-* ``real``: the full forward with the position's real legal actions (1830, 1867, 1846);
+* ``real``: the full forward with the position's real legal actions (1830, 1867, 1846, 1871);
 * ``lays``: the full forward with a stub legal list of ``--lays`` tile lays per position -- every legal
   rotation-free (hex, tile, rotation) triple of random hexes, as a lay-heavy position's list would hold --
   plus a pass (no RL layout is needed: the rows are well-formed descriptors, not legal moves). It measures
@@ -39,6 +39,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 def _rss_bytes() -> int:
     with open("/proc/self/statm") as f:
         return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+
+
+#: 1871's engine name (``--titles 1871`` names it: titles.TITLE_ALIASES).
+T1871 = "The Old Prince 1871"
 
 
 def walk_positions(title: str, players: int, count: int, seed: int) -> list:
@@ -80,6 +84,11 @@ def walk_positions(title: str, players: int, count: int, seed: int) -> list:
 
                 moves = json.loads(g.g1846_legal_moves_json(None))
                 pick = lambda ms, r: pick46(ms, r, "busy")  # noqa: E731
+            elif title == T1871:
+                from scripts.g1871_fuzz import pick as pick71
+
+                moves = json.loads(g.g1871_legal_moves_json(None))
+                pick = lambda ms, r: pick71(ms, r, "long")  # noqa: E731 (whole games: trains and payouts favoured)
             else:
                 from scripts.g1822_fuzz import pick
 
@@ -130,9 +139,12 @@ def child(args) -> dict:
 
     from rl18xx.agent.alphazero import model_generic as mg
 
+    from rl18xx.agent.alphazero.titles import canonical_title
+
     torch.set_num_threads(args.threads)
     torch.manual_seed(0)
     title, mode = args.child
+    title = canonical_title(title)  # (1871: the engine's "The Old Prince 1871")
     players = args.players or (5 if title == "1822CA" else 4)
     games = walk_positions(title, players, args.batch, seed=args.seed)
     arrays = mg.build_inputs(games, dedupe_maps=args.dedupe)
@@ -240,7 +252,7 @@ def main() -> None:
         return
     for title in args.titles:
         for mode in args.modes:
-            if mode == "real" and title not in ("1830", "1867", "1846"):
+            if mode == "real" and title not in ("1830", "1867", "1846", "1871", T1871):
                 continue
             cmd = [sys.executable, __file__, "--child", title, mode] + [
                 a for k, v in vars(args).items() if k not in ("child", "titles", "modes", "out", "dedupe", "checkpoint")

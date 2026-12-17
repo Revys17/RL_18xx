@@ -4,12 +4,12 @@ Stock Round: human starts are where that Stock Round ends, mid-game cuts at late
 as the mover in the value targets, and 1871 games played by the PG worker.
 
 Importer, on the vendored fixtures (``tests/fixtures/1871``, ``1871_games``; the code's rules): every kept label is the
-one index the human action matches among the rules' moves (step 1's index completeness, ``scripts/g1871_completeness.py``,
-counts equal game by game), the legal list is the title policy's, matching on the policy's list equals matching on the
-rules' list, decode gives the human move back, price targets lie in their ranges (the auction's bids, the split's money,
-the Hunslet, another corporation's train), auto-actions are not decisions, outcomes are in seating order (seats 1..N),
-the Union Bank's moves are its owner's, out-of-scope games (player counts, the printed-rules options, status, title) and
-unfinished ones are dropped and counted.
+one index the human action matches among the rules' moves (step 1's index completeness,
+``scripts/g1871_completeness.py``, counts equal game by game), the legal list is the title policy's, matching on the
+policy's list equals matching on the rules' list, decode gives the human move back, price targets lie in their ranges
+(the auction's bids, the split's money, the Hunslet, another corporation's train), auto-actions are not decisions,
+outcomes are in seating order (seats 1..N), the Union Bank's moves are its owner's, out-of-scope games (player counts,
+the printed-rules options, status, title) and unfinished ones are dropped and counted.
 """
 
 from __future__ import annotations
