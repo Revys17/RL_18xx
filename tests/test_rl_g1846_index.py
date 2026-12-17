@@ -3,8 +3,8 @@ indices over 1846's legal-move generator, decode / apply by index (against ``pro
 price ranges, the logged action dicts, and the 1830 index path refusing the title. The exhaustive checks are the
 in-crate fuzz (``rl::g1846::tests``) and ``scripts/g1846_completeness.py --index`` on the corpus.
 
-1846 has no pipeline ``TitleSpec`` yet (start files and recipes are later steps; the token encoder covers it since
-its version 4): games are built with ``BaseGame.new_titled``.
+Games are built with ``BaseGame.new_titled`` here; the pipeline's ``TitleSpec`` (3-5 players, base rules, the import
+rule ``issue_until_dividends``), importer, starts and PG games are ``tests/agent/alphazero/test_generic_1846.py``.
 """
 
 import json
@@ -86,6 +86,22 @@ def test_layout():
     info = engine_rs.rl_spec_info("1846")
     trains = [n.split(":", 1)[1] for n in info["entity_names"] if n.startswith("train:")]
     assert trains == list(d.vocab["train"])
+
+
+def test_the_pipeline_builds_1846_on_the_generator_path():
+    """``titles.new_game`` gives the raw engine game (seats 1..N) on the generator path; the title's policy is
+    RESTRICTED (a subset of the rules' set), and the human games' import rule is an engine option self-play never
+    plays."""
+    from rl18xx.agent.alphazero.titles import new_game, title_spec
+
+    game = new_game("1846", 5, seed=2)
+    assert isinstance(game, engine_rs.BaseGame) and [p.id for p in game.players] == [1, 2, 3, 4, 5]
+    assert game.round.round_type == "Draft" and game.rl_mover() in (1, 2, 3, 4, 5)
+    assert set(game.rl_legal_indices()) <= set(game.rl_legal_indices("rules"))
+    assert "issue_until_dividends" in title_spec("1846").import_rules
+    assert "issue_until_dividends" in engine_rs.BaseGame.new_titled(
+        "1846", {1: "a", 2: "b", 3: "c"}, ["issue_until_dividends"], 1
+    ).optional_rules
 
 
 def test_the_1830_path_refuses_1846():
