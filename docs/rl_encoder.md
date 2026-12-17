@@ -646,9 +646,10 @@ until extended and trained.
   give bit-identical outputs (policy log-probs, price cells, win logits, scores) and inputs to version 4 on 160
   positions each of their titles' scrape games (2,594 / 2,450 / 4,175 / 3,095 legal rows).
 * 1871: every position of step 1's index fuzz walks (`rl::g1871::tests::walks(1, true)`: 3 and 4 players x both
-  policies, the code's rules and every printed-rules option, 8 games to their ends: 5,641 positions) through the shared
-  invariants and `g1871_check` (mover, scores, prices, the Union Bank's cash / holdings / presidencies, the absent
-  companies, the piles, the lot, the split) and on clones (cargo `g1871_fuzz_walks_encode`); two lockstep walks per
+  policies, the code's rules and every printed-rules option, 8 games to their ends: 5,641 positions; 4,766 on upstream
+  389f41a's rules, `claude/rl-1871-v2`, whose test floor is 4,000) through the shared invariants and `g1871_check`
+  (mover, scores, prices, the Union Bank's cash / holdings / presidencies, the absent companies, the piles, the lot,
+  the split) and on clones (cargo `g1871_fuzz_walks_encode`); two lockstep walks per
   player count, one encoded at every position, offer the same moves throughout (`g1871_encoding_leaves_the_game_alone`);
   `g1871_spec`; 300 scrape games replayed (297 whole, 3 refused records): 167,524 positions encoded without a panic,
   finite and clipped, seat 0 = `rl_mover()` everywhere, a fresh model's `check_inputs` and forward on 227 of their

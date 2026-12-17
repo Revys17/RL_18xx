@@ -1820,7 +1820,9 @@ fn g1871_fuzz_walks_encode() {
         counts[2],
         counts[3]
     );
-    assert!(positions > 5_000, "{positions}");
+    // 5,641 positions on upstream 0721e11's rules, 4,766 on 389f41a's (db22126: auto-floating from the market and the
+    // Union Bank's emergency money end these walks sooner); a floor against walks that stop early, not a pin.
+    assert!(positions > 4_000, "{positions}");
     assert!(counts.iter().all(|&c| c > 0), "{counts:?}");
     for k in ["Auction", "BuySellParShares", "SplitCorporation", "Track", "BuyTrain"] {
         assert!(kinds.contains(k), "never reached {k}: {kinds:?}");
