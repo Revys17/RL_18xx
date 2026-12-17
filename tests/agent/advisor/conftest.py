@@ -60,23 +60,39 @@ GENERIC_SMALL = dict(
 )  # fmt: skip
 
 
+def stable_init(model, seed: int) -> None:
+    """Every parameter drawn from a generator seeded by its name (weights N(0, 1 / fan_in), zero vectors N(0, 0.1),
+    other vectors N(0, 0.02); a constant vector -- a LayerNorm's ones -- kept), not from the global stream: the untrained
+    fixture then does not move when an engine vocabulary grows (a title, round or step kind, label appends rows to its
+    embeddings, row-major, so their first rows and every other weight stay as they were). Under torch's default init
+    every parameter created after a grown embedding changed (encoder v4's 1846 changed what this fixture plays)."""
+    import math
+    import zlib
+
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            g = torch.Generator().manual_seed(seed * 1_000_003 + zlib.crc32(name.encode()))
+            if p.dim() >= 2:
+                p.copy_(torch.randn(p.shape, generator=g) / math.sqrt(p.shape[1:].numel()))
+            elif not p.abs().sum():
+                p.copy_(torch.randn(p.shape, generator=g) * 0.1)
+            elif p.numel() == 1 or not (p == p.flatten()[0]).all():
+                p.copy_(torch.randn(p.shape, generator=g) * 0.02)
+
+
 @pytest.fixture(scope="session")
 def generic_checkpoints(tmp_path_factory) -> dict:
     """Untrained tiny generic checkpoints laid out as a generic policy-gradient run (``<run>/learner/1.pth``,
     ``<run>/critic/1.pth``, ``config.json`` with ``learner_temperature`` 0.5): ``{"learner", "critic"}`` paths.
-    Zero-initialized output layers get random weights, so the heads aren't uniform."""
+    Weights from :func:`stable_init` (the zero-initialized output layers random too, so the heads aren't uniform)."""
     from rl18xx.agent.alphazero import model_generic as mg
 
     run = tmp_path_factory.mktemp("generic_run")
     (run / "config.json").write_text(json.dumps({"learner_temperature": 0.5, "reward": "placement"}))
     paths = {}
     for seed, name in ((1, "learner"), (2, "critic")):
-        torch.manual_seed(seed)
         model = mg.GenericPolicyValueModel(mg.GenericModelConfig(**GENERIC_SMALL)).eval()
-        with torch.no_grad():
-            for p in model.parameters():
-                if p.abs().sum() == 0:
-                    p.normal_(0, 0.1)
+        stable_init(model, seed)
         path = run / name / "1.pth"
         mg.save_checkpoint(model, path, titles=["1830"])
         paths[name] = path
