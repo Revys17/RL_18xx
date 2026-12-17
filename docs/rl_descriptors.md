@@ -962,7 +962,9 @@ Open questions for the next steps:
 ## 11. 1871's layout (`1871-v1`)
 
 *Step 1 of making "The Old Prince 1871" an RL title (2026-12-17, branch `claude/rl-1871`; step 2, the token encoder,
-is `docs/rl_encoder.md` "Version 5"; the pipeline's `TitleSpec`, importer, start files and recipe are a later step).*
+is `docs/rl_encoder.md` "Version 5"; step 3 -- the pipeline's `TitleSpec`, the importer, the dataset, start files, the
+recipe and its CPU dry run -- is `docs/rl_model.md` "1871: data, starts, caps and the CPU dry run"; bots and search are
+later steps).*
 1871 moved from the rules titles (`title::rules_titles`, which keeps 1817 alone in native builds) into the RL registry
 (`title::all_titles`) with `rl_layout_kind` `Generator`; the site's trimmed wasm package (`site-titles`) keeps it a
 rules title, so the site plays it exactly as before. **Rules: the code's** (the user, 2026-12-01: the 18xx.games

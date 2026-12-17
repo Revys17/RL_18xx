@@ -2361,6 +2361,315 @@ h).
   show (the family report has IssueShares / RedeemShares; 28,712 / 13,143 human positions).
 * **Thin counts**: 3 players has 430 games (142k positions) -- more than any 1822-family count.
 
+## 1871: data, starts, caps and the CPU dry run (2026-12-17)
+
+Step 3 of making "The Old Prince 1871" an RL title (branch `claude/rl-1871`; step 1, the layout `1871-v1`:
+`docs/rl_descriptors.md` §11; step 2, the token encoder version 5: `docs/rl_encoder.md` "Version 5"). The decisions:
+**the code's rules** -- the 18xx.games reading, the engine's `pdf_*` options at their defaults (the user, 2026-12-01) --,
+no variant and no import rule; **3-4 players** (Ruby's range); finished games only (manually ended games and the 6
+records both engines refuse are dropped); the PG mix by the finished human games' shares (with `title_recipe.sh`'s 10%
+floor); the cross-player policy `RESTRICTED` as every title (a decision only the rules' set allows is skipped as
+`policy`, as the importers skip them). Who acts is `BaseGame.rl_mover()`: the Union Bank's moves (a purchase or par
+for it, its emergency sale) and the moves of a corporation it presides are its owner's.
+
+**The title's name.** The engine's title is "The Old Prince 1871" (Ruby's `title`, which the exports carry), and so is
+the pipeline's: specs, records, start-file lines, checkpoints and the encoder's vocabulary all name it so. Its short name
+`1871` names the files and the recipe (`title_1871.sh`, `generic_1871_finished_v1`,
+`{start,midgame}_positions_1871_{n}p.jsonl`, `bridge_1871_sl_<tag>`, `gpg1871_<tag>`) and is accepted wherever a title
+is looked up or given on a command line: `titles.TITLE_ALIASES = {"1871": "The Old Prince 1871"}` is the one mapping
+(`canonical_title`, `short_title`; `title_spec`, `importer_for`, `title_play`, `replay_human_game`, `GenericPGConfig`,
+`convert_dataset`, `eval_generic.py`, `build_generic_start_positions.py` resolve it).
+
+Code: `titles.py` (1871's `TitleSpec`: 3-4 players, `first_player_id` 1, no `optional_rules` / `import_rules`,
+finished-only, the start-file templates; the aliases), `generic_import_1871.py` (the importer; step 1's index matching
+moved there from `scripts/g1871_completeness.py`, which imports it), `generic_data.py` (registered), `generic_play.py`
+(`GeneratorTitlePlay` over `g1871_legal_moves_json`, the replay loader, and the auction-aware opening:
+`OPENS_WITH_PILE_AUCTION`, `opening_rounds("1871")` = {Auction, Stock}; `price_field`: a `choose`'s price is its
+`choice` -- the split's money, `Choose.money`, the only priced choice of any layout; before, `TitlePlay.apply` would
+have put a sampled amount under `price`), `scripts/bench_generic_model_fit.py` (1871 walks),
+`scripts/launch/2026-11/bridge/title_1871.sh`. Tests: `tests/agent/alphazero/test_generic_1871.py` (27 tests),
+`tests/test_rl_g1871_index.py` (+1), `tests/test_rl_titles.py` (1871 left `RULES_ONLY_TITLES`; the names) -- the full
+suite 2,271 passed, 7 skipped (24 min, `nice -n 10` beside the 1846 GPU run). No Rust change. Scratch area: `<g1871>` = `/tmp/claude-1000/-home-revys-workspace/8bf70ebd-5a9a-5035-ba90-5a6e5b5292a1/scratchpad/g1871`
+(runs, evals, dry runs, logs, the driver scripts in `scripts/`).
+
+### The importer (`generic_import_1871.Importer1871`)
+
+* **Input**: the 2026-10 scrape's raw exports (`human_games/scrape_2026_10/The_Old_Prince_1871`, 917 files, all
+  `finished`, 543 at 3 players and 374 at 4, none with an optional rule), replayed as the corpus audits replay them
+  (`tests/title_replay_harness`: Ruby's filtered actions, recorded auto-actions processed right after their parent,
+  seats renumbered 1..N -- also in a Union Bank purchase's `purchase_for` / `borrow_from`; the Union Bank's own -1
+  stays --, the engine seed of `settings.seed`). Records carry `optional_rules` `[]` and `rules` `base`.
+* **Scope**: finished or archived games at 3-4 players under the code's rules; dropped and counted: `optional_rules`
+  (a printed-rules `pdf_*` option; none in the scrape; `--allow-optional-rules` converts them as a measurement),
+  `no_actions`, `players_<n>`, `status_<s>`, `title`; then, finished games only, `unfinished_record_ends` (manually
+  ended games) and `unfinished_replay_rejected` (the 6 records both engines refuse).
+* **Labels**: every decision (auto-actions and actions after the end are not decisions) is matched among the **rules'**
+  indexed moves (`index_matches`: type, entity -- a player, the Union Bank's -1, a corporation's issue, a company's
+  exchange --, the Union Bank's `purchase_for`, and the outcome's parameters: the offered company; a bid's company and
+  its price on the row's grid; a par's cell; a bundle's percent and its first certificate's corporation and holder,
+  Ruby's `mainline_` / `shortline_` aliases resolved; the split's corporation and choices, a train by
+  `rl_g1871_train_key`, the money on its range; tiles by name; trains by key, prices by range; `run_routes` to the
+  RunRoutes index by type and entity); exactly one hit is the label, the stored legal list is the title policy's
+  (`RESTRICTED`), and a human move outside it is skipped as `policy`. `RESTRICTED` removes only `buy_train` /
+  `buy_company` moves (the Union Bank's purchases are its owner's alone under both policies), so other types are matched
+  on the policy's own list (one generator run per decision; the same labels as matching on the rules' list, tested).
+  Misses: `replay_only:out_of_turn`, else `unmatched`; several hits `ambiguous` (never guessed).
+* **Prices**: `Bid` (`bid`, $1 steps), `Choose.money` (`amount`: the split's money, the action's `choice`),
+  `BuyCompany` (`company_purchase`: the Hunslet) and `BuyTrain.corp` / `.unran` (`train_transfer`).
+
+**Match rates** (the whole conversion): 479,862 decisions in the 810 kept games: **479,849 labelled with exactly one
+index (99.997%)**, **0 ambiguous, 0 unmatched, 0 replay-only**, **13 rules-only** (`policy`: 9 `buy_train` from a
+corporation another player acts for, 4 `buy_company` of another player's private); 27,811 recorded auto-actions applied
+as non-decisions. Over the whole scrape (`scripts/g1871_completeness.py`, now on the importer's matching, 12 workers):
+531,108 decisions (auto-actions included), 531,098 exactly one index (15 of them `policy`), 0 ambiguous, 0 decode
+mismatches, the 6 refused records' 6 refused actions unmatched, 4 apply mismatches (11:11 min) -- step 1's counts
+exactly. **The 4 emergency issues** (step 1's apply mismatches, still open for the site
+session's generator: its code-default issue bundles are cumulative over the whole treasury, the Shortline's reserved
+certificates included, where Ruby's `emergency_issuable_bundles` takes buyable ones): games 252530 (MS, 40%, action
+344), 254771 (So, 30%, 237), 260109 (A, 20%, 288), 264026 (A, 30%, 259), all four finished and in the dataset (train
+split), each issue kept as an `IssueShares` label -- each is the one index of
+its (corporation, holder, percent) and stays labelled (the label is the right move; the record replays the human's own
+certificates). Per game the importer's counts equal `scripts/g1871_completeness.py`'s
+(`test_counts_equal_index_completeness`).
+
+### The dataset (`human_games/generic_1871_finished_v1`)
+
+```bash
+CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 nice -n 10 uv run python main.py convert-generic --title 1871 \
+    --data-dir human_games/scrape_2026_10/The_Old_Prince_1871 --output human_games/generic_1871_finished_v1 --workers 12
+```
+
+3.2 min with 12 workers at machine load ~35 (~4.5 ms of CPU per action: the generator, the match and the encoder's
+meta). Layout `1871-v1` (`a0e7a4595aa6340e`), encoder version 5 at conversion, git e52f178; 33 MB.
+
+| | games (train / val) | positions (train / val) | 3p | 4p |
+|---|---|---|---|---|
+| kept | 810 (759 / 51) | 479,849 (450,385 / 29,464) | 467 (276,966) | 343 (202,883) |
+
+Dropped (917 files): `unfinished_record_ends` 88 (3p 63, 4p 25), `no_actions` 13, `unfinished_replay_rejected` 6
+(229769, 233107, 235530, 253807, 257603, 257638: step 1's refused records). Forced positions kept (one legal row): 73,374
+(15.3%). Price targets: 27,840, none outside its range. Matched positions by family: Pass 141,654; LayTile 74,004;
+RunRoutes 56,168; Dividend 56,144; BuyShares 49,964; BuyTrain.depot 26,031; Bid.company 21,102; SellShares 13,286;
+PlaceToken 10,392; Offer 9,720; Choose 7,508; BuyTrain.corp 5,042; Par 3,361; ExchangeShares 2,657; Split 1,390;
+BuyCompany 711; IssueShares 594; Bankrupt 79; DiscardTrain 42.
+
+**Legal lists**: mean 10.6 rows, median 3, p90 30, p99 82, max 171 (LayTile positions mean 34.9, p99 108, max 171): the
+shortest of any title. **Human decisions per game** (several legal rows or an open price; median / p90 / p99 / max): 3p
+514 / 578 / 630 / 660, 4p 515 / 584 / 630 / 685 -- longer than 1846's (medians 290-370).
+
+### Where a game starts: the opening is the pile auction and the first Stock Round
+
+1871 opens with its auction (round type `Auction`: each player in turn offers a company of the pile dealt them at
+setup, the others bid or pass, a lot nobody takes goes to the receiver -- the richest player), then its first Stock
+Round, where the humans mostly pass and buy a few shares (no human parred in SR1: 0 of 877 starts). It is the game's
+only Auction round. The family's start kinds carry over (`generic_play.opening_rounds("1871")` = {Auction, Stock}):
+
+| start | 1871 |
+|---|---|
+| `auction` | the fresh game: the auction played by the policy, the piles dealt by a drawn seed |
+| `human:<id>` | **the end of SR1** -- OR1's first position -- with the humans' auction and SR1 (`"start": "sr1_end"`; prefixes of 44-93 actions) |
+| `random` | the auction and SR1 played by uniformly random generator moves (30-50 actions at 3-4 players; bids uniform in [min, 2x min], so the players end it poorer than humans do) |
+| `midgame:<id>:sr<k>` | the start of Stock Round k = 2..6 (`stock_round_cuts`: SR1 begins where the auction ends) |
+
+`opening_done` is past the auction and SR1; the 1822 family's all-pass redraw never applies (1871 has no such ending),
+and the auction always ends (each lot is sold; the engine's way out where nobody can ever pay,
+`docs/RUST_PORT_1817_1871_1846.md` §13), so no auction stall exists.
+
+```bash
+CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 nice -n 10 uv run python scripts/build_generic_start_positions.py --title 1871 \
+    --source human_games/scrape_2026_10/The_Old_Prince_1871 --out-dir human_games --jobs 4 --strip-meta      # 42 s
+```
+
+| players | SR1-end starts | mid-game games | cuts SR2 / SR3 / SR4 / SR5 / SR6 | files (start / mid-game) |
+|---|---|---|---|---|
+| 3 | 514 | 514 | 514 / 511 / 509 / 505 / 494 | 2.2 / 15.2 MB |
+| 4 | 363 | 362 | 362 / 360 / 357 / 355 / 352 | 1.7 / 11.5 MB |
+
+Excluded: `no_stock_round` 20 (records that stop in the auction), `no_actions` 13, `replay_failed` 6 (the refused
+records), `no_sr1_end` 1 (stops in SR1). The start files keep the manually ended games up to their end (as every
+title's). **Every line replays** through the PG workers' own path (`load_start_file` / `load_midgame_file`,
+`new_title_game`, `apply_actions`, by the short name): all 877 SR1-end starts to an unfinished OR1 and all 4,319 cuts of
+the 876 mid-game games to an unfinished Stock Round k (`<g1871>/scripts/check_starts.py`), so `skipped_starts` stays 0.
+
+### Model fit
+
+`scripts/bench_generic_model_fit.py --titles 1871 1846 1830 --modes value real --batch 32 --threads 2` (the default-size
+model, CPU, the same run, load ~40): **1871 has 110 hexes and 60 entities** -- between 1867 (94 / 54) and 1822MX (130 /
+108):
+
+| title | H | E | train ms / pos (value; real legal rows) | infer ms / pos | saved MB / pos |
+|---|---|---|---|---|---|
+| 1871 | 110 | 60 | 28.2; 27.5 (215 rows) | 9.2; 8.8 | 17.2; 17.3 |
+| 1846 | 76 | 44 | 20.8; 19.7 (137 rows) | 5.9; 6.5 | 11.5; 11.6 |
+| 1830 | 93 | 33 | 19.9; 20.7 (109 rows) | 6.6; 6.7 | 12.4; 12.5 |
+
+So an 1871 position costs ~1.4x an 1830 one in time and activations (1867 ~1.2x: "Model fit across titles"). 1871
+takes 1867's and 1846's microbatch and server batch (1,024 each): ~17.6 GB of fp32 activations a microbatch before bf16
+autocast (1867 ~15 GB, the 1822 family's 512 / 256 for 25-53 MB positions), within the 96 GB GPU beside the inference
+servers.
+
+### CPU smoke and the dry run (2026-12-17, `CUDA_VISIBLE_DEVICES=`, `nice -n 10`, machine load 35-68 beside the 1846 GPU PG run)
+
+**Supervised smoke** (`pretrain-generic --model-preset small`, 159,886 parameters, batch 64, 2 loader workers, 2
+threads, shuffle buffer 8,192, validation on the first 20 validation games, value refit 400 steps;
+`<g1871>/runs/sl_s8000`, `<g1871>/scripts/sl_smoke.sh`): 8,000 steps (512k positions, 1.1 epochs) in 20.8 min. Validation
+top-1 **0.676** / top-5 0.926 (chance 0.367), policy CE 0.970, win CE 0.877 (equal odds 1.179); after the refit win CE
+0.924, winner 0.551; the final evaluation on all 51 validation games: **top-1 0.678, win CE 0.953 (equal odds 1.197)**.
+Kept as `model_checkpoints_generic/smoke_1871_sl_s8000_20261217` (the caps' reference model). Top-1 by count 3p 0.677,
+4p 0.674; per family on validation (`generic_sl_report.py`), top-1 vs chance: Pass 0.868 vs 0.352 (3,307), LayTile
+0.221 vs 0.058 (1,672), Dividend 0.904 vs 0.480, RunRoutes 1.000 vs 0.990, BuyShares 0.525 vs 0.099, BuyTrain.depot
+0.801 vs 0.453, **Bid.company 0.896 vs 0.500** (538), SellShares 0.129 vs 0.116, **Offer 0.417 vs 0.333** (240),
+**Choose 0.723 vs 0.506** (213: the split's steps), Par 0.091 vs 0.052, **Split 0.513 vs 0.059** (39), IssueShares 1.000
+vs 0.153, Bankrupt 0.750 vs 0.452; below chance: **PlaceToken 0.112 vs 0.312 (249)**, BuyTrain.corp 0.059 vs 0.236
+(152), ExchangeShares 0.123 vs 0.243 (65). Where those misses go (`<g1871>/scripts/family_confusion.py`): PlaceToken's
+221 all to Pass (the small model passes the token step, which the humans often skip), BuyTrain.corp's to Pass (83) and
+the depot (49), ExchangeShares' to Pass (35) and BuyShares (19) -- the rare-family pattern of every title's smoke, not a
+label problem (the labels are the importer's, checked against the completeness game by game). The value head learns
+(win CE 0.88-0.95 against 1.18-1.20).
+
+**Policy-only self-play** (`scripts/eval_generic.py --title 1871 --match S@T S@T --a-seats 1 --auction-start
+--max-decisions 8000 --auction-stall-decisions 0`, S = s8000, every game from the fresh game -- the pile auction played
+by the model --, in-process CPU inference, 8 workers x 4 games, every game saved; `<g1871>/evals/big_t<T>_<n>p`,
+`<g1871>/scripts/selfplay_evals.sh`, `eval_stats.py`):
+
+| T | players | games | wall | decisions: median / p90 / p99 / max | auction decisions: median / max | final turns | end reasons | A alone (fair) |
+|---|---|---|---|---|---|---|---|---|
+| 0.5 | 3 | 96 | 94 s | 629 / 895 / 2,342 / 2,454 | 64 / 102 | 7-13 (91), 14-40 (5) | final phase 89, bankrupt 7 | 0.344 +- 0.049 (0.33) |
+| 0.5 | 4 | 96 | 180 s | 684 / 3,322 / 6,409 / 6,453 | 64 / 97 | 7-13 (76), 14-100 (20) | final phase 81, bankrupt 12, **dnf 3** | 0.292 +- 0.047 (0.25) |
+| 1.0 | 3 | 96 | 55 s | 531 / 692 / 773 / 788 | 52 / 75 | 6-11 | final phase 51, bankrupt 45 | 0.240 +- 0.044 (0.33) |
+| 1.0 | 4 | 96 | 63 s | 632 / 798 / 891 / 1,017 | 54 / 75 | 5-11 | final phase 52, bankrupt 44 | 0.177 +- 0.039 (0.25) |
+
+The humans end at turns 5-12 (median 8; 400 dataset games). **At T 0.5 the smoke model stalls**: 12 of 96 3-player
+and 27 of 96 4-player games run past turn 12, up to turn 100 -- Ruby's limit, end reason `dnf` (3 games) -- and 2,454 /
+6,453 decisions. In a stalled game the corporations keep running their trains (the longest: 2,265 runs and dividends,
+37 train purchases) and nobody buys the train that would bring the last phase: **1871's bank is unlimited**, so the game
+ends only one more OR set after the last phase (the D) or at a bankruptcy, never by the bank. The games that end within
+the humans' turns (84 / 69) are at most 918 / 907 decisions. At T 1.0 every game ends by turn 11 (bankruptcies are
+common: 45%). The auction takes 52-64 decisions (max 102) and always ends.
+
+**Generator and worker CPU on self-play positions** (`<g1871>/scripts/gen_cost.py`: the games above replayed, thread CPU,
+load ~60, so high):
+
+| games | positions (decisions) | generator per position: mean / p50 / p90 / p99 / max ms | worker CPU per decision | where |
+|---|---|---|---|---|
+| T 0.5, 3p | 79,413 (66,358) | 3.21 / 0.80 / 7.8 / 37 / 66 | **4.2 ms** | Operating 84% (3.7 ms each), Stock 15% (2.4), Auction 1% (0.4) |
+| T 0.5, 4p | 154,540 (116,808) | 2.64 / 0.67 / 7.5 / 27 / 57 | **3.8 ms** | Operating 88% (2.9 ms each), Stock 11% (2.1), Auction 1% (0.4) |
+| T 1.0, 3p | 58,114 (50,473) | 2.16 / 1.01 / 4.8 / 18 / 43 | **2.8 ms** | Operating 67% (2.4 ms), Stock 31% (2.2), Auction 2% (0.4) |
+| T 1.0, 4p | 65,315 (56,635) | 2.13 / 1.00 / 4.4 / 19 / 49 | **2.8 ms** | Operating 64% (2.4 ms), Stock 34% (2.0), Auction 2% (0.4) |
+
+(Worker CPU = the legal list at every position, forced ones included, + the encoding and the move at decisions; the
+encoding is ~0.12 ms, the move ~0.12 ms.) The late game's operating rounds are the dearest (a stalled game is mostly
+late operating rounds). Against 1867 ~1.4, 1846 4.5-5.3, the 1822 family 5.7-10.2 ms: 1871's generator is cheap, its
+games long.
+
+**Policy-gradient smoke** (`policy-gradient-generic --title 1871`, the s8000 model as policy, critic and the A1 league
+-- SL at T 1.0 and 0.5, each pinned at 12.5% --, the recipe's mix, caps 3:1400,4:1500, starts (auction 0.5 / mid-game
+0.3 / random 0.2) and prioritized starts, 8 workers x 4 games, 16 rows per seat, 1,200 rows per update, CPU servers
+with 2 threads; 3 updates, then a **resume** to update 4; `<g1871>/pg/smoke1`, `<g1871>/scripts/pg_smoke.sh`): 208
+games, 196 finished and **12 cut at the cap** (`max_length`: 3p 1, 4p 11 -- the stalls); starts auction 99 / human 55 /
+mid-game 40 / random 14; **decisions per game 575-698 per update (mean ~640)**, by count 508-629 (3p), 647-813 (4p);
+the longest finished game 945 (3p) / 1,318 (4p); `skipped_starts` 0; approx_kl <= 3.5e-4, the mean absolute log ratio
+<= 0.0032, KL to the anchor <= 1e-4, critic CE 0.96-1.11; 2.2-3.5k games/h (400-610 decisions/s) with the workers
+waiting on the CPU servers ~88% of the time. The resume continued from snapshot 3.
+
+**The recipe's DRY run** (`DRY=1 DRY_ROOT=<g1871>/dry HG=<main checkout>/human_games CPUS=0-63 bash
+scripts/launch/2026-11/bridge/title_1871.sh pretrain`, then `critic`, `pg`, `RESUME_MAX_UPDATES=3 ... pg`, `evals`:
+the same commands with a tiny model -- the small preset for 60 / 30 steps on the first 30 training games --, CPU
+servers, 3 workers x 2 games, 200 rows per update; the real dataset, start files, mix and caps; `<g1871>/scripts/dry.sh`):
+every step ran: `pretrain` (60 steps; validation top-1 0.586 vs chance 0.358, `family_report.txt` written), `critic`
+(30 steps, refit), `pg` updates 1-2 (32 games), the resume from `state.json` to update 3 (16 games; all 48 PG games
+finished, starts auction 26 / human 12 / mid-game 7 / random 3, `skipped_starts` 0, approx_kl <= 1.5e-4, the mean
+absolute log ratio <= 0.0009, the league = the SL at T 1.0 and 0.5 + own snapshots, 28 games saved, the longest 1,012
+decisions), and one `evals` round of update 3 (**7 matches, 31 games, all finished: the 4p panel's four -- SL@0.5,
+SL@1.0, u1, u2 --, 3p 1v2 vs the SL, 4p 2v2 vs the SL, the 4p 2v2 chain vs u2**; the panel's u1 / u2 frozen into
+`panels/`, `panel_status.txt` written). Wall (load ~60): pretrain 31 s (with the report), critic 20 s, pg 113 s, resume
+81 s, evals 130 s. `ECHO=1` prints the real commands (`<g1871>/echo/echo.txt`, the evals' in `<g1871>/echo/eval/*.log`:
+`--title 1871`, 3p at cap 1,400, 4p at 1,500); the PG command, parsed by `main.py`'s parser and run through
+`generic_pg.check_config` (the title resolved to "The Old Prince 1871", counts, start files of every count, rules,
+reward, cadences, the policy / critic / league checkpoints; the dry run's checkpoints standing in), passes.
+
+### Decision caps
+
+| players | human max (turn <= 12) | self-play T 0.5: longest within turn 12 (x1.5); longest | PG smoke longest finished | T 1.0 max | cap |
+|---|---|---|---|---|---|
+| 3 | 660 | 918 (1,377); 2,454 | 945 | 788 | **1,400** |
+| 4 | 685 | 907 (1,361); 6,453 | 1,318 | 1,017 | **1,500** |
+
+Each cap is at least 1.5x the longest T 0.5 self-play game that ended within the humans' turns, ~2.1x the human maximum,
+and above the longest all-T 1.0 game and the longest finished PG smoke game. **Not 1.5x the longest game**: those are
+the stalls above (a T 0.5 policy that stops buying trains plays on to turn 100); a cap at 1.5x them (~9,700) would let
+a stalled game cost ~10 normal games of worker time, while at 1,400-1,500 it is cut at ~2x a human game and scored on
+net worth as it stands (the smoke PG: 12 of 208 games). **Watch `p3_max_length` / `p4_max_length` per update**: the
+smoke model stalls 4-player games at T 0.5 (28% of self-play games, 12% of its PG 4p games); a learner that stalls more
+as it trains is learning to sit on a lead, and a turn-based end (the humans' turn 12) or a smaller cap would be the
+remedy -- the user's call. No auction stall exists (`--auction-stall-decisions 0`: each lot is sold), and no all-pass
+ending.
+
+### The recipe (`scripts/launch/2026-11/bridge/title_1871.sh`, NOT LAUNCHED)
+
+`title_recipe.sh`'s steps with: `TITLE=1871` (files and `--title`; the engine's "The Old Prince 1871" through
+`titles.TITLE_ALIASES`), `DATA_NAME=generic_1871_finished_v1`, `PLAYER_MIX=3:57.7,4:42.3` (467 / 343 finished games;
+both counts above the 10% floor, so the PG mix is the human mix), `CAPS=3:1400,4:1500` (`MAX_DECISIONS=1500`),
+`MICROBATCH=1024`, `INFER_BATCH=1024` (~17 MB a position: between 1867 and the 1822 family's 25 MB+), `GAMES_PER_TASK=64`
+(as 1846 / 1867: ~2.5 s of worker CPU a PG game; 32 workers x 64 games in flight fill the two learner replicas' batches
+of 1,024), `TITLE_MAX_UPDATES=1000` (backstop), `EVAL_EVERY=100`, `PANEL_UPDATES="100 250"` (1846's and the 1822
+family's cadence), `TAG=20261217` (`model_checkpoints_generic/bridge_1871_sl_20261217`, `..._critic1ep_20261217`,
+`model_checkpoints_generic_pg/gpg1871_20261217`). Everything else is the shared recipe (gen6 + arm A4: the SL at T 1.0
+and 0.5 in the league, prioritized starts). The header names every departure.
+
+**The eval round at 3-4 players.** `title_recipe.sh`'s per-count matches come from the PG mix's counts, so 1871's round
+has no 5- or 6-player match: (a) the fixed panel at 4 players, the learner alone vs SL@0.5, SL@1.0 and the frozen u100 /
+u250 (1v3, fair 0.25; complete from u300); (b) every count vs SL@0.5 -- 3 players with the learner alone (1v2, fair
+0.33) and 4 players with half the table (2v2, fair 0.50); (c) the 4p 2v2 chain vs 200 updates back (fair 0.50): up to 7
+matches of ~400 games, each from the fresh game (the auction played), 3p at cap 1,400, 4p at 1,500. `panel_status.py`
+reads it unchanged (the dry run's round: 7 matches).
+
+```bash
+bash scripts/launch/2026-11/bridge/title_1871.sh pretrain critic      # ~1.5 + ~0.25 GPU h
+nohup bash scripts/launch/2026-11/bridge/title_1871.sh pg > logs/gpg1871.log 2>&1 &         # resumes when re-run
+nohup bash scripts/launch/2026-11/bridge/title_1871.sh evalloop > logs/gpg1871_evals.log 2>&1 &
+```
+
+### GPU estimates (not measured: the GPU is busy)
+
+The "GPU run queue" method: SL at 1830's 0.735 ms per position-pass scaled by the CPU training cost (1871 28.2 vs 1830
+19.9 ms in the same run: x1.42 -> 1.04 ms); PG inference at 0.096 ms per position x the inference ratio (9.2 / 6.6 ->
+0.134 ms); the update at 65,536 rows x 0.72 x 1.04 ms. Games per update = 65,536 / (32 x 1.57 mean learner seats at
+this mix: 3p 1.4, 4p 1.8) = ~1,305; decisions per game ~650 (the PG smoke, mixed starts, its capped stalls included) ->
+~850k decisions per update; worker CPU ~4 ms a decision (T 0.5 games 3.8-4.2 ms, T 1.0 2.8 ms; at load ~60).
+
+| | 1871 | for scale: 1846 / 1867 ("GPU run queue") |
+|---|---|---|
+| SL, 10 epochs (450k train positions) | **~1.5 h** (1.3 h of passes + validation and the refit) | 2.7 / 1.4 h |
+| critic, 1 epoch + refit | **~0.25 h** | 0.4 h |
+| PG GPU s per update (inference + update) | 114 + 49 = **~163 s** | 69 / 115 s |
+| PG worker CPU s per update | 850k x 4 ms = **~3,400 s** (at load ~60; ~2,100 s on a free machine at ~2.5 ms) | 1,960 / 906 s |
+| 100 updates, whole machine (~28 core-equivalents) | **~4.5 h** (GPU-bound: workers ~120 s an update) | 2 / 3.2 h |
+| 100 updates, pinned cores 24-31,56-63 (~9) | **~10.5 h (CPU-bound)** | 6 / 3.2 h |
+| games/h, whole machine | ~29k | ~59k / ~37k |
+
+So 1871's PG costs ~1.4x 1867's GPU per update (a larger position, longer games) at ~3.7x its worker CPU: GPU-bound with
+the machine's CPUs, CPU-bound on the pinned cores (give it `CPUS=0-63 WORKERS=48` when the GPU is ours). Read the real
+rates off the first updates (`games_per_hour_run`, `worker_seconds`) and rescale; stalled games at the cap raise both
+terms (a capped 4p game is ~2x a normal one). A first pass to u300 is ~14 GPU h with the machine's CPUs (~32 h pinned);
+to the 1,000 backstop ~45 h (~105 h).
+
+### Open points
+
+* **Stalls** (above, "Decision caps"): the unlimited bank lets a game run to Ruby's turn 100 when nobody buys trains;
+  the smoke model at T 0.5 does it in 28% of its 4-player self-play games. The caps bound the cost; whether PG learns
+  out of it (the cap scores net worth, so a leader may learn to stall) is for the first run's `p4_max_length` to show.
+* **The 4 emergency issues** of step 1 (games 252530, 254771, 260109, 264026; all in the dataset, train split): the
+  generator's issue bundle is cumulative over the whole treasury, Ruby's takes buyable certificates; same index, other
+  certificates -- the label is right, the site session's generator fix will make the index's own move Ruby's.
+* **Search and bots**: the Rust tree's `TreeMoves::Generator` does not know 1871's move type (a searched 1871 root
+  errs until its branch is added); the advisor / bots (`titled.py`) do not serve 1871 yet; policy-only play (evals, PG)
+  works.
+* **Thin data**: 810 games (450k training positions), a third of 1846's; 4 players 343 games. The SL's 10 epochs may
+  overfit sooner (patience 4 decides).
+* **Random openings** spend the players' cash at up to 2x the minimum bid (humans bid the minimum 95% of the time), so
+  they reach OR1 poorer than any human game; they are ~7% of PG games.
+
 ## GPU run queue (2026-11-14: recipes for 1867 and the 1822 family, NOT LAUNCHED)
 
 Ready-to-run GPU recipes for every new title, each dry-run on the CPU (below), and the order to run them in when the
@@ -2368,7 +2677,7 @@ GPU frees up. Scripts in `scripts/launch/2026-11/bridge/`:
 
 | script | what |
 |---|---|
-| `title_1867.sh`, `title_1822.sh` (the 1822+ rules mix), `title_1822PNW.sh`, `title_1822MX.sh`, `title_1822CA.sh`, `title_1846.sh` (2026-12-17: "1846: data, starts, caps and the CPU dry run") | the per-title settings (the header names every departure from gen6), then the shared steps |
+| `title_1867.sh`, `title_1822.sh` (the 1822+ rules mix), `title_1822PNW.sh`, `title_1822MX.sh`, `title_1822CA.sh`, `title_1846.sh` (2026-12-17: "1846: data, starts, caps and the CPU dry run"), `title_1871.sh` (2026-12-17: "1871: data, starts, caps and the CPU dry run") | the per-title settings (the header names every departure from gen6), then the shared steps |
 | `title_recipe.sh` | the shared steps, sourced: `pretrain`, `critic` (the same recipe for 1 epoch, value heads refit: the PG critic's start, `VALUE`; since 2026-11-18, `docs/training_runs_2026_11.md` "The generic 1830 check"), `pg`, `evals`, `evalloop` (no step = `pretrain critic pg`) |
 | `panel_status.py` | panel means per eval round and the plateau rule (printed, never acted on) |
 | `search_value_gen6.sh` | the pending gen6 search-value check (legacy engine and models, `scripts/eval_head_to_head.py`) |
@@ -2384,6 +2693,8 @@ DRY=1 DRY_ROOT=<scratch> HG=<main checkout>/human_games bash scripts/launch/2026
 ECHO=1 SL_OUT=<scratch>/sl OUT_DIR=<scratch>/pg bash scripts/launch/2026-11/bridge/title_1867.sh pretrain pg  # print the commands
 # 1846 (2026-12-17; TAG defaults to 20261217 there): SL ~2.7 h + critic ~0.4 h, PG ~2 h per 100 updates with the machine
 bash scripts/launch/2026-11/bridge/title_1846.sh pretrain critic && nohup bash scripts/launch/2026-11/bridge/title_1846.sh pg > logs/gpg1846.log 2>&1 &
+# 1871 (2026-12-17; TAG 20261217; TITLE 1871 = "The Old Prince 1871"): SL ~1.5 h + critic ~0.25 h, PG ~4.5 h per 100 updates
+bash scripts/launch/2026-11/bridge/title_1871.sh pretrain critic && nohup bash scripts/launch/2026-11/bridge/title_1871.sh pg > logs/gpg1871.log 2>&1 &
 ```
 
 The real (non-dry) commands of every title were also printed with `ECHO=1`, parsed by `main.py`'s own parser and run
@@ -2462,6 +2773,7 @@ too). The resulting PG mixes are in the table; the evals' per-count matches are 
 | 1822MX | `generic_1822MX_v1` (214,582 / 10,937) | 3:34,4:50,5:16 (78 / 114 / 37 of 229) | as is | base | **1,650** (re-measured, below) | 512 / 512 / 32 |
 | 1822CA | `generic_1822CA_v1` (145,928 / 12,896) | 3:21,4:55,5:19,6:5 (26 / 68 / 23 / 7 of 124) | **3:19.9,4:52.1,5:18,6:10** | base | 3,000 (family proposal) | 256 / 512 / 24 |
 | 1846 (2026-12-17) | `generic_1846_finished_v1` (1,250,688 / 60,612) | 3:12.8,4:65.5,5:21.7 (430 / 2,203 / 728 of 3,361) | as is | base (human data with `issue_until_dividends`) | 3:800,4:900,5:1100 | 1024 / 1024 / 64 |
+| 1871 (2026-12-17) | `generic_1871_finished_v1` (450,385 / 29,464) | 3:57.7,4:42.3 (467 / 343 of 810) | as is | the code's (no `pdf_*` option) | 3:1400,4:1500 | 1024 / 1024 / 64 |
 
 Max updates (a backstop; the plateau rule decides): 1867 3,000, the family 1,000 each. Every line of every start file
 replays on the current engine (checked 2026-11-14: each SR1 / SR1-end start to its end and each mid-game game to its
@@ -2564,7 +2876,10 @@ are cheap and independent: they can also go back to back right after step 1 (ste
 family report is in before PG time is spent. The generic 1830 PG (`pg_generic_1830.sh`, ~2.4 h per 100 updates) is not
 in this queue: it waits for step 1's verdict and the user's call. **1846** (2026-12-17, `title_1846.sh`; "1846: data,
 starts, caps and the CPU dry run"): SL ~2.7 h + critic ~0.4 h, then PG at ~2 GPU h per 100 updates with the machine's
-CPUs (~6 h on the pinned cores: CPU-bound) -- a first pass to u300 ~6 h (~18 h pinned).
+CPUs (~6 h on the pinned cores: CPU-bound) -- a first pass to u300 ~6 h (~18 h pinned). **1871** (2026-12-17,
+`title_1871.sh`; "1871: data, starts, caps and the CPU dry run"): SL ~1.5 h + critic ~0.25 h, then PG at ~4.5 GPU h per
+100 updates with the machine's CPUs (~10.5 h on the pinned cores: CPU-bound) -- a first pass to u300 ~14 h (~32 h
+pinned).
 
 ### Decisions for the user
 
