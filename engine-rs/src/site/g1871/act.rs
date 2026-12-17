@@ -234,9 +234,10 @@ pub fn check_move(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
 /// The posted certificates of a share move that matched a generated one naming others of the same holders, size,
 /// president's certificate and percent (`shares_key`), when the engine takes them as posted (on a copy, with no Ruby
 /// leniency noted): they are the player's choice, and Ruby's (which takes the bundle it is given). Not always the same
-/// state as the generator's: a Shortline treasury sale naming its buyable shares sells those, where the generator's
-/// cumulative bundle may hold a reserved exchange share (rl18xx-next's authority replay, scrape 254771 @280); an
-/// exchange names the reserved share the player picked. None when they are the generator's, or the engine refuses them.
+/// state as the generator's: an exchange names the reserved share the player picked. (A treasury sale's bundle is
+/// Ruby's own since the generator builds it from the buyable shares, `g1871_treasury_bundles`; before, the Shortline's
+/// cumulative bundle could hold a reserved exchange share where the record names buyable ones: rl18xx-next's authority
+/// replay, scrape 254771 @280.) None when they are the generator's, or the engine refuses them.
 fn posted_certificates(g: &SiteGame, posted: &Value, w: &Value) -> Option<Value> {
     if !matches!(atype(w), "buy_shares" | "sell_shares") {
         return None;

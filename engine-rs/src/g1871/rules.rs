@@ -88,8 +88,10 @@ pub const PDF_RULES: &[(&str, bool, bool)] = &[
     // G1871's BuyTrain#can_sell? drops the base Train#can_sell?'s guard
     // (`must_issue_before_ebuy?`), so the president may sell before the
     // company's issue, and the company may sell any part of its treasury
-    // (the Shortline's reserved exchange shares too) whenever it must buy a
-    // train, its cash short or not. This rule: the company's sale is
+    // whenever it must buy a train, its cash short or not (Ruby's engine
+    // takes even the Shortline's reserved exchange shares; the generator
+    // offers the bundles of its buyable ones, Ruby's: `trains.rs`
+    // `g1871_treasury_bundles`). This rule: the company's sale is
     // `emergency_issuable_bundles`' bundle (all its buyable treasury shares,
     // only when its cash is under the cheapest depot train), and the
     // president's (or the Union Bank's) sales, the contribution and the

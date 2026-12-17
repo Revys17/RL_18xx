@@ -183,6 +183,25 @@ impl BaseGame {
         if self.corporations[ci].cash >= t.price {
             return Vec::new();
         }
+        let bundles = self.g1871_treasury_bundles(corp);
+        bundles.into_iter().max_by_key(|b| b.shares.len()).into_iter().collect()
+    }
+
+    /// The bundles a corporation may sell of its own treasury: Ruby's
+    /// `bundles_for_corporation(corp, corp, shares: corp.shares_of(corp)
+    /// .select(&:buyable))`, the bundles `emergency_issuable_bundles` picks
+    /// its largest from (and so the one the site's "Emergency Issue" posts).
+    /// The Shortline's reserved exchange certificates (`buyable` false, set
+    /// aside for MC, VR and SB: PDF 3, "reserved as exchange shares"; Ruby's
+    /// `event_close_companies!` hands them out on the 4+) are never among
+    /// them: Ruby's engine would take a bundle that names them (G1871's
+    /// BuyTrain#can_sell? does not ask), but nothing in Ruby builds one, and
+    /// the cumulative bundles over the whole treasury the generator offered
+    /// put them first (the lowest `seq`): scrape 264026 @358, A's 10% issue
+    /// was the exchange share A_7 alone and its 30% A_7, A_8 and A_2 (with
+    /// 40% and 50% besides) where Ruby's, and the record's, is A_2, A_3 and
+    /// A_5; likewise 252530 @430, 254771 @280 and 260109 @362.
+    pub(crate) fn g1871_treasury_bundles(&self, corp: &str) -> Vec<Bundle> {
         let me = EntityId::corporation(corp);
         let shares: Vec<usize> = self
             .g71()
@@ -191,8 +210,7 @@ impl BaseGame {
             .into_iter()
             .filter(|&i| self.g71().shares.all[i].buyable)
             .collect();
-        let bundles = self.g1871_bundles_from(corp, shares);
-        bundles.into_iter().max_by_key(|b| b.shares.len()).into_iter().collect()
+        self.g1871_bundles_from(corp, shares)
     }
 
     /// `bundles_for_corporation(corp, corp, shares:)` over given certificates
@@ -977,8 +995,9 @@ impl BaseGame {
     /// refuses it. Used only where Ruby takes no move.
     pub(crate) fn g1871_bankrupt_raisable(&self, pid: u32, corp: &str) -> bool {
         let me = EntityId::corporation(corp);
+        // (the treasury bundles the generator offers: its buyable shares)
         let treasury = self
-            .g1871_bundles_for_corporation(&me, corp)
+            .g1871_treasury_bundles(corp)
             .into_iter()
             .filter(|b| self.g1871_ebuy_can_sell(&me, b))
             .map(|b| self.g1871_bundle_price(&b))

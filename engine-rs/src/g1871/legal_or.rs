@@ -263,15 +263,17 @@ impl BaseGame {
             }
         }
         if acts.contains(&"sell_shares") {
-            // the corporation's own treasury (when it must buy; under
-            // `pdf_emr_treasury_first` only `emergency_issuable_bundles`' bundle,
-            // all its buyable treasury shares, which need not be one of the
-            // cumulative bundles below)
+            // the corporation's own treasury (when it must buy): the code's
+            // reading, any of the cumulative bundles of its buyable treasury
+            // shares (`g1871_treasury_bundles`: never the Shortline's reserved
+            // exchange shares, which Ruby builds no bundle of); under
+            // `pdf_emr_treasury_first` only `emergency_issuable_bundles`'
+            // bundle, the largest of them
             let mine = EntityId::corporation(corp);
             let bundles = if self.g1871_pdf("emr_treasury_first") {
                 self.g1871_emergency_issuable_bundles(corp)
             } else {
-                self.g1871_bundles_for_corporation(&mine, corp)
+                self.g1871_treasury_bundles(corp)
             };
             for b in bundles {
                 if self.g1871_ebuy_can_sell(&mine, &b) {
