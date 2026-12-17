@@ -19,7 +19,10 @@ indices) with a descriptor for every index; **1867 v1** (38,875 indices), a regi
 from title data whose index function maps the moves of 1867's legal-move generator
 (`g1867/legal.rs`) to indices (§8); and the 1822 family's four registry layouts over its generator
 (`g1822/legal.rs` and the variants' `*_legal.rs`): **1822-v1**, **1822PNW-v1**, **1822MX-v1** and
-**1822CA-v1** (§9, with the schema extensions they needed). Every registered title is bridge-ready.
+**1822CA-v1** (§9, with the schema extensions they needed). Since 2026-12-17 (draft, branch
+`claude/rl-1846`) a seventh: **1846-v1** (23,106 indices) over 1846's generator (`g1846/legal.rs`,
+`legal_or.rs`), 1846 having moved from the rules titles into the RL registry (§10). Every registered
+title is bridge-ready.
 
 ## 1. Where it lives, how to read it
 
@@ -30,10 +33,11 @@ from title data whose index function maps the moves of 1867's legal-move generat
 | 1830's frozen layout as a registry | `engine-rs/src/rl/factored_layout.rs` |
 | 1867's layout and its move -> index function | `engine-rs/src/rl/g1867.rs` (tests: `rl/g1867/tests.rs`) |
 | The 1822 family's layouts and their move -> index function | `engine-rs/src/rl/g1822.rs` (tests: `rl/g1822/tests.rs`, `tests/test_rl_g1822_index.py`; corpus: `scripts/g1822_completeness.py --index`) |
-| Index API of generator titles (legal indices, decode, apply, price range) | `engine-rs/src/rl/generator.rs`: Rust `BaseGame::rl_indexed_moves` / `rl_move_for_index` / `rl_apply_index` (1867's `Move`), `rl_g1822_indexed_moves` / `rl_g1822_move_for_index` / `rl_g1822_apply_index` (the 1822 family's), generic `rl_*_of::<M: GenMove>`; Python (every generator title) `BaseGame.rl_legal_indices`, `rl_legal_moves_json`, `rl_decode_index`, `rl_apply_index`, `rl_price_range` |
+| 1846's layout and its move -> index function | `engine-rs/src/rl/g1846.rs` (tests: `rl/g1846/tests.rs`, `tests/test_rl_g1846_index.py`; corpus: `scripts/g1846_completeness.py --index`) |
+| Index API of generator titles (legal indices, decode, apply, price range) | `engine-rs/src/rl/generator.rs`: Rust `BaseGame::rl_indexed_moves` / `rl_move_for_index` / `rl_apply_index` (1867's `Move`), `rl_g1822_indexed_moves` / `rl_g1822_move_for_index` / `rl_g1822_apply_index` (the 1822 family's), `rl_g1846_*` (1846's), generic `rl_*_of::<M: GenMove>`; Python (every generator title) `BaseGame.rl_legal_indices`, `rl_legal_moves_json`, `rl_decode_index`, `rl_apply_index`, `rl_price_range` |
 | Python surface | `engine_rs.rl_layout_info(title)`, `engine_rs.rl_descriptor_vocab()`, `engine_rs.rl_title_status(title)` (`engine-rs/src/rl/py.rs`) |
 | Python wrapper (cached, numpy) | `rl18xx.agent.alphazero.action_descriptors.action_descriptors(title)` |
-| Readiness per title | `GameTitle::rl_layout_kind` / `rl_layout_ready` / `rl_encoder_ready` (`engine-rs/src/title/mod.rs`) |
+| Readiness per title | `GameTitle::rl_layout_kind` / `rl_layout_ready` / `rl_encoder_ready` / `rl_token_encoder_ready` (`engine-rs/src/title/mod.rs`) |
 
 ```python
 from rl18xx.agent.alphazero.action_descriptors import action_descriptors
@@ -128,6 +132,7 @@ layout's fingerprint.
 | 28 | `PayoffPlayerDebt` | - | 1822 |
 | 29 | `PayoffPlayerDebtPartial` | price `amount` | 1822 |
 | 30 | `Bid.token` | hex, city of the token the state puts up for auction; price `bid` (not a map family: one such index is legal at a time) | 1822MX's NdeM token auction (since `1822MX-v1`) |
+| 31 | `Draft` | ent0 company: the card taken; no price kind (its price is the state's) | 1846's blind draft (since `1846-v1`) |
 
 **Entity kinds** (`ent0_kind`, `ent1_kind`): 0 `player`, 1 `corporation`, 2 `company`, 3 `train`.
 
@@ -144,7 +149,8 @@ family's layouts (8-31, every named choice its generator makes; §9): 8 `choose:
 18 `route:skip`, 19 `merge_pay:money`, 20 `merge_pay:one_share`, 21 `merge_pay:two_shares`,
 22 `merge_token:replace`, 23 `merge_token:exchange`, 24 `merge_token:remove`, 25 `convert:shares`,
 26 `merge:par`, 27 `merge:shares`, 28 `choose:replace_minor`, 29 `sawmill:open`, 30 `sawmill:closed`,
-31 `token:destination`.
+31 `token:destination`. Since `1846-v1`: 32 `train_variant:other` (a train bought as the other variant of
+its N/M pair, §10).
 
 **Flags** (`flags`, bits):
 
@@ -166,10 +172,15 @@ Entity, hex and tile fields index lists that come from the title data, in its or
 |---|---|---|---|---|
 | `corporation` | `GameTitle::corporations()` (every kind: majors, minors, nationals) | PRR NYC CPR B&O C&O ERIE NYNH B&M | 8 majors, 16 minors, the CN (25) | 10+30 / 7+24 (PNW's regionals A B C are minors) / 8+24 (the NdeM is a major) / 11+30 |
 | `company` | `GameTitle::companies()` (auctionable or not; the 1822 family's minors M1.. and concessions C1.. are companies too) | SV CS DH MH CA BO | C&SL NFB MB QB SCT and the hidden "3" | 61 / 45 / 49 / 70 |
-| `train` | `GameTitle::trains()` names, variants included (1822's "2" is the L card's variant) | 2 3 4 5 6 D | 2 3 4 5 6 7 8 2+2 5+5E | L 3 4 5 6 7 2P LP 5P P+ 2 E (MX + 3/2P; CA P and G for P+) |
+| `train` | `GameTitle::rl_train_types()`: the `trains()` names, variants included (1822's "2" is the L card's variant) | 2 3 4 5 6 D | 2 3 4 5 6 7 8 2+2 5+5E | L 3 4 5 6 7 2P LP 5P P+ 2 E (MX + 3/2P; CA P and G for P+) |
 | `hex` | `GameTitle::hex_definitions()` = `BaseGame.hexes` order | 93 hexes, map order | 94 hexes | 211 / 163 / 130 / 279 |
 | `tile` | `GameTitle::tile_counts()` (the title's tile manifest) | 46 tiles | 68 tiles | 62 / 57 / 53 / 97; PNW's and MX's include the pseudo-tiles `BC` (a builder cube: a white tile with an icon, no track) and the port tiles `P1` / `P2` |
 | players | the game's seating order (seat index; no 1830 / 1867 / 1822-family family refers to a player) | - | - | - |
+
+1846 (§10): corporations PRR NYC B&O C&O ERIE GT IC and the minors MS BIG4 (9); companies MS BIG4
+(the minors' cards) C&WI MAIL TBC MPC SC LSL MC O&I BT LM and the Pass cards `Pass (1)` .. `Pass (5)`
+(17); trains 2 4 3/5 5 4/6 6 7/8 (the N/M variants after their trains: `rl_train_types`); 76 hexes;
+48 tiles.
 
 These are **not** the frozen layout's orders: 1830's action layout keeps its historical hex and
 tile orders (`action_hex_order`, `action_tile_order`), and its descriptors map them into the map /
@@ -287,6 +298,7 @@ re-converted dataset).
 | 1822PNW | `1822PNW-v1` | 197,711 | `9e28492a5e6f1838` |
 | 1822MX | `1822MX-v1` | 256,264 | `3e7e94f94384898b` |
 | 1822CA | `1822CA-v1` | 390,157 | `c65c38fd4001b44f` |
+| 1846 | `1846-v1` | 23,106 | `a8c43a968b2bfa9e` |
 | TEST-5SHARE (test builds only) | `TEST-5SHARE-v1` | 26,513 | `7196801649141472` |
 
 The registry builds a title's layout on its first use (`rl::registry`, one `OnceLock` per title
@@ -359,7 +371,10 @@ index path"), and the generator API (`rl_legal_indices`, ...) refuses 1830 ("ind
 factored_legal_indices"). `rl_title_status` / `rl_layout_info` report the kind (`"none"`,
 `"factored"`, `"generator"`); `rl_encoder_ready` stays false for 1867 and the 1822 family (the
 generic encoder is package B's). No registered title is "not bridge-ready" any more; the seam
-stays for the next title (`rl::tests::titles_without_a_layout_refuse_every_index_path`).
+stays for the next title (`rl::tests::titles_without_a_layout_refuse_every_index_path`). 1846 is
+`Generator` too (§10) but the first title whose layout precedes its token encoder:
+`GameTitle::rl_token_encoder_ready` (default true) is false for it, so `rl_spec_for` builds no spec
+for it, `rl_spec_info` refuses it and the encoder's per-title tests skip it until the encoder step.
 
 ## 8. The 1867 layout (`1867-v1`)
 
@@ -800,10 +815,133 @@ router still takes ~30 ms a call on average and up to 5-9 s on the densest maps)
 self-play worker's legal list per random-walk position: 1822 22.8 -> 5.6 ms, PNW 42.0 -> 7.5,
 MX 7.6 -> 3.7, CA 10.5 -> 4.1.
 
-## 10. What the schema cannot express yet
+## 10. 1846's layout (`1846-v1`) -- draft
 
-Nothing the 1830, 1867 or 1822-family generators produce: every move of every registered title has
-exactly one index and a descriptor that names it (§8, §9). What is left, for the next titles and
+*Step 1 of making 1846 an RL title (2026-12-17, branch `claude/rl-1846`; the encoder, the pipeline's
+`TitleSpec`, start files, recipes, bots and search are later steps).* 1846 moved from the rules
+titles (`title::rules_titles`) into the RL registry (`title::all_titles`) with `rl_layout_kind`
+`Generator`; the site's trimmed wasm package (`site-titles`) keeps it a rules title, so the site plays
+it exactly as before. A registry layout from title data (`rl/g1846.rs::block_specs`: the 1846 family
+table's company abilities, the trains' N/M variants, the market's par cells), 23,106 indices,
+fingerprint `a8c43a968b2bfa9e`; the index function `rl/g1846.rs::move_key` maps every move of
+1846's generator (`g1846/legal.rs`, `legal_or.rs`) to exactly one index. The index API is §8's
+(Python `rl_legal_indices`, `rl_legal_moves_json`, `rl_decode_index`, `rl_apply_index`,
+`rl_price_range`, the `g1846` branch; Rust `rl_g1846_*`). The cross-player policy is the title's
+(`RESTRICTED`: no train from another player's corporation, no private or minor of another player's;
+the generator's fallback offers them where nothing else is left), `policy="rules"` = Ruby's set;
+indices mean the same move under either.
+
+| Block | Family | Offset | Size | Axes | Generator moves |
+|---|---|---|---|---|---|
+| Pass | Pass | 0 | 1 | - | every pass (the draft's last card, a track step, BuyTrain, BuyCompany, a company pair's end, the Steamboat's skip) |
+| Draft | Draft | 1 | 17 | companies (the privates, MS, BIG4, the Pass cards) | DraftDistribution: take an offered card (the price is the state's) |
+| Par | Par | 18 | 77 | majors x par cells $40 .. $150 | BuySellParShares |
+| BuyShares | BuyShares | 95 | 14 | majors x {`source:ipo` (the treasury), `source:market`} | a 10% certificate (any one of a holder) |
+| BuyShares.president | BuyShares | 109 | 7 | majors x {`source:market`}; flag `president_cert` | the receivership buy of the pool's president's certificate (the site's 20%) |
+| SellShares | SellShares | 116 | 70 | majors x percent 10 .. 100 | a player's bundle (the stock round, the president's emergency sale) |
+| IssueShares | IssueShares | 186 | 10 | percent | the operating corporation's issue, or its emergency issue in BuyTrain |
+| RedeemShares | RedeemShares | 196 | 10 | percent | a redemption |
+| BuyCompany | BuyCompany | 206 | 12 | companies but the Pass cards; price `company_purchase` | a private or a minor's card at $1 .. face |
+| Assign | Assign | 218 | 228 | via MPC / SC / BT x map hexes | MPC's, the Steamboat's, Boomtown's hex |
+| Assign.corporation | Assign | 446 | 27 | via MPC / SC / BT x corporations (majors, minors) | the Steamboat's corporation or minor |
+| PlaceToken | PlaceToken | 473 | 304 | city slots (every hex x 4: Chicago's four cities, the superset of §9) | a station (a reserved / teleport city included) |
+| PlaceToken:C&WI | PlaceToken | 777 | 4 | via C&WI x D6's slots | C&WI's token in Chicago |
+| BuyTrain.depot | BuyTrain.depot | 781 | 7 | trains | the depot's next train as the variant named (4 or 3/5, ...) |
+| BuyTrain.pool | BuyTrain.pool | 788 | 7 | trains | a discarded train as it is |
+| BuyTrain.pool.variant | BuyTrain.pool | 795 | 6 | variant trains x {`train_variant:other`} | a discarded train as the other variant of its pair (the train named is the one the buyer gets) |
+| BuyTrain.corp | BuyTrain.corp | 801 | 63 | corporations x trains; price `train_transfer` | another corporation's train as it is, $1 .. the buyer's cash |
+| BuyTrain.corp.variant | BuyTrain.corp | 864 | 54 | corporations x variant trains x {`train_variant:other`}; `train_transfer` | another corporation's train as its other variant |
+| DiscardTrain | DiscardTrain | 918 | 7 | trains | a crowded corporation's discard |
+| Dividend | Dividend | 925 | 3 | payout, half, withhold | Dividend |
+| RunRoutes | RunRoutes | 928 | 1 | - | the router's run (a receivership corporation's one move) |
+| Bankrupt | Bankrupt | 929 | 1 | - | the president's bankruptcy |
+| LayTile | LayTile | 930 | 21,888 | 76 hexes x 48 tiles x 6 | TrackAndToken's lays |
+| LayTile:LSL / :MC / :O&I / :LM | LayTile | 22,818 | 72 / 36 / 36 / 144 | via the company x its ability's hexes x tiles x 6 | the companies' lays (MC, O&I and Little Miami lay pairs) |
+
+Choices of the layout:
+
+- **The draft** is the appended family `Draft` (id 31): a card is taken, not bid on (no price
+  decision; the last card's discount is the state's). The generator offers the chooser only their
+  own cards (the blind draft); see the open questions.
+- **Train variants.** A train's type is its current name; Ruby lets the buyer of another
+  corporation's train, or of a discarded one, take it as either variant of its N/M pair, and both
+  are moves. The train field names the type the BUYER gets; a purchase that turns the train into
+  its other variant is the `.variant` block (choice `train_variant:other`, id 32), so the
+  as-it-is purchases have 1830 / 1867 / 1822's shape. The depot's next train is always its base
+  type: `BuyTrain.depot` names the variant directly, as 1822 names the L card's 2.
+- **One move per train type.** 1846's generator offers every train of a crowded corporation and
+  every train another corporation holds (the site lists them); trains of one type are
+  interchangeable, so the index API keeps the first of each (`rl::g1846::rl_moves`) -- the 1867 and
+  1822 generators offer one per type. They differ at most in Ruby's `operated` flag, which no rule
+  reads before the next OR's reset (a corporation that has not run this OR holds only trains that
+  have not run; trains change hands in the operating corporation's BuyTrain, after its run). The
+  fuzz checks every dropped move against the kept one.
+- **City slots** are §9's superset (every hex x the most cities of any tile: 4).
+- **Not in the layout**: the generator's replay-only classes (`g1846_generator_status`), e.g. a
+  player's `buy_company` in the stock round.
+
+Verification (2026-12-17):
+
+- **Layout** (`rl::g1846::tests::layout_blocks`, `index_of_matches_the_descriptors`,
+  `the_index_paths_stay_apart`; `tests/test_rl_g1846_index.py`): blocks contiguous, descriptors
+  distinct, nothing dead, price kinds exactly on the three priced blocks; the fingerprint pinned in
+  `rl::tests`; every earlier pin, `global_vocab_ids_are_pinned` (extended by the two new ids) and
+  the 1846 neutrality pins unchanged.
+- **Fuzz through the index API** (`rl::g1846::tests::index_fuzz_1846`; more seeds:
+  `G1846_INDEX_SEEDS=n ... index_fuzz_many -- --ignored`): 3-5 players x {base, `first_ed`,
+  `second_ed_co`, `issue_until_dividends`, `second_ed_co` + `issue_until_dividends`} x {the title's
+  policy, the rules'}, every game to its end. At every state: every move indexed, indices distinct,
+  each descriptor against its move (entity, via, hex / city, tile / rotation, percent, par $,
+  certificate holder and president flag, train type, variant choice and where the train is, price
+  kind), both ends of every price range applied, every dropped same-type train move leaving the
+  kept one's state (train ids, order and `operated` aside); decode of the chosen index at a random
+  price gives the move back, and apply-by-index leaves the state (serialized, the 1846 state
+  included) and logs the dict apply-by-move does.
+
+  | Run | Walks (finished) | States | Legal moves indexed | Most in a state | Price ends applied | Dropped same-type moves checked |
+  |---|---|---|---|---|---|---|
+  | default (`index_fuzz_1846`, 1 seed, ~12 s on 12 threads) | 30 (30) | 11,615 | 100,175 | 117 | 8,264 | 1,923 |
+  | `G1846_INDEX_SEEDS=3` (`index_fuzz_many`) | 90 (90) | 33,985 | 288,470 | 120 | 23,664 | 5,295 |
+
+  Every block was offered and played (the rarest: `BuyTrain.pool` / `.pool.variant` 8 offers each,
+  `DiscardTrain` 15). No state ever offered two passes or two moves of one index outside the
+  same-type train blocks.
+- **Index-level corpus check** (`scripts/g1846_completeness.py --index`, the 2026-10 scrape, the
+  rules' moves): at every decision the generator matches exactly once (and every `run_routes`),
+  exactly one index, decode gives the row back at the recorded price, and apply-by-index leaves the
+  recorded action's state (`g1846_snapshot` with certificates, trains and tiles by kind).
+  The first 600 games of the scrape (`human_games/scrape_2026_10/1846`, `--limit 600`): **215,685
+  decisions (188,950 the generator matched + 26,735 runs), exactly one index each; 0 ambiguous, 0
+  decode and 0 apply mismatches**; 21 policy-excluded (legal under the rules, outside `RESTRICTED`).
+  The generator level's own unmatched decisions there (3,338; in a 120-game breakdown all
+  corporations' issues and redemptions later in the turn -- rules 6.2, the generator's default since
+  2026-12-01, where the records followed Ruby's timing) and one refused record are not the layout's.
+  A record without a variant buys the train as the variant it is (Ruby's `Train#variant=` ignores
+  nil); the generator-level matcher reads it as the base type, so 11 such purchases in a 24-game
+  sample "matched" there the other variant's move (the index level matches them right).
+- **Legal-move walks** (`scripts/legal_move_walk.py`): the six RL titles' `all` digest
+  `ca92d55d...` and the 1817 / 1846 / 1871 generator walks are the same before and after; the new
+  `1846rl` walk (the 18 1846 cases through the index API) digests to `63e9e5fa3fe5...`, apart from
+  `all`.
+
+Open questions for the next steps:
+
+- **The draft's hidden information.** The legal set reveals only the chooser's own offered cards,
+  but the state (and `g1846_sync_round_view`, which reports the draft as a stock round) holds every
+  player's picks and the deck's order: the encoder must hide the other players' picks and the deck
+  until the draft ends, and a value trained on full information there would cheat.
+- **Receivership.** A receivership corporation has no president (`g1846_acting_player` is None):
+  its run is one move (the router's: forced), but a crowded receivership corporation holding trains
+  of several types has a real discard decision that no seat owns. The pipeline must play it by a rule
+  (e.g. the first index, or Ruby's) or attribute it to a seat; the encoder needs an acting seat
+  either way.
+- **Search.** The Rust tree's `TreeMoves::Generator` knows 1867's and the 1822 family's move types
+  only: a 1846 root errs there until its branch is added.
+
+## 11. What the schema cannot express yet
+
+Nothing the 1830, 1867, 1822-family or 1846 generators produce: every move of every registered title
+has exactly one index and a descriptor that names it (§8, §9, §10). What is left, for the next titles and
 the model:
 
 1. **Per-variant knowledge in the 1822 layouts.** Most blocks come from title data (the family
