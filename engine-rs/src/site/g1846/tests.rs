@@ -608,3 +608,56 @@ fn rules_6_2_an_issue_after_step_a_is_refused_and_the_variant_takes_it() {
         }
     }
 }
+
+/// The view's `ic` (docs/SITE_ENGINE_RS_1846.md §16), Ruby's `hex.tile.icons.map(&:name)`, at every position of the
+/// fixtures: on the map's tile the engine's icons of the hex (`G46State.icons`), on a laid tile its sticky ones only
+/// (Ruby's `Hex#lay`: IC's `ic` icons stay on the map's tile), in Ruby's order; and two openings as Ruby (Opal) has
+/// them (the site's `test/rust/specs.cjs` checks every hex at every 5th action against Ruby's tile).
+#[test]
+fn the_view_sends_each_hexs_icons_as_rubys_tile_has_them() {
+    let sticky = |hex: &str, name: &str| -> bool {
+        let fam = crate::title::g1846::FAMILY.hex_dsl_all;
+        let dsl = fam.iter().find(|(c, _, _)| *c == hex).map_or("", |(_, d, _)| *d);
+        super::view::dsl_icons_sticky(dsl).iter().any(|(n, s)| n == name && *s)
+    };
+    let (mut positions, mut laid_with_icons, mut pre_with_icons) = (0, 0, 0);
+    for (name, data) in fixtures() {
+        let mut g = SiteGame::load(&rubys_timing(data)).unwrap();
+        g.site_log = false;
+        loop {
+            positions += 1;
+            let hexes = super::view::hex_states(&g);
+            for (hi, h) in g.game.hexes.iter().enumerate() {
+                let ic: Vec<String> = hexes[&h.id]["ic"].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap().to_string()).collect()).unwrap_or_default();
+                assert_eq!(hexes[&h.id].get("ic").is_some(), !ic.is_empty(), "{name} {}: an empty `ic` is left out", h.id);
+                assert_eq!(ic, super::view::tile_icons(&g.game, hi));
+                let left = g.game.g46().icons.get(&h.id).cloned().unwrap_or_default();
+                if crate::g1846::track::tile_laid(&h.tile) {
+                    let want: Vec<String> = left.iter().filter(|n| sticky(&h.id, n)).cloned().collect();
+                    assert_eq!(ic, want, "{name} @{} {} (laid {})", g.current_action_id, h.id, h.tile.id);
+                    assert!(!ic.iter().any(|n| n == "ic"), "{name} {}", h.id);
+                    laid_with_icons += usize::from(!ic.is_empty());
+                } else {
+                    assert_eq!(ic, left, "{name} @{} {}", g.current_action_id, h.id);
+                    pre_with_icons += usize::from(!ic.is_empty());
+                }
+            }
+            if g.done() {
+                break;
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+        assert!(g.stopped.is_none(), "{name}: {:?}", g.stopped);
+    }
+    eprintln!("ic: {positions} positions, hex positions with icons: {pre_with_icons} on the map's tile, {laid_with_icons} on a laid tile");
+    assert!(laid_with_icons > 100 && pre_with_icons > 1000, "{laid_with_icons} {pre_with_icons}");
+    // 10264's opening (Ruby's, Opal's setup): the Lake Shore Line and the Steamboat in play, Little Miami removed --
+    // D14 keeps its port and the LSL's icon, G13 has none, IC's hexes their `ic`
+    let (_, data) = fixtures().into_iter().find(|(n, _)| n == "10264.json").unwrap();
+    let g = SiteGame::load(&data).unwrap();
+    let hexes = super::view::hex_states(&g);
+    assert_eq!(hexes["D14"]["ic"], json!(["port", "lsl"]), "{}", hexes["D14"]);
+    assert!(hexes["G13"].get("ic").is_none(), "{}", hexes["G13"]);
+    assert_eq!(hexes["E5"]["ic"], json!(["ic"]));
+    assert_eq!(hexes["I1"]["ic"], json!(["port", "meat", "20"]));
+}
