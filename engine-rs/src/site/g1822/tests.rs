@@ -695,3 +695,54 @@ fn snapshot_says_each_company_revenue() {
     }
     assert!(checked > 20, "{checked}");
 }
+
+/// A city's reservations in the view are Ruby's positions (`view::city_res`: `null` where a reservation was taken up,
+/// trailing empty places left off), at every position of the fixtures, while the shadow key keeps Ruby's compacted
+/// list (`lib/engine_shadow.rb`: `city.reservations.compact`).
+#[test]
+fn the_view_sends_reservations_by_slot_and_the_key_compacted() {
+    let (mut positions, mut gaps) = (0, 0);
+    for name in FIXTURES {
+        let mut g = SiteGame::load(&fixture(name)).unwrap();
+        g.site_log = false;
+        loop {
+            positions += 1;
+            let hexes = super::view::hex_states(&g);
+            let st = g.game.g();
+            for h in &g.game.hexes {
+                for ci in 0..h.tile.cities.len() {
+                    let stored = st.city_reservations.get(&format!("{}#{ci}", h.id)).cloned().unwrap_or_default();
+                    let want = super::view::city_res(&stored);
+                    let got = &hexes[&h.id]["res"];
+                    if want.is_empty() {
+                        assert!(got.is_null() || got[ci] == json!([]), "{name} {} {ci}: {got}", h.id);
+                        continue;
+                    }
+                    assert_eq!(got[ci], json!(want), "{name} @{} {} city {ci}", g.current_action_id, h.id);
+                    assert!(want.last().is_some_and(Option::is_some));
+                    if want.iter().any(Option::is_none) {
+                        gaps += 1;
+                    }
+                }
+            }
+            if g.done() {
+                break;
+            }
+            while !g.done() && g.process_next().is_none() {}
+        }
+        let key = super::key::key(&mut g, None);
+        for (place, ids) in key["reservations"].as_object().unwrap() {
+            assert!(ids.as_array().unwrap().iter().all(Value::is_string), "{name} {place}: {ids}");
+        }
+    }
+    eprintln!("reservations by slot: {positions} positions, {gaps} city positions with an empty place before a reservation");
+}
+
+#[test]
+fn city_res_keeps_rubys_places() {
+    let s = |x: &str| Some(x.to_string());
+    assert_eq!(super::view::city_res(&[None, s("7")]), vec![None, s("7")]);
+    assert_eq!(super::view::city_res(&[s("CPR"), None, None]), vec![s("CPR")]);
+    assert!(super::view::city_res(&[None, None]).is_empty());
+    assert!(super::view::city_res(&[]).is_empty());
+}

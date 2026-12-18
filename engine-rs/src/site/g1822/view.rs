@@ -151,7 +151,17 @@ pub fn last_run(g: &SiteGame, sym: &str) -> Value {
     super::super::view::last_run(g, sym)
 }
 
-/// The board's hexes: tile key, tokens per city slot, reservations per city.
+/// A city's reservations by slot, as Ruby's `City#reservations` holds them (the engine's positional model, read
+/// as it is): the n-th entry is the n-th slot's, `None` an empty place (a reservation taken up by its home token,
+/// Ruby's `remove_reservation!`, leaves `nil` where it was: game 50's AF12 after the gray M7, `[nil, "7"]`, minor 7's
+/// reservation in slot 1). Trailing empty places are left off (they hold no slot); a city with none is empty.
+pub fn city_res(v: &[Option<String>]) -> Vec<Option<String>> {
+    let n = v.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    v[..n].to_vec()
+}
+
+/// The board's hexes: tile key, tokens per city slot, reservations per city by slot (`city_res`: Ruby's positions,
+/// `null` an empty place; the shadow key keeps Ruby's compacted list, `key.rs`).
 pub fn hex_states(g: &SiteGame) -> Value {
     let game = &g.game;
     let st = game.g();
@@ -185,7 +195,7 @@ pub fn hex_states(g: &SiteGame) -> Value {
             let mut any_res = false;
             let res: Vec<Value> = (0..h.tile.cities.len())
                 .map(|k| {
-                    let r: Vec<String> = st.city_reservations.get(&format!("{}#{k}", h.id)).map(|v| v.iter().flatten().cloned().collect()).unwrap_or_default();
+                    let r = city_res(st.city_reservations.get(&format!("{}#{k}", h.id)).map_or(&[], Vec::as_slice));
                     if !r.is_empty() {
                         any_res = true;
                     }
