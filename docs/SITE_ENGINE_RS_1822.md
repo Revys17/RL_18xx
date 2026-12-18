@@ -1014,8 +1014,8 @@ before one; the key's `reservations` all strings), `city_res_keeps_rubys_places`
 **Gate** (the head; `taskset -c 24-31,56-63 nice -n 19`): `cargo test --release --no-default-features --features site`
 **514 passed, 0 failed, 18 ignored**; `--features python` (PYO3_PYTHON the worktree's venv) **408 passed, 0 failed, 15
 ignored**; `cargo check --target wasm32-unknown-unknown` with `--features wasm` and `--features wasm,site-titles`
-clean; default `cargo check` clean; `uv run pytest tests/`: the pre-push hook's suite, run at this head (its result
-is in the commit after this section's: the suite runs ~1.5 h on the shared cores).
+clean; default `cargo check` clean; `uv run pytest tests/` (the pre-push hook's suite, `CUDA_VISIBLE_DEVICES` empty)
+**2273 passed, 7 skipped, 2 deselected (benchmark), 0 failed** (1 h 28 min on the shared cores).
 
 **The site's checks** (living-board `docs/RUST_ENGINE.md` §19.3; the package built from this branch):
 - `test/rust/specs.cjs` (extended: each city's reservations as each page draws them, slot by slot, against Ruby's), every
@@ -1030,3 +1030,7 @@ is in the commit after this section's: the suite runs ~1.5 h on the shared cores
   (59,469 moves, 57,260 accepted on both, the rest the records' own refusals and stops as before): **every game's record
   identical**. :9301's games and production's: rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` (the re-pin to this branch).
 - The site's parity, hands and words checks: as before (living-board `docs/RUST_ENGINE.md` §19.3).
+- rl18xx-next pins `1739502` (`0de44f0`, package `17395029c64e`); the commit after it adds only the pytest result above,
+  so its `engine-rs/` is the pin's byte for byte. Production's 44 games, :9301's games and the pages' engine on both
+  packages: rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` and `DEPLOY.md` -- every record identical, every key and menu
+  identical, the views only by the new fields.
