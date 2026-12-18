@@ -742,6 +742,7 @@ fn the_view_sends_reservations_by_slot_and_the_key_compacted() {
 fn city_res_keeps_rubys_places() {
     let s = |x: &str| Some(x.to_string());
     assert_eq!(super::view::city_res(&[None, s("7")]), vec![None, s("7")]);
+    assert_eq!(super::view::city_res(&[None, None, s("7")]), vec![None, None, s("7")]);
     assert_eq!(super::view::city_res(&[s("CPR"), None, None]), vec![s("CPR")]);
     assert!(super::view::city_res(&[None, None]).is_empty());
     assert!(super::view::city_res(&[]).is_empty());
