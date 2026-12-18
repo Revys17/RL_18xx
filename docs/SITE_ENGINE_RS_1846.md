@@ -104,7 +104,8 @@ range is `g1846::PLAYERS` = (3, 5), its rules `g1846::RULES`.
   "minor" / "major"), with `receivership`, `ipoPct` (the treasury's percent: "Treasury", G1846's `ipo_name`),
   `poolPct`, `par` (the market price once parred: `always_market_price`), `trains[].obsolete`; `companies[]` in Ruby's
   `@companies` order without the Pass cards, `owner` null for every company while the draft runs; `hexes[h].asg` (SC,
-  MPC, BT) and `hexes[h].res` (`[[city, [reservation...]]]`: a corporation's reserved slot, C&WI's); `round.label`
+  MPC, BT), `hexes[h].res` (`[[city, [reservation...]]]`: a corporation's reserved slot, C&WI's) and `hexes[h].ic` (the
+  names of the icons on the hex's tile now, Ruby's `hex.tile.icons.map(&:name)`: §16); `round.label`
   "Operating Round 2.1 (of 2)"; `trainLimit` the phase's; `bids`, `auction` empty.
 - **`g1846`**: `draft {chooser, deckSize, drawSize, picks {player: count}, lastCompany {sym, name, price, value, floor,
   forcedAt} | null}` (during the draft; §7), `removedCompanies [{sym, name}]`, `removedCorporations [{sym, name,
@@ -538,3 +539,37 @@ the menu's `issueTiming.closed` and the posted issue refused with 6.2's words, R
 1339 / 1343 (`issue_until_dividends`: the issue after a lay taken, every Ruby check row `equal`).
 
 **The gate** at the code head: RUST_PORT_1817_1871_1846.md §12.53.
+
+## 16. The view's icons per hex, `ic` (2026-12-18, branch `site/view-icons-res` from master 1761be3)
+
+The site's Rust pages drew 1846's icons from the title pack -- one seed's preprinted icons, none on a laid tile --
+because the view did not say which icons a hex's tile holds (living-board `docs/RUST_ENGINE.md` §18.4: 35,383 of
+37,924 checked hex positions as Ruby's tile). Commit `4d48b73`, `src/site/g1846` only:
+
+- `view.rs` **`tile_icons(game, hex index)`**: the names of the icons on the tile the hex holds now, in Ruby's order --
+  Ruby's `hex.tile.icons.map(&:name)` -- derived read only from the engine's `G46State.icons` (the hex's printed icons
+  less every name Ruby took off: `G1846::Game#setup`'s `remove_icons` for the seed's removed companies and
+  corporations, `event_close_companies!`'s LSL and Little Miami icons, `event_remove_bonuses!` /
+  `remove_steamboat_bonuses!`'s ports and bonuses, `TrackAndToken#lay_tile_action`'s LSL icon on an upgrade; Opal's
+  semantics, as the engine's `g1846_remove_icons` notes). The engine keeps them by hex through the lays; Ruby's
+  `Hex#lay` hands a laid tile its own icons, then the old tile's **sticky** ones (a copy each, handed on again at the
+  next lay) but one of a name the new tile has of its own (`next if new_icons[icon.name]&.pop`), and leaves the rest on
+  the old tile. So: on the map's tile, the engine's list; on a laid tile, the tile's own icons (from its DSL; 1846's
+  supply tiles have none) and the engine's list's sticky icons (their stickiness from the hex's printed DSL, matched in
+  order: the list is the printed one less whole names), less one per name the tile has. IC's `ic` icons (E5, F6, G5,
+  H6, J4) are not sticky: they leave with the first lay, as in Ruby.
+- `view.rs` **`dsl_icons_sticky(dsl)`**: a tile DSL's icons with their stickiness (Ruby's `Tile#part`: `name:` or the
+  image's last path part; `sticky` is `!!params['sticky']`).
+- `view.rs` **`hex_states`**: each hex gains **`ic`** (`["port", "lsl"]`), left out when empty.
+
+**Unchanged**: `G46State` and every field of it (the RL encoder v4's hex icon columns read `icons`), `src/g1846`, the
+shadow key, every other module. The client's part (living-board `view-icons-res`): `HexState.gone` from `ic`
+(`steps.ts RubyIcons`), the title pack's 1846 drawings the printed map's; `test/rust/specs.cjs` then finds every 1846
+hex's marks on Rust as Ruby's tile: **37,924 / 37,924** (8 fixtures that load on Rust, every 5th action).
+
+**Test** `the_view_sends_each_hexs_icons_as_rubys_tile_has_them` (`tests.rs`): every position of the nine 1846 fixtures
+(3,191 positions; 48,139 hex positions with icons on the map's tile, 3,476 on a laid tile): `ic` is the engine's list on
+the map's tile, its sticky part on a laid tile, never IC's icon there; 10264's opening as Ruby has it (D14 `port`,
+`lsl`; G13 none, Little Miami removed; E5 `ic`; I1 `port`, `meat`, `20`).
+
+The checks and the gate: `SITE_ENGINE_RS_1822.md` §8.14 (one branch, both changes).
