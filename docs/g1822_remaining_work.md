@@ -927,8 +927,11 @@ overrides, and what the engine does for each:
   turn — its ability also opens the Token step); P13 sawmill
   (AssignSawmill: assign, then open +$20 for all / closed +$10 for the
   owner; best single run, ×2 for an E-train or a destination run through
-  it); P22 / P23 mail, P24 / P25 small mail (phase subsidy, interleaved
-  with the large ones as `mail_contract_bonus`); P26 / P27 grain trains;
+  it); P22 / P23 mail, P24 / P25 small mail (phase subsidy: as the card is
+  written since 2026-12-19, every small contract once the company has run
+  any train; Ruby's `mail_contract_bonus`, one train per contract, is the
+  optional rule `small_mail_one_per_train` -- "Small mail contracts as
+  written" under CA known issues); P26 / P27 grain trains;
   P11 tax haven holding several shares (TAX_HAVEN_MULTIPLE).
 * **Routes.** The Route step's choices: attach the pullman (CA: "<name>+<2d>",
   d cities / offboards, towns up to 2d plus the cities' unused share, every
@@ -1014,6 +1017,47 @@ filtered).
 
 ### CA known issues
 
+* **Small mail contracts as written (the user's ruling, 2026-12-19).** The card (P24 / P25): "Pay
+  phase-based rate of $10 (yellow)/$20 (green)/$30 (brown)/$40 (grey) to the treasury of the company. The
+  company must operate a train to claim the mail income." The user: "as written, small mail contracts
+  should just pay out if you operate any train, including permanent Ls, and they shouldn't have a
+  one-per-train limit." Ruby's CA `mail_contract_bonus` gives each contract a train of its own: at most
+  one small contract per route, and when the routes are fewer than the contracts each route takes only
+  the bigger of the next large bonus and the small rate (2 small contracts, 1 train, green: $20; 1 large
+  + 1 small, 1 train: only the bigger). **The engine's default since 2026-12-19:** once the company has
+  run at least one route this OR (any train, L / LP included: the routes the Route step recorded), every
+  small contract it owns pays the phase's rate (`small_mail_subsidy`: $20 in phases 3-4, $30 in 5-6, $40
+  in 7; the card's $10 yellow never pays -- only majors acquire P24 / P25, from phase 3); total = the
+  large bonuses, unchanged (one per contract and per route, best first, no L / LP: the errata) + small
+  contracts x rate; no route, nothing (`g1822::ca_route::ca_mail_total`, cargo tests
+  `ca_route::tests::small_mail_*`). **Ruby's reading is the engine's optional rule
+  `small_mail_one_per_train`** ("Small mail contracts: one per train (18xx.games)";
+  `title::g1822ca::OPTIONAL_RULES`, the title's only rule; Ruby has none), so games played under Ruby
+  replay as played. It is on wherever a recorded game is replayed: the replay harness adds it
+  (`tests/title_replay_harness.RUBY_REPLAY_RULES`, `replay_game(..., ruby_rules=True)` by default), the
+  importer replays and records every 1822CA human game under it (`titles.TitleSpec.import_rules`; the
+  record's `rules` stays `base`, its `optional_rules` and `import_rules` name the rule; the token encoder
+  does not flag it: no legal move changes, only a subsidy the engine computes), and the bots
+  (`rl18xx/agent/advisor/titled.py`) and the 1822 analysis (`titled_analysis.py`) follow a site game
+  that names it in `settings.optional_rules` under it (`TitleSpec.engine_rules`). Self-play, the evals
+  and the start files play the default; the site passes the rule on games begun before the ruling.
+  Impact on recorded games (the 187-game CA scrape): with the rule every game replays as before (the
+  2 known rejections unchanged); without it 50 games differ, 34 of them stop part-way (a richer major's
+  MinorAcquisition step, a sale, a token, a merge) -- the reason recorded games need the rule. The 8
+  Ruby fixtures replay the same either way (no run with fewer trains than contracts);
+  `tests/test_g1822ca_small_mail.py` vendors scrape game 264484 (GTP, both small contracts, one 7-train in
+  phase 7: Ruby $40, the card $80). Start files: the 138 SR1-end starts replay unchanged; of the 680
+  mid-game cuts, 6 replay at other treasuries and 1 no longer replays (264405's SR6 cut in
+  `midgame_positions_1822CA_3p.jsonl`: its log stops at action 510, a merge refused at a richer GNWR's
+  BuyTrain) -- drop that cut (or rebuild the files: `build_generic_start_positions.py` replays the human
+  games under the rule and checks every cut under the default, so a rebuild leaves that game out) before
+  a CA run, or it counts as a skipped start. Fixed-seed walks (`scripts/legal_move_walk.py`): only 1822CA's
+  digest moves (43b72b21... -> 7b59e0e4...; 6 of its 8 walks differ, from position 224-556 on; `all`
+  ed6cdfb6... -> 328965aa...); every other title's digest and the 1830 / 1867 / 1822 neutrality pins are
+  unchanged. The site's `ca_walks_are_pinned` (`src/site/g1822/tests.rs`) re-pinned its 4p and 5p walks;
+  under `small_mail_one_per_train` all four are the old pins (Ruby's computation exactly). CA self-play /
+  eval games saved before this change were played under Ruby's reading without naming it: they replay as
+  played only with the rule added.
 * **Fixed 2026-11-14: a grain name left on a train** (a policy game, the SL smoke checkpoint at T 0.5,
   died on `Choose.grain ["route:grain", "LP-G", "0"] is not in the layout`: GT was offered the grain
   train for a train still named "LP-G"). **The cause is Ruby's; the engine mirrored it until 2026-12-03 and

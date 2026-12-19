@@ -132,8 +132,11 @@ def rust_dump(game: dict) -> list[dict]:
     seat = {p["id"]: i + 1 for i, p in enumerate(game["players"])}
     rules = list((game.get("settings") or {}).get("optional_rules") or [])
     # the engine's own optional rules that are Ruby's behaviour (`--rust-rules`, e.g. 1846's issue_until_dividends:
-    # a game recorded under Ruby's rules replays under them)
-    rules += [r for r in RUST_RULES.get(title, ()) if r not in rules]
+    # a game recorded under Ruby's rules replays under them; by default the harness's RUBY_REPLAY_RULES, 1822CA's
+    # small_mail_one_per_train)
+    from tests.title_replay_harness import RUBY_REPLAY_RULES
+
+    rules += [r for r in RUST_RULES.get(title, RUBY_REPLAY_RULES.get(title, ())) if r not in rules]
     try:
         rust = engine_rs.BaseGame.new_titled(
             title, {base + s: f"Player {s}" for s in seat.values()}, rules or None, game_seed(game)
@@ -476,9 +479,10 @@ def main() -> int:
     ap.add_argument("--gems", default="logs/ruby/gems", help="persistent gem dir (require_all)")
     ap.add_argument("--work", default="logs/ruby/dumps", help="where Ruby dumps are cached")
     ap.add_argument("--refresh", action="store_true", help="re-run cached Ruby dumps")
-    ap.add_argument("--rust-rules", default="", help="optional rules added to the Rust side only (comma-separated): "
+    ap.add_argument("--rust-rules", default=None, help="optional rules added to the Rust side only (comma-separated): "
                     "engine-rs's own rules that are Ruby's behaviour, e.g. 1846's issue_until_dividends, so a recorded "
-                    "game replays as Ruby played it (docs/RUST_PORT_1817_1871_1846.md §12.53)")
+                    "game replays as Ruby played it (docs/RUST_PORT_1817_1871_1846.md §12.53); default the replay "
+                    "harness's RUBY_REPLAY_RULES (1822CA: small_mail_one_per_train), '' for none")
     ap.add_argument("--jobs", type=int, default=6, help="parallel Ruby containers")
     ap.add_argument("--verbose", action="store_true", help="print the first 8 differing rows")
     ap.add_argument("--tokens", action="store_true", help="also compare city tokens slot by slot (1822 family; "
@@ -492,7 +496,7 @@ def main() -> int:
     global TOKENS, LOADING
     TOKENS = args.tokens
     LOADING = args.loading
-    if args.rust_rules:
+    if args.rust_rules is not None:
         RUST_RULES[args.title] = [r for r in args.rust_rules.split(",") if r]
 
     corpus = Path(args.corpus_dir or f"human_games/{args.title}")

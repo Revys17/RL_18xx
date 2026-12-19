@@ -252,6 +252,30 @@ def test_optional_rules_only_on_request():
         assert mg.legal_actions(g).indices.tolist()  # replays under its rules
 
 
+def test_1822ca_replays_with_rubys_small_mail_contracts(records):
+    """1822CA's human games were played under Ruby's small mail contracts, the engine's optional rule
+    ``small_mail_one_per_train`` (``TitleSpec.import_rules``; the default -- self-play's -- pays them as the card is
+    written, the user's ruling of 2026-12-19): replayed and recorded under it, the record's rules combination still
+    ``base``; the other titles' records are as before. A site game naming the rule itself is in scope, the rule
+    once."""
+    rule = "small_mail_one_per_train"
+    record, _, importer = records["1822CA"]
+    assert record["optional_rules"] == [rule] and record["rules"] == "base" and record["import_rules"] == [rule]
+    assert gd.record_rules_name(record) == "base"
+    for title in ("1822", "1822PNW", "1822MX"):
+        other = records[title][0]
+        assert rule not in other["optional_rules"] and "import_rules" not in other, title
+    for _, g in gd.replay(record, [gd.record_decisions(record) - 1]):
+        assert list(g.optional_rules) == [rule]
+    flagged = fixture_game("1822CA")
+    flagged["settings"] = dict(flagged.get("settings") or {}, optional_rules=[rule])
+    assert gi22.scope_reason(flagged, "1822CA") is None
+    assert importer.optional_rules(flagged) == [rule]
+    assert importer.record_extra(flagged)["rules"] == "base"
+    other = dict(flagged, title="1822MX")  # the rule is 1822CA's alone
+    assert gi22.scope_reason(other, "1822MX") == "optional_rules"
+
+
 def test_finished_only_drops_unfinished_games(records):
     """A record that ends before the game does and one the replay rejects part-way are dropped (the family's
     ``supervised_finished_only``), counted by reason; without the option the rejected one is kept up to the

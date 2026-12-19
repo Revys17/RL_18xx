@@ -3,6 +3,7 @@ and rules the bots take, the bot's move as the site stores it, and the local sit
 replay harness's Ruby fixtures (tests/fixtures/1822CA) with a tiny untrained generic 1822CA checkpoint on CPU."""
 
 import copy
+import gzip
 import json
 from pathlib import Path
 
@@ -26,6 +27,10 @@ GAMES = {
     "5p": FIXTURES / "4.json",
 }
 SEVEN = FIXTURES / "2.json"  # 7 players: people only
+# An 18xx.games 1822CA game (anonymized, 3 players) whose phase-7 run of GTP -- both small mail contracts, one train --
+# pays $40 under Ruby's small mail contracts and $80 as the card is written (tests/test_g1822ca_small_mail.py).
+SMALL_MAIL = FIXTURES.parent / "1822CA_games" / "small_mail_264484.json.gz"
+RULE = "small_mail_one_per_train"
 
 
 @pytest.fixture(scope="module", params=sorted(GAMES), ids=sorted(GAMES))
@@ -127,3 +132,46 @@ def test_the_local_site_gets_the_1822ca_bots_move(hub):
     assert post["user_id"] == bot and post["last_id"] == view["last_id"]
     assert hub.games[(LOCAL, game["id"])].last_move["actor"]
     assert hub.events[-1]["level"] == "move"
+
+
+@pytest.fixture(scope="module")
+def flagged() -> dict:
+    """The small-mail game as the site holds a game begun before the ruling of 2026-12-19: flagged with the engine's
+    ``small_mail_one_per_train`` (Ruby's small mail contracts) in ``settings.optional_rules``."""
+    game = json.loads(gzip.decompress(SMALL_MAIL.read_bytes()))
+    game["settings"] = dict(game.get("settings") or {}, optional_rules=[RULE])
+    return game
+
+
+def test_a_flagged_game_is_followed_with_rubys_small_mail_contracts(flagged):
+    assert titled_problem(flagged) is None
+    live = TitledGame(flagged)
+    assert live.optional_rules == (RULE,) and list(live.raw.optional_rules) == [RULE]
+    captured = {}
+    report = replay_game(flagged, on_action=lambda rust, i, a: captured.setdefault("g", rust))
+    assert live.error is None and live.finished and report.finished
+    names = {i + 1: p["name"] for i, p in enumerate(flagged["players"])}
+    assert {names[live.seat_of(pid)]: int(v) for pid, v in live.raw.result().items()} == report.result
+    cash = lambda raw: {c.id: c.cash for c in raw.corporations}  # noqa: E731
+    assert cash(live.raw) == cash(captured["g"])  # Ruby's treasuries
+    unflagged = copy.deepcopy(flagged)
+    unflagged["settings"]["optional_rules"] = []
+    printed = TitledGame(unflagged)  # a game begun after the ruling: the card as written
+    assert printed.optional_rules == () and printed.error is None
+    assert cash(printed.raw) != cash(live.raw)
+    # the rule is 1822CA's alone: an 1822 game naming it is not one the bots take
+    assert "isn't supported" in titled_problem({**flagged, "title": "1822"})
+
+
+@pytest.mark.parametrize("count", [600, 900])
+def test_the_bots_play_a_flagged_game(flagged, policy, count):
+    game = active(flagged, count)
+    live = TitledGame(game)
+    assert live.error is None and not live.finished and live.optional_rules == (RULE,)
+    view = ruby_view(live, game)
+    result = policy.move(live, SiteView.parse(view), range(1, len(game["players"]) + 1))
+    action = result["action"]
+    stored = {**action, "id": game["actions"][-1]["id"] + 1, "user": view["entity"]["player"]}
+    after = copy.deepcopy(game)
+    after["actions"].append(stored)
+    assert live.update(after) and live.error is None and live.optional_rules == (RULE,)

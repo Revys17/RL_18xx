@@ -144,12 +144,19 @@ def main() -> int:
                 variants = {"base": [[]], "plus": [["higher_cert_limit"]], "both": [[], ["higher_cert_limit"]]}[
                     args.rules
                 ]
+            elif args.title == "1822CA":
+                # Ruby's small mail contracts (the engine's optional rule; its default, the card as written, is no
+                # rule Ruby can replay): the walks are for Ruby's replay
+                variants = [["small_mail_one_per_train"]]
             elif args.title != "1822":
                 variants = [[]]  # (the plus expansion is 1822's own)
             for rules in variants:
                 rep = walk(players, seed, rules, args.moves, policy, args.title)
                 prefix = "" if args.title == "1822" else f"{args.title}_"
-                suffix = "" if not rules else "_plus" if rules == ["plus_expansion"] else "_" + "_".join(rules)
+                if not rules or args.title == "1822CA":
+                    suffix = ""
+                else:
+                    suffix = "_plus" if rules == ["plus_expansion"] else "_" + "_".join(rules)
                 name = f"{prefix}fuzz_{players}p_s{seed}{suffix}"
                 if out:
                     (out / f"{name}.json").write_text(json.dumps(rep["game"]))

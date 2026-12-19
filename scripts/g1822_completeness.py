@@ -49,7 +49,7 @@ import engine_rs  # noqa: E402
 
 from rl18xx.agent.alphazero import generic_import_1822 as gi22  # noqa: E402
 from rl18xx.agent.alphazero.titles import rules_name  # noqa: E402
-from tests.title_replay_harness import SEAT_ID_BASE, game_seed, ruby_filtered_actions  # noqa: E402
+from tests.title_replay_harness import SEAT_ID_BASE, game_seed, ruby_filtered_actions, ruby_replay_rules  # noqa: E402
 
 TITLE = "1822"
 SKIP = {"run_routes"}
@@ -75,7 +75,7 @@ def audit_game(path: str) -> dict:
         return out
     base = SEAT_ID_BASE.get(TITLE, 0)
     seat = {p["id"]: base + i + 1 for i, p in enumerate(game["players"])}
-    rules = list((game.get("settings") or {}).get("optional_rules") or [])
+    rules = ruby_replay_rules(game)  # its own + Ruby's readings (1822CA's small_mail_one_per_train), as the importer
     try:
         g = engine_rs.BaseGame.new_titled(
             TITLE, {v: f"Player {v - base}" for v in seat.values()}, rules or None, game_seed(game)
@@ -205,8 +205,8 @@ def audit_game_index(path: str, apply_check: bool = True) -> dict:
     out["players"] = len(game["players"])
     base = SEAT_ID_BASE.get(TITLE, 0)
     seat = {p["id"]: base + i + 1 for i, p in enumerate(game["players"])}
-    rules = list((game.get("settings") or {}).get("optional_rules") or [])
-    out["rules"] = rules_name(TITLE, rules)
+    out["rules"] = rules_name(TITLE, list((game.get("settings") or {}).get("optional_rules") or []))
+    rules = ruby_replay_rules(game)  # its own + Ruby's readings (1822CA's small_mail_one_per_train), as the importer
     try:
         g = engine_rs.BaseGame.new_titled(
             TITLE, {v: f"Player {v - base}" for v in seat.values()}, rules or None, game_seed(game)

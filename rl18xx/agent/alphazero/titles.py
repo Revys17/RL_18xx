@@ -43,9 +43,14 @@ token encoder flags them (encoder v3, ``docs/rl_encoder.md``).
 its own, never played by self-play. 1846's ``issue_until_dividends``: the human games were played on 18xx.games under
 Ruby's issue / redeem timing (until Dividend), while the engine's default -- what self-play plays -- is the printed
 rule 6.2 (step A only); the rule puts the humans' late issues on offer where they were played, and the token encoder
-flags it (encoder v4). 1846 trains base rules only: its ``first_ed`` / ``second_ed_co`` games are left out. 1871 plays
-the code's rules (the engine's ``pdf_*`` options at their defaults, the user 2026-12-01): no optional rules, no import
-rule.
+flags it (encoder v4). 1846 trains base rules only: its ``first_ed`` / ``second_ed_co`` games are left out. 1822CA's
+``small_mail_one_per_train`` (the user's ruling, 2026-12-19): the engine's default pays the small mail contracts
+(P24 / P25) as the card is written -- each one the phase's rate once the company has run any train --, while Ruby,
+under which the human games were played, gives each contract a train of its own; the rule replays the human games'
+treasuries as played (the encoder does not flag it: it changes no legal move, only a subsidy the engine computes). A
+game that names an import rule in its own ``optional_rules`` (a site game played before such a ruling) is in scope and
+followed under it (:meth:`TitleSpec.engine_rules`, the bots). 1871 plays the code's rules (the engine's ``pdf_*``
+options at their defaults, the user 2026-12-01): no optional rules, no import rule.
 
 The generic pipeline (package C, ``docs/rl_bridge_work_packages.md``) reads it: player ranges and start-file
 templates in ``generic_pg`` / ``generic_play`` / ``scripts/eval_generic.py`` /
@@ -149,7 +154,11 @@ class TitleSpec:
     rule_requires: Tuple[Tuple[str, str], ...] = ()
     #: Engine rules every imported human game is replayed (and its record recorded) under on top of its own, which
     #: self-play never plays: 1846's ``issue_until_dividends`` (Ruby's issue timing, the humans'; self-play plays the
-    #: printed rule 6.2). Start files need none: a recorded late issue replays under the default rules too.
+    #: printed rule 6.2) and 1822CA's ``small_mail_one_per_train`` (Ruby's small mail contracts; self-play plays the
+    #: card as written). Start files need none: they are played under the default rules (1846: a recorded late issue
+    #: replays under them too; 1822CA: a cut must replay under them -- the start builder checks every cut so --, and
+    #: of the files of 2026-12-19 one mid-game cut does not: ``g1822_remaining_work.md`` "Small mail contracts as
+    #: written").
     import_rules: Tuple[str, ...] = ()
     #: The default rules mix of self-play and evals: ``((combination name, weight), ...)``
     #: (:meth:`rules_name`; each game draws its combination by weight). Empty: base rules only.
@@ -237,8 +246,23 @@ class TitleSpec:
         return known + tuple(unknown)
 
     def rules_in_scope(self, rules: Optional[Sequence[str]]) -> bool:
-        """Whether a recorded game's optional rules are all ones the pipeline imports and plays."""
-        return all(str(r) in self.optional_rules for r in (rules or ()))
+        """Whether a recorded game's optional rules are all ones the pipeline imports and plays (its
+        :attr:`optional_rules`, or an :attr:`import_rules` rule the game names itself: a site game played before a
+        ruling, flagged with the engine's rule for its old reading)."""
+        return all(str(r) in self.optional_rules or str(r) in self.import_rules for r in (rules or ()))
+
+    def engine_rules(self, rules: Optional[Sequence[str]]) -> Tuple[str, ...]:
+        """A followed game's optional rules as the engine plays them: its :attr:`optional_rules` canonical
+        (:meth:`canonical_rules`, strict), then the :attr:`import_rules` it names itself (1822CA's
+        ``small_mail_one_per_train`` on a site game played before the ruling). ValueError for any other rule."""
+        given = [str(r) for r in (rules or ())]
+        own = [r for r in given if r not in self.import_rules]
+        return (self.canonical_rules(own) if own else ()) + tuple(r for r in self.import_rules if r in given)
+
+    def played_rules(self, rules: Optional[Sequence[str]]) -> Tuple[str, ...]:
+        """A recorded game's rules without the :attr:`import_rules` (what its rules combination is named by:
+        :meth:`rules_name`)."""
+        return tuple(str(r) for r in (rules or ()) if str(r) not in self.import_rules)
 
     def rules_name(self, rules: Optional[Sequence[str]]) -> str:
         """The combination name of ``rules`` (canonical, :meth:`canonical_rules` non-strict): ``"base"``, or the
@@ -357,6 +381,9 @@ TITLE_SPECS = {
             family="1822",
             min_players=NEW_TITLE_PLAYERS[0],
             max_players=NEW_TITLE_PLAYERS[1],
+            # base rules; the human games replay with Ruby's small mail contracts (the engine's optional rule),
+            # self-play plays the card as written (the user's ruling, 2026-12-19)
+            import_rules=("small_mail_one_per_train",),
             first_player_id=1001,
             human_games_dirs=(_scrape("1822CA"),),
             start_positions_template="human_games/start_positions_1822CA_{n}p.jsonl",

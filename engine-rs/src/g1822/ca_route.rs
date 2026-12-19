@@ -239,7 +239,9 @@ impl BaseGame {
         r.grain_original = None;
     }
 
-    /// `small_mail_subsidy` by phase.
+    /// `small_mail_subsidy` by phase (the card's $20 green / $30 brown / $40
+    /// grey; its $10 yellow never pays: only majors acquire P24 / P25, from
+    /// phase 3, Ruby's PRIVATE_COMPANIES_ACQUISITION).
     fn g1822_ca_small_mail_subsidy(&self) -> i32 {
         match self.phase_num() {
             3..=4 => 20,
@@ -249,45 +251,164 @@ impl BaseGame {
         }
     }
 
-    /// CA `mail_contract_bonus` → its subsidy total, from G1822's large
-    /// contract bonuses (best first, one per contract).
+    /// The table plays 18xx.games' small mail contracts (the optional rule
+    /// `small_mail_one_per_train`, `title::g1822ca::SMALL_MAIL_ONE_PER_TRAIN`).
+    fn g1822_ca_small_mail_one_per_train(&self) -> bool {
+        self.optional_rules.iter().any(|r| r == crate::title::g1822ca::SMALL_MAIL_ONE_PER_TRAIN)
+    }
+
+    /// The mail contracts' subsidy of this run (CA `mail_contract_bonus`
+    /// summed), from G1822's large contract bonuses (best first, one per
+    /// contract and route, no L / LP: [`Self::g1822_large_mail_bonuses`]).
+    /// See [`ca_mail_total`] for the two readings of the small contracts.
     pub(crate) fn g1822_ca_mail_subsidy(&self, c: &str, large: Vec<i32>) -> i32 {
         let owner = crate::entities::EntityId::corporation(c);
         let small_contracts =
             PRIVATE_SMALL_MAIL_CONTRACTS.iter().filter(|p| !self.co_closed(p) && self.co_owner(p) == owner).count();
-        let all = large.len() + small_contracts;
-        if all == 0 {
-            return 0;
-        }
-        let routes = self.rnd().routes.len();
-        let small: Vec<i32> = if small_contracts > 0 {
-            vec![self.g1822_ca_small_mail_subsidy(); routes.min(small_contracts)]
-        } else {
-            Vec::new()
-        };
-        if routes >= all || large.is_empty() || small.is_empty() {
-            return large.iter().sum::<i32>() + small.iter().sum::<i32>();
-        }
-        let (mut li, mut si) = (0usize, 0usize);
-        let mut total = 0;
-        for _ in 0..routes {
-            let l = large.get(li).copied();
-            let s = small.get(si).copied();
-            if s.unwrap_or(0) > l.unwrap_or(0) {
-                si += 1;
-                total += s.unwrap_or(0);
-            } else {
-                li += 1;
-                total += l.unwrap_or(0);
-            }
-        }
-        total
+        ca_mail_total(
+            &large,
+            small_contracts,
+            self.g1822_ca_small_mail_subsidy(),
+            self.rnd().routes.len(),
+            self.g1822_ca_small_mail_one_per_train(),
+        )
     }
+}
+
+/// The mail contracts' total of a run of `routes` routes: `large` the large
+/// contracts' bonuses (best first, already one per contract and per route),
+/// `small_contracts` the small contracts (P24 / P25) the company owns, `rate`
+/// the phase's small-contract rate (`small_mail_subsidy`).
+///
+/// * **As printed** (the default; the user's ruling, 2026-12-19): the card
+///   says "Pay phase-based rate ... to the treasury of the company. The
+///   company must operate a train to claim the mail income." So once the
+///   company has run any train (an L / LP too), every small contract pays
+///   the rate: no cap by train count, no competition with the large
+///   contracts for a train. Total = the large bonuses + small × rate.
+/// * **`one_per_train`** (the optional rule `small_mail_one_per_train`:
+///   Ruby's CA `mail_contract_bonus`, which games played on 18xx.games were
+///   played under): each contract needs a train of its own -- at most one
+///   small contract per route, and when the routes are fewer than the
+///   contracts each route takes only the bigger of the next large bonus and
+///   the small rate.
+pub(crate) fn ca_mail_total(
+    large: &[i32],
+    small_contracts: usize,
+    rate: i32,
+    routes: usize,
+    one_per_train: bool,
+) -> i32 {
+    if routes == 0 {
+        return 0; // G1822 `routes_subsidy`: no route, no subsidy
+    }
+    if !one_per_train {
+        return large.iter().sum::<i32>() + small_contracts as i32 * rate;
+    }
+    let all = large.len() + small_contracts;
+    if all == 0 {
+        return 0;
+    }
+    let small: Vec<i32> = vec![rate; routes.min(small_contracts)];
+    if routes >= all || large.is_empty() || small.is_empty() {
+        return large.iter().sum::<i32>() + small.iter().sum::<i32>();
+    }
+    let (mut li, mut si) = (0usize, 0usize);
+    let mut total = 0;
+    for _ in 0..routes {
+        let l = large.get(li).copied();
+        let s = small.get(si).copied();
+        if s.unwrap_or(0) > l.unwrap_or(0) {
+            si += 1;
+            total += s.unwrap_or(0);
+        } else {
+            li += 1;
+            total += l.unwrap_or(0);
+        }
+    }
+    total
 }
 
 #[cfg(test)]
 mod tests {
+    use super::ca_mail_total;
+    use crate::entities::EntityId;
     use crate::game::BaseGame;
+    use crate::title::g1822ca::SMALL_MAIL_ONE_PER_TRAIN;
+
+    /// The small mail contracts as printed (the default) and as Ruby pays them (`small_mail_one_per_train`):
+    /// (large bonuses, small contracts, rate, routes) -> (as printed, Ruby).
+    #[test]
+    fn small_mail_as_printed_and_one_per_train() {
+        for (large, small, rate, routes, printed, ruby) in [
+            // the ruling's examples: 2 Small, 1 train, green -> $40 (Ruby $20)
+            (&[][..], 2, 20, 1, 40, 20),
+            // 1 Large + 1 Small, 1 train: both (Ruby only the bigger)
+            (&[50][..], 1, 20, 1, 70, 50),
+            (&[10][..], 1, 30, 1, 40, 30),
+            // no route: nothing, either way
+            (&[][..], 2, 40, 0, 0, 0),
+            (&[][..], 1, 20, 0, 0, 0),
+            // as many routes as contracts: the same either way
+            (&[][..], 2, 30, 2, 60, 60),
+            (&[60][..], 1, 30, 2, 90, 90),
+            (&[60, 40][..], 2, 40, 4, 180, 180),
+            // fewer routes than contracts (Ruby: each route the bigger of the next large bonus and the rate)
+            (&[60, 40][..], 2, 30, 3, 160, 130),
+            (&[60][..], 2, 40, 2, 140, 100),
+            (&[25][..], 2, 30, 2, 85, 60),
+            // a large bonus is one per route already: an L-only run has none, the small contracts still pay
+            (&[][..], 1, 20, 3, 20, 20),
+            // no small contract: the large bonuses alone
+            (&[45, 30][..], 0, 40, 2, 75, 75),
+            (&[][..], 0, 40, 2, 0, 0),
+        ] {
+            let args = format!("large {large:?} small {small} rate {rate} routes {routes}");
+            assert_eq!(ca_mail_total(large, small, rate, routes, false), printed, "as printed: {args}");
+            assert_eq!(ca_mail_total(large, small, rate, routes, true), ruby, "one per train: {args}");
+        }
+    }
+
+    /// The subsidy of a run in a game: a major holding both small contracts runs one L in green (phase 4), then
+    /// in grey (phase 7): every contract pays as printed; with the optional rule one, as Ruby pays.
+    #[test]
+    fn small_mail_subsidy_in_a_game() {
+        for (rules, green, grey) in [(&[][..], 40, 80), (&[SMALL_MAIL_ONE_PER_TRAIN][..], 20, 40)] {
+            let mut g = crate::g1822::fuzz::new_game_titled("1822CA", 4, 1, rules);
+            let c = g.corporations.iter().find(|c| !g.is_minor(&c.id)).unwrap().id.clone();
+            for p in super::PRIVATE_SMALL_MAIL_CONTRACTS {
+                let i = g.co_idx(p).unwrap();
+                g.companies[i].owner = EntityId::corporation(&c);
+            }
+            assert_eq!(g.g1822_routes_subsidy(&c), 0, "{rules:?}: no route, no subsidy");
+            g.rndm().routes = vec![crate::g1822::RunRoute {
+                train_id: "L-0".into(),
+                revenue: 20,
+                subsidy: 0,
+                connections: vec![],
+                hexes: vec![],
+                nodes: vec![],
+            }];
+            g.phase.name = "4".into();
+            assert_eq!(g.g1822_routes_subsidy(&c), green, "{rules:?}: green");
+            g.phase.name = "7".into();
+            assert_eq!(g.g1822_routes_subsidy(&c), grey, "{rules:?}: grey");
+            // a closed contract pays nothing
+            let i = g.co_idx("P25").unwrap();
+            g.companies[i].closed = true;
+            assert_eq!(g.g1822_routes_subsidy(&c), 40, "{rules:?}: P25 closed");
+        }
+    }
+
+    /// The rule is the title's (the constructors accept it for 1822CA alone).
+    #[test]
+    fn small_mail_rule_is_ca_only() {
+        use crate::title::resolve;
+        assert_eq!(resolve("1822CA").optional_rules(), &[SMALL_MAIL_ONE_PER_TRAIN]);
+        for t in ["1822", "1822PNW", "1822MX"] {
+            assert!(!resolve(t).optional_rules().contains(&SMALL_MAIL_ONE_PER_TRAIN), "{t}");
+        }
+    }
 
     /// `attach_grain_train` appends "-G" after a P and "G" otherwise; a name
     /// left on and attached again gets a second suffix.

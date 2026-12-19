@@ -82,13 +82,33 @@ def test_1830_optional_rules_are_the_importers():
             continue
         assert title_spec(title).optional_rules == (), "the other new titles train on the base rules"
         assert title_spec(title).default_rules_mix() == {"base": 1.0}
-        # 1846's human games replay under Ruby's issue timing (an engine rule self-play never plays)
-        want = ("issue_until_dividends",) if title == "1846" else ()
+        # 1846's human games replay under Ruby's issue timing, 1822CA's under Ruby's small mail contracts (engine
+        # rules self-play never plays)
+        want = {"1846": ("issue_until_dividends",), "1822CA": ("small_mail_one_per_train",)}.get(title, ())
         assert title_spec(title).import_rules == want, title
     with pytest.raises(ValueError, match="not used by the pipeline"):
         new_game("1846", 4, optional_rules=["issue_until_dividends"])  # imported, never played
     with pytest.raises(ValueError, match="not used by the pipeline"):
         new_game("1846", 4, optional_rules=["first_ed"])
+    with pytest.raises(ValueError, match="not used by the pipeline"):
+        new_game("1822CA", 4, optional_rules=["small_mail_one_per_train"])  # imported, never played
+
+
+def test_import_rules_in_scope_and_followed():
+    """A game naming an import rule itself (a site game begun before a ruling) is in scope and followed under it
+    (``engine_rules``: canonical optional rules, then the import rules it names); its rules combination is its own."""
+    ca = title_spec("1822CA")
+    assert ca.rules_in_scope(["small_mail_one_per_train"]) and not ca.rules_in_scope(["plus_expansion"])
+    assert ca.engine_rules(["small_mail_one_per_train"]) == ("small_mail_one_per_train",)
+    assert ca.engine_rules([]) == () and ca.played_rules(["small_mail_one_per_train"]) == ()
+    with pytest.raises(ValueError, match="not used by the pipeline"):
+        ca.engine_rules(["small_mail_one_per_train", "plus_expansion"])
+    plus = title_spec("1822")
+    assert plus.engine_rules(["plus_expansion_single_stack", "plus_expansion"]) == (
+        "plus_expansion", "plus_expansion_single_stack"
+    )
+    assert plus.engine_rules(["plus_expansion_single_stack"]) == ()  # a modifier without 1822+ (canonical)
+    assert title_spec("1846").engine_rules(["issue_until_dividends"]) == ("issue_until_dividends",)
 
 
 def test_1822_optional_rules_reach_the_engine():

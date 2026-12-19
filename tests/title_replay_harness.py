@@ -67,6 +67,21 @@ def supported_titles() -> set[str]:
 # rejects colliding ids). Every other title keeps the 1830 convention 1..N.
 SEAT_ID_BASE = {"1822": 1000, "1822PNW": 1000, "1822MX": 1000, "1822CA": 1000}
 
+# The engine's own optional rules that are Ruby's behaviour where the engine's default follows the printed rules
+# instead (the user's rulings): a game played on Ruby (a fixture, an 18xx.games export, a site game begun before the
+# ruling) replays as played only with them. ``replay_game`` adds them unless ``ruby_rules=False``. 1822CA:
+# ``small_mail_one_per_train``, Ruby's small mail contracts (the default pays them as the card is written: every small
+# contract the phase's rate once the company has run any train; 2026-12-19). The importers' and the bots' copy is
+# ``titles.TitleSpec.import_rules`` (a test keeps the two equal).
+RUBY_REPLAY_RULES = {"1822CA": ("small_mail_one_per_train",)}
+
+
+def ruby_replay_rules(game: dict) -> list[str]:
+    """A Ruby-played game's engine rules: its own ``settings.optional_rules`` plus the title's
+    :data:`RUBY_REPLAY_RULES` it doesn't already name."""
+    rules = [str(r) for r in (game.get("settings") or {}).get("optional_rules") or []]
+    return rules + [r for r in RUBY_REPLAY_RULES.get(str(game.get("title")), ()) if r not in rules]
+
 
 def game_seed(game: dict) -> int:
     """Ruby `initialize_seed`: settings.seed, else the game id's first digit
@@ -157,9 +172,13 @@ def _map_player_refs(action: dict, player_mapping: dict) -> None:
             action[key] = player_mapping[action[key]]
 
 
-def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> ReplayReport:
+def replay_game(game: dict, max_actions: int | None = None, on_action=None, ruby_rules: bool = True) -> ReplayReport:
     """Replay one recorded 18xx.games/fixture game dict through the Rust
     engine. Raises TitleUnsupported / ReplayError; returns a ReplayReport.
+
+    The game is replayed under its ``settings.optional_rules`` and, with
+    ``ruby_rules`` (the default: a recorded game was played on Ruby), the
+    title's :data:`RUBY_REPLAY_RULES` (1822CA's ``small_mail_one_per_train``).
 
     ``on_action(rust, index, action)`` is called BEFORE each action is
     applied (after player-id renumbering) — used by per-action oracle
@@ -176,7 +195,10 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
     player_mapping = {p["id"]: base + i + 1 for i, p in enumerate(game["players"])}
     id_to_name = {base + i + 1: p["name"] for i, p in enumerate(game["players"])}
 
-    optional_rules = list((game.get("settings") or {}).get("optional_rules") or [])
+    if ruby_rules:
+        optional_rules = ruby_replay_rules(game)
+    else:
+        optional_rules = list((game.get("settings") or {}).get("optional_rules") or [])
     try:
         rust = engine_rs.BaseGame.new_titled(title, players, optional_rules or None, game_seed(game))
     except ValueError as exc:
@@ -258,10 +280,10 @@ def replay_game(game: dict, max_actions: int | None = None, on_action=None) -> R
     )
 
 
-def check_fixture(path: Path) -> ReplayReport:
-    """Replay a vendored Ruby fixture and assert the recorded final scores."""
+def check_fixture(path: Path, ruby_rules: bool = True) -> ReplayReport:
+    """Replay a vendored Ruby fixture and assert the recorded final scores (``ruby_rules``: :func:`replay_game`'s)."""
     game = json.loads(path.read_text())
-    report = replay_game(game)
+    report = replay_game(game, ruby_rules=ruby_rules)
     # Fixture results key players by ID; the report keys by seat NAME
     # (identical for the hs_* fixtures, distinct for 21268).
     id_to_name = {str(p["id"]): p["name"] for p in game.get("players", [])}
