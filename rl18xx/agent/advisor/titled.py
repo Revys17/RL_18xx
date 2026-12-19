@@ -114,14 +114,23 @@ SITE_FIELDS = ("id", "created_at", "user")
 KEPT_TREES = 3  # ~50-75 MB each at 400 readouts
 
 
+#: Import rules (``TitleSpec.import_rules``) a site game may name that the bots still play: rules that change no legal
+#: move, so the policy's decisions are as trained -- 1822CA's ``small_mail_one_per_train`` (Ruby's mail payout on a game
+#: begun before the 2026-12-19 ruling; the engine computes the subsidy). Not 1846's ``issue_until_dividends``: Ruby's
+#: issue timing changes the legal moves, and the 1846 bots trained on the printed timing (:data:`REFUSED_RULES`).
+BOT_IMPORT_RULES = {"1822CA": ("small_mail_one_per_train",)}
+
+
 def title_rules(title: str) -> tuple:
     """The optional rules the bots play ``title`` with (``titles.TitleSpec.optional_rules``: 1822's four 1822+ /
-    tax-haven rules, which its policy-gradient run plays; 1867 none), and the import rules a site game may name
-    (``TitleSpec.import_rules``: 1822CA's ``small_mail_one_per_train`` on a game begun before the ruling)."""
+    tax-haven rules, which its policy-gradient run plays; 1867 none), and the import rules a site game may name that
+    change no legal move (:data:`BOT_IMPORT_RULES`: 1822CA's ``small_mail_one_per_train`` on a game begun before the
+    ruling)."""
     from rl18xx.agent.alphazero.titles import title_spec
 
     spec = title_spec(title)
-    return tuple(spec.optional_rules) + tuple(spec.import_rules)
+    kept = tuple(r for r in BOT_IMPORT_RULES.get(str(title), ()) if r in spec.import_rules)
+    return tuple(spec.optional_rules) + kept
 
 
 def seat_base(title: str) -> int:
@@ -145,7 +154,8 @@ def titled_problem(game: dict) -> Optional[str]:
         from rl18xx.agent.alphazero.titles import title_spec
 
         spec = title_spec(title)
-        known, kept = spec.optional_rules, spec.import_rules
+        known = spec.optional_rules
+        kept = tuple(r for r in BOT_IMPORT_RULES.get(title, ()) if r in spec.import_rules)
         played = f"their optional rules are {', '.join(known)}" if known else "they play base rules"
         if kept:
             played += f" (and {', '.join(kept)} for a game begun before the engine's ruling)"
