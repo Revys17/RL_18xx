@@ -154,7 +154,7 @@ class TitledSiteGame:
         self.base = seat_base(self.title)
         self.seed = int(game_seed(game))
         rules = [str(r) for r in (game.get("settings") or {}).get("optional_rules") or []]
-        self.optional_rules = tuple(title_spec(self.title).canonical_rules(rules)) if rules else ()
+        self.optional_rules = tuple(title_spec(self.title).engine_rules(rules)) if rules else ()
         self.trained_counts = tuple(int(c) for c in trained_counts) if trained_counts else ()
         try:
             filtered, self.sources = ruby_filtered_with_sources(game["actions"])

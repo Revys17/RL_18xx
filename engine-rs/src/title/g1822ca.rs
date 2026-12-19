@@ -30,6 +30,22 @@ pub use data::TITLE;
 /// corporation whose two tokens fill Q19 and Y27 until the first 3-train.
 pub const DD: &str = "DD";
 
+/// The engine's optional rule `small_mail_one_per_train`, "Small mail
+/// contracts: one per train (18xx.games)": Ruby's CA `mail_contract_bonus`,
+/// under which every game played on 18xx.games was played (each small mail
+/// contract P24 / P25 needs a train of its own, and competes with the large
+/// contracts for it). The default is the card as written (the user's ruling,
+/// 2026-12-19): once the company has run any train, every small contract it
+/// owns pays the phase's rate (`g1822::ca_route::ca_mail_total`). Ruby has no
+/// such rule: recorded games (the scrape, the fixtures, the site's games from
+/// before the ruling) replay with it on; self-play plays the default.
+pub const SMALL_MAIL_ONE_PER_TRAIN: &str = "small_mail_one_per_train";
+
+/// The optional rules the engine plays: Ruby meta's OPTIONAL_RULES
+/// (`data::OPTIONAL_RULES`: none) and the engine's own
+/// [`SMALL_MAIL_ONE_PER_TRAIN`].
+pub const OPTIONAL_RULES: &[&str] = &[SMALL_MAIL_ONE_PER_TRAIN];
+
 pub struct G1822Ca;
 
 impl GameTitle for G1822Ca {
@@ -94,7 +110,7 @@ impl GameTitle for G1822Ca {
         data::phases()
     }
     fn optional_rules(&self) -> &'static [&'static str] {
-        data::OPTIONAL_RULES
+        OPTIONAL_RULES
     }
     fn hex_definitions(&self) -> Vec<HexDef> {
         hex_definitions()

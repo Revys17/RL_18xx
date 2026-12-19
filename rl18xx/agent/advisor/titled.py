@@ -12,7 +12,10 @@ are engine players 1001+ (the 1822 family's minors are "1".."30"), and who acts 
 raises on; where every way on is one of those (Ruby's dead ends, ``g1822_ruby_dead_end``) the bots stop and say so,
 and a chosen train purchase from another player's corporation (the generator's fallback to Ruby's full move set
 where the restricted one is empty) stops them too. **1822CA** (3-6 players, base rules: its own policy-gradient run's
-counts; the engine plays 2-7, ERS / WRS are other titles the bots don't play) is followed and played the same way.
+counts; the engine plays 2-7, ERS / WRS are other titles the bots don't play) is followed and played the same way; a
+site game carrying the engine's ``small_mail_one_per_train`` (``titles.TitleSpec.import_rules``: Ruby's small mail
+contracts, which the site sets on games begun before the user's ruling of 2026-12-19; the default pays them as the
+card is written) is followed and played under it: the engine pays the subsidy, the bot chooses nothing about it.
 
 **1846** (3-5 players, base rules: its policy-gradient run, gpg1846, trained on the base game with the printed issue
 timing, rules 6.2 -- the site's ``first_ed``, ``second_ed_co`` and ``issue_until_dividends`` are refused with the
@@ -113,10 +116,12 @@ KEPT_TREES = 3  # ~50-75 MB each at 400 readouts
 
 def title_rules(title: str) -> tuple:
     """The optional rules the bots play ``title`` with (``titles.TitleSpec.optional_rules``: 1822's four 1822+ /
-    tax-haven rules, which its policy-gradient run plays; 1867 none)."""
+    tax-haven rules, which its policy-gradient run plays; 1867 none), and the import rules a site game may name
+    (``TitleSpec.import_rules``: 1822CA's ``small_mail_one_per_train`` on a game begun before the ruling)."""
     from rl18xx.agent.alphazero.titles import title_spec
 
-    return tuple(title_spec(title).optional_rules)
+    spec = title_spec(title)
+    return tuple(spec.optional_rules) + tuple(spec.import_rules)
 
 
 def seat_base(title: str) -> int:
@@ -137,8 +142,13 @@ def titled_problem(game: dict) -> Optional[str]:
     if refused:
         return " ".join(refused)
     if unknown:
-        known = title_rules(title)
+        from rl18xx.agent.alphazero.titles import title_spec
+
+        spec = title_spec(title)
+        known, kept = spec.optional_rules, spec.import_rules
         played = f"their optional rules are {', '.join(known)}" if known else "they play base rules"
+        if kept:
+            played += f" (and {', '.join(kept)} for a game begun before the engine's ruling)"
         return f"{title} with optional rules ({', '.join(unknown)}) isn't supported: {played}."
     count = len(game.get("players") or [])
     low, high = TITLES[title]
@@ -198,11 +208,12 @@ class TitledGame:
 
     def _set_rules(self, game: dict) -> None:
         """The game's optional rules as the engine plays them: canonical (``TitleSpec.canonical_rules``: 1822's
-        No Removals / Single Stack without 1822+ do nothing in Ruby either, and the policy trained without them)."""
+        No Removals / Single Stack without 1822+ do nothing in Ruby either, and the policy trained without them),
+        then the import rules the game names (``TitleSpec.engine_rules``: 1822CA's ``small_mail_one_per_train``)."""
         from rl18xx.agent.alphazero.titles import title_spec
 
         rules = [str(r) for r in (game.get("settings") or {}).get("optional_rules") or []]
-        self.optional_rules = tuple(title_spec(self.title).canonical_rules(rules)) if rules else ()
+        self.optional_rules = tuple(title_spec(self.title).engine_rules(rules)) if rules else ()
 
     def user_id(self, seat: int):
         """The site user id of seat ``seat`` (1-based)."""

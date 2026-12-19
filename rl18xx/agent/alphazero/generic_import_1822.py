@@ -19,9 +19,12 @@ pipeline's player counts (``titles.TitleSpec``: 1822 / 1822CA 3-6, 1822PNW / 182
 are the title's ``TitleSpec.optional_rules`` (1822: 1822+, its No Removals / Single Stack modifiers and the
 multi-share tax haven -- any combination --; 1822PNW / 1822MX / 1822CA: base rules only); dropped and counted:
 ``title``, ``status_<s>``, ``players_<n>``, ``optional_rules``, ``no_actions``. A game is replayed and recorded
-under its canonical rules (``TitleSpec.canonical_rules``: a modifier without 1822+ does nothing and is dropped);
-the record carries them (``optional_rules``), their combination name (``rules``, ``TitleSpec.rules_name``) and
-the export's own list (``settings_optional_rules``).
+under its canonical rules (``TitleSpec.canonical_rules``: a modifier without 1822+ does nothing and is dropped)
+plus the title's import rules (``TitleSpec.import_rules``: 1822CA's ``small_mail_one_per_train``, Ruby's small mail
+contracts, which the games were played under; the engine's default -- what self-play plays -- is the card as
+written, the user's ruling of 2026-12-19); the record carries them (``optional_rules``), the game's own
+combination name (``rules``, ``TitleSpec.rules_name``; the import rules are not part of it), the import rules
+(``import_rules``) and the export's own list (``settings_optional_rules``).
 
 Every human decision (auto-actions and actions after the game's end are not decisions) is matched against
 the **rules'** moves, as A4's index completeness (``scripts/g1822_completeness.py --index``); the position's
@@ -296,11 +299,14 @@ class Importer1822Family(TitleImporter):
 
     def optional_rules(self, game: dict) -> List[str]:
         """The rules a game is replayed and recorded under: its export's, canonical (``TitleSpec.canonical_rules``;
-        with ``allow_optional_rules`` rules the pipeline does not play are kept as given)."""
+        with ``allow_optional_rules`` rules the pipeline does not play are kept as given), plus the title's import
+        rules (1822CA's ``small_mail_one_per_train``: Ruby's small mail contracts, which the humans played under)."""
         from rl18xx.agent.alphazero.titles import title_spec
 
-        rules = (game.get("settings") or {}).get("optional_rules") or []
-        return list(title_spec(self.title).canonical_rules(rules, strict=False)) if rules else []
+        spec = title_spec(self.title)
+        rules = spec.played_rules((game.get("settings") or {}).get("optional_rules") or [])
+        own = list(spec.canonical_rules(rules, strict=False)) if rules else []
+        return own + list(spec.import_rules)
 
     def seed(self, game: dict) -> Optional[int]:
         from tests.title_replay_harness import game_seed
@@ -370,13 +376,18 @@ class Importer1822Family(TitleImporter):
         return None if price is None else int(price)
 
     def record_extra(self, game: dict) -> dict:
-        from rl18xx.agent.alphazero.titles import rules_name
+        from rl18xx.agent.alphazero.titles import title_spec
 
-        return {
+        spec = title_spec(self.title)
+        extra = {
             "stopped": self._stopped,
-            "rules": rules_name(self.title, self.optional_rules(game)),
+            # the game's own rules combination ("base", "plus+th", ...); the replay's rules are ``optional_rules``
+            "rules": spec.rules_name(spec.played_rules(self.optional_rules(game))),
             "settings_optional_rules": list((game.get("settings") or {}).get("optional_rules") or []),
         }
+        if spec.import_rules:  # (1822CA; the other titles' records are as before)
+            extra["import_rules"] = list(spec.import_rules)
+        return extra
 
 
 def register() -> None:
