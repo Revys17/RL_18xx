@@ -2352,8 +2352,8 @@ h).
 
 * **Search and bots**: the Rust tree's `TreeMoves::Generator` does not know 1846's move type (a searched 1846 root errs
   until its branch is added), and searching the blind draft needs determinization (the encoder hides the other picks; a
-  tree clones the true state). The advisor / bots (`titled.py`) do not serve 1846 yet; policy-only play (evals, PG)
-  works.
+  tree clones the true state). Policy-only play (evals, PG) works, and the bots (`titled.py`) play 1846 policy-only
+  since 2026-12-19 (branch `claude/bots-1846`; its module docstring); the advisor's analysis does not serve it.
 * **Generator speed**: 88-90% of 1846's generator time is in operating rounds (4.4-5.2 ms a position, p99 ~40 ms, max
   ~150 ms; mostly track); a speed-up there would make the pinned-core PG GPU-bound.
 * **The issue timing in the data**: the SL learns Ruby-timed issues with the rule flag on; self-play's positions carry
