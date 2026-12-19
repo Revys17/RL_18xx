@@ -553,13 +553,15 @@ def load_title_policies(args, device: str, specs: Optional[dict] = None) -> dict
 def titled_analysis_systems(specs: dict, device: str) -> dict:
     """{title: a callable building its ``titled_analysis.TitledSystem``} for the analysis (``analysis_jobs`` builds one
     on the first analysis of its title): the ``--title-policy`` checkpoint and, with ``--title-search``, its critic
-    and search settings (the critic's win head); without one the title's analysis is policy only."""
+    and search settings (the critic's win head); without one the title's analysis is policy only. A title the bots
+    play policy-only (``titled.POLICY_ONLY_TITLES``: 1846) has no analysis: its games are refused as unsupported."""
+    from rl18xx.agent.advisor.titled import POLICY_ONLY_TITLES
     from rl18xx.agent.advisor.titled_analysis import TitledSystem
 
     def factory(title, path, temperature, search):
         return lambda: TitledSystem(title, path, temperature=temperature, search=search, device=device)
 
-    return {title: factory(title, *spec) for title, spec in specs.items()}
+    return {title: factory(title, *spec) for title, spec in specs.items() if title not in POLICY_ONLY_TITLES}
 
 
 def run(args) -> None:
@@ -604,6 +606,9 @@ def run(args) -> None:
         titled=titled_analysis_systems(specs, device),
     )
     for title, (path, _, search) in specs.items():
+        if title not in analysis.titles:
+            LOGGER.info("No analysis of %s games (its bots play policy-only)", title)
+            continue
         LOGGER.info(
             "Analysis of %s games: %s%s",
             title,

@@ -315,10 +315,11 @@ class BotHub:
             raise CannotMove(f"the model's move failed: {job.error or job.status}")
         return job.result
 
-    def titled_move(self, site: str, game: dict, view: dict, bots) -> dict:
+    def titled_move(self, site: str, game: dict, view: dict, bots) -> Optional[dict]:
         """The move of the ``titled`` policy for ``game``'s title (:meth:`titled.TitledPolicy.move`), played at
-        once; the local site only. Raises :class:`CannotMove`."""
-        from rl18xx.agent.advisor.titled import TitledGame
+        once; the local site only. None where the site offers the move to several players and it is a human's
+        (``titled.NotTheBots``: 1846's receivership). Raises :class:`CannotMove`."""
+        from rl18xx.agent.advisor.titled import NotTheBots, TitledGame
 
         title = str(game.get("title"))
         if site != LOCAL:
@@ -328,6 +329,9 @@ class BotHub:
             live = self._follow(key, game, TitledGame)
             seats = [i + 1 for i, player in enumerate(game["players"]) if player["id"] in bots]
             return self.titled[title].move(live, SiteView.parse(view), seats)
+        except NotTheBots as e:
+            self.update_game(site, game["id"], waiting_on=e.waiting_on)
+            return None
         except (AutoplayError, UnsupportedGame) as e:
             self.live.pop(key, None)
             raise CannotMove(str(e)) from None

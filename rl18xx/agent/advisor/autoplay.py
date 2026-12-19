@@ -28,7 +28,9 @@ from typing import Optional
 
 LOGGER = logging.getLogger(__name__)
 
-ENTITY_TYPES = ("player", "corporation", "company")
+#: The entity types of the site's view: Ruby's (``lib/bot_view.rb``) names any other entity "other" -- 1846's minors
+#: (MS, BIG4: ``Engine::Minor``), which only the 1846 bots (``titled``) play; 1830 has none.
+ENTITY_TYPES = ("player", "corporation", "company", "other")
 #: Ruby's purchase steps our 1830 can skip: it forbids buying trains and privates from other players, so a step
 #: Ruby keeps open only for those purchases has no move in our engine (as extension/src/autoplay.js).
 SKIPPED_PURCHASE_STEPS = ("BuyTrain", "BuyCompany")
@@ -53,6 +55,9 @@ class SiteView:
     # (None: the page didn't say -- an older extension).
     trains: Optional[dict] = None
     depot: Optional[list] = None
+    # The site's players who may act (Ruby's ``active_players_id``): one but where several may (1846's receivership:
+    # every player not bankrupt, while ``player`` is None).
+    acting: list = field(default_factory=list)
 
     @classmethod
     def parse(cls, body) -> "SiteView":
@@ -76,6 +81,7 @@ class SiteView:
             finished=bool(body.get("finished")),
             trains=body.get("trains") if isinstance(body.get("trains"), dict) else None,
             depot=body.get("depot") if isinstance(body.get("depot"), list) else None,
+            acting=list(body.get("acting") or []) if isinstance(body.get("acting"), list) else [],
         )
 
 

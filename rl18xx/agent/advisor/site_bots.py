@@ -32,6 +32,7 @@ from typing import Optional
 from rl18xx.agent.advisor.autoplay import SKIPPED_PURCHASE_STEPS
 from rl18xx.agent.advisor.bot_hub import LOCAL, CannotMove, Connector
 from rl18xx.agent.advisor.live_game import SUPPORTED_TITLE
+from rl18xx.agent.advisor.titled import SHARED_MOVE_TITLES
 
 POLL_SECONDS = 1.0  # between looks when no bot has a move to make
 IMPLICIT_PASS_STEPS = SKIPPED_PURCHASE_STEPS
@@ -161,7 +162,9 @@ class LocalSite(Connector):
             self.hub.give_up(self.site, game_id, last_id, f"the site's engine can't load it: {view['error']}")
             return False
         entity = view.get("entity") or {}
-        if view.get("finished") or entity.get("player") not in bots:
+        if view.get("finished"):
+            return False
+        if entity.get("player") not in bots and not self._offered_to_bots(game, view, bots):
             return False
         try:
             result = self.hub.search_move(self.site, game, view, bots, self.settings["readouts"])
@@ -169,8 +172,8 @@ class LocalSite(Connector):
             self.hub.give_up(self.site, game_id, last_id, str(e))
             return False
         if result is None:
-            return False  # another search is running: on the next look
-        player = entity["player"]
+            return False  # another search is running, or the move is a human's after all: on the next look
+        player = result.get("user", entity.get("player"))  # (1846's receivership: the deciding seat's bot)
         try:
             self.client.post(game_id, player, last_id, result["action"])
         except SiteError as e:
@@ -184,6 +187,18 @@ class LocalSite(Connector):
             return True
         self.hub.moved(self.site, game_id, result["actor"], result["description"])
         return True
+
+    def _offered_to_bots(self, game: dict, view: dict, bots) -> bool:
+        """Whether the site offers a move with no player behind its entity to several players, bots among them: 1846's
+        receivership (:mod:`titled` decides whose it is: the RL rule's player, posted only for a bot's seat)."""
+        title = str(game.get("title"))
+        entity = view.get("entity") or {}
+        return (
+            entity.get("player") is None
+            and title in SHARED_MOVE_TITLES
+            and title in self.hub.titled
+            and bool(set(bots) & set(view.get("acting") or []))
+        )
 
     def _implicit_pass(self, game_id, view: dict, player, last_id: int, action: dict) -> bool:
         """Where Ruby waits in a purchase step our 1830 skips, the bot passes it; whether it did."""
