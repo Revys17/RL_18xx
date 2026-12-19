@@ -14,6 +14,7 @@ use super::super::json::tile_name;
 use crate::entities::EntityId;
 use crate::g1846::{Ent, RoundKind, Step};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 /// The draft is running (its picks are hidden).
 pub fn drafting(game: &crate::game::BaseGame) -> bool {
@@ -112,12 +113,82 @@ pub fn owned_companies(g: &SiteGame, owner: &EntityId) -> Vec<String> {
     Vec::new()
 }
 
-/// The board's hexes: tile key, tokens per city slot, the hex's assignments (the Steamboat, Meat Packing, Boomtown).
+/// The icons of a tile DSL in order, each with its stickiness (Ruby `Tile#part` -> `Part::Icon`: the name is
+/// `name:` or the image's last path part, `sticky` is `!!params['sticky']`).
+pub(crate) fn dsl_icons_sticky(dsl: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for part in dsl.split(';').map(str::trim) {
+        let Some(attrs) = part.strip_prefix("icon=") else { continue };
+        let (mut image, mut name, mut sticky) = ("", None, false);
+        for kv in attrs.split(',') {
+            let (k, v) = kv.split_once(':').unwrap_or((kv, ""));
+            match k.trim() {
+                "image" => image = v.trim(),
+                "name" => name = Some(v.trim().to_string()),
+                "sticky" => sticky = !v.trim().is_empty(),
+                _ => {}
+            }
+        }
+        out.push((name.unwrap_or_else(|| image.rsplit('/').next().unwrap_or(image).to_string()), sticky));
+    }
+    out
+}
+
+/// The names of the icons on the tile a hex holds now, in Ruby's order: Ruby's `hex.tile.icons.map(&:name)`
+/// (docs/SITE_ENGINE_RS_1846.md §16). Read-only, from the engine's `G46State.icons` (the hex's printed icons less
+/// every name Ruby has taken off them since: `G1846::Game#setup`'s `remove_icons` for the removed companies and
+/// corporations, `event_close_companies!`'s LSL and Little Miami icons, `event_remove_bonuses!` /
+/// `remove_steamboat_bonuses!`'s ports and bonuses, `TrackAndToken#lay_tile_action`'s LSL icon on an upgrade), which
+/// the engine keeps by hex, through the lays:
+/// - the map's tile: those icons;
+/// - a laid tile (Ruby's `Hex#lay`): the tile's own icons, then the old tile's **sticky** ones (each a copy, so it is
+///   handed on again at the next lay), but one of a name the new tile has of its own
+///   (`next if new_icons[icon.name]&.pop`). The non-sticky ones stay on the old tile (1846: IC's `ic` icons). 1846's
+///   supply tiles have no icons of their own, so a laid tile holds the hex's sticky icons still there.
+pub fn tile_icons(game: &crate::game::BaseGame, hi: usize) -> Vec<String> {
+    let h = &game.hexes[hi];
+    let left: &[String] = game.g46().icons.get(&h.id).map_or(&[], Vec::as_slice);
+    if !crate::g1846::track::tile_laid(&h.tile) {
+        return left.to_vec();
+    }
+    let fam = game.fam46();
+    // (the printed icons' stickiness, matched in order: the engine's list is the printed one less whole names)
+    let printed = fam.hex_dsl_all.iter().find(|(c, _, _)| *c == h.id).map(|(_, dsl, _)| dsl_icons_sticky(dsl)).unwrap_or_default();
+    let mut at = 0;
+    let mut carried = Vec::new();
+    for name in left {
+        while at < printed.len() && printed[at].0 != *name {
+            at += 1;
+        }
+        let Some((_, sticky)) = printed.get(at) else { break };
+        if *sticky {
+            carried.push(name.clone());
+        }
+        at += 1;
+    }
+    let own: Vec<String> = fam.tiles.iter().find(|(n, ..)| *n == h.tile.name).map(|(_, _, _, dsl, _)| dsl_icons_sticky(dsl).into_iter().map(|x| x.0).collect()).unwrap_or_default();
+    let mut unmatched: BTreeMap<&str, usize> = BTreeMap::new();
+    for n in &own {
+        *unmatched.entry(n.as_str()).or_default() += 1;
+    }
+    let mut out = own.clone();
+    for name in carried {
+        match unmatched.get_mut(name.as_str()) {
+            Some(k) if *k > 0 => *k -= 1,
+            _ => out.push(name),
+        }
+    }
+    out
+}
+
+/// The board's hexes: tile key, tokens per city slot, the hex's assignments (the Steamboat, Meat Packing, Boomtown),
+/// the reserved slots, and `ic`: the names of the icons on the hex's tile now (`tile_icons`, Ruby's
+/// `hex.tile.icons.map(&:name)`), left out when there are none.
 pub fn hex_states(g: &SiteGame) -> Value {
     let game = &g.game;
     let st = game.g46();
     let mut out = Map::new();
-    for h in &game.hexes {
+    for (hi, h) in game.hexes.iter().enumerate() {
         let mut m = Map::new();
         let name = if crate::g1846::track::tile_laid(&h.tile) {
             tile_name(&h.tile.id).map_or_else(|| h.tile.name.clone(), str::to_string)
@@ -160,6 +231,10 @@ pub fn hex_states(g: &SiteGame) -> Value {
             .collect();
         if !res.is_empty() {
             m.insert("res".into(), json!(res));
+        }
+        let ic = tile_icons(game, hi);
+        if !ic.is_empty() {
+            m.insert("ic".into(), json!(ic));
         }
         out.insert(h.id.clone(), Value::Object(m));
     }

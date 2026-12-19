@@ -965,3 +965,72 @@ determinism tests; 1817's walks, full walks, legal-move walks and determinism; 1
 `the_flat_walk_equals_the_reference_on_generated_1867_games`; wasm32 `--features wasm,site-titles` and `--features wasm`
 clean; default `cargo check` clean. Nothing outside `src/site` (and this doc): nothing new for the training session's
 shared code.
+
+### 8.14 The view's reservations by slot; 1846's icons (2026-12-18, branch `site/view-icons-res` from master 1761be3)
+
+Two display fixes for the site, `src/site` only (the client's part: living-board `view-icons-res`, `docs/RUST_ENGINE.md`
+§19; rl18xx-next CLIENT.md §43). Nothing outside `src/site` changes: not the shared engine state, not the shadow key,
+not a rule, offer, `act` / `move` or menu.
+
+| Commit | Files | Functions | What |
+|---|---|---|---|
+| `4d48b73` | `src/site/g1846/view.rs`, `tests.rs` | `dsl_icons_sticky` (new), `tile_icons` (new), `hex_states`; test `the_view_sends_each_hexs_icons_as_rubys_tile_has_them` | 1846's `ic` per hex: `SITE_ENGINE_RS_1846.md` §16 |
+| `9f88500` | `src/site/g1822/view.rs`, `tests.rs` | `city_res` (new), `hex_states`; tests `the_view_sends_reservations_by_slot_and_the_key_compacted`, `city_res_keeps_rubys_places` | a city's reservations by slot (below) |
+
+**A city's reservations by slot.** Ruby's `City#reservations` is by slot (`find_reservation`'s index is the slot
+`get_slot` gives; `CitySlot` draws `reservations[slot]` in a slot without a token), and a reservation its home token
+takes up leaves `nil` where it was (`remove_reservation!`). The engine keeps that model (`G1822State.city_reservations`,
+`Vec<Option<String>>`: `g1822_consume_reservation` sets `None`, `g1822_add_reservation` inserts at the slot, a lay
+concatenates the old cities' lists), but `hex_states` sent each city's list flattened: production game 50's AF12 after
+the gray M7 (Ruby `[nil, "7"]`, CPR's home token in slot 0) went as `["7"]`, and the board drew minor 7's reservation in
+no slot (AP4 after minor 1's home token, `[nil, "ICR"]`, the same). **`city_res`** sends the engine's list as it is --
+`null` an empty place -- with the trailing empty places left off (they hold no slot); `hex_states` uses it. The shared
+storage, which the generic encoder's `rl_reservations` reads, is untouched, and so is the shadow key: Ruby's key
+(rl18xx-next `lib/engine_shadow.rb`) has `city.reservations.compact`, so `key.rs` keeps its compacted list and Ruby's
+check compares what it compared. 1846's and 1871's views already sent their positional lists (`[city, [...]]`); 1830's,
+1867's and 1817's send compacted lists, and none of their games has an empty place before a reservation (the site's
+`specs.cjs`, below).
+
+**Tests**: `the_view_sends_reservations_by_slot_and_the_key_compacted` (every position of the 11 fixtures, 9,720: each
+city's `res` is `city_res` of the engine's list, ends with a reservation; 2,152 city positions with an empty place
+before one; the key's `reservations` all strings), `city_res_keeps_rubys_places`.
+
+**Training neutrality** (the RL session's constraints; no GPU, cores 24-31,56-63 at nice 19):
+- **Legal-move walks** (`scripts/legal_move_walk.py`, `1761be3`'s wheel against this branch's, both under this branch's
+  script; `--compare` exits 0): **`all` `ed6cdfb612703a5c8ef40d839cce92685bf463996b3650c487fcbe381af3e053` before and
+  after**, **1846rl `63e9e5fa…` and 1871rl `98b1abf4…` equal**, and every title's digest equal (1830 `86c87834…`, 1867
+  `7a440758…`, 1822 `a5dd5d5e…`, 1822PNW `51c2fe77…`, 1822MX `98241ce1…`, 1822CA `43b72b21…`, 1817 `b8910d99…`, 1846
+  `6d89f118…`, 1871 `ce661f3e…`).
+- **The encoder's v5 bit-identity check** (the RL session's `enc_digest.py`: `rl_encode_batch` of every position before
+  every action and at the end, each array's key, dtype, shape and bytes digested per game, with `rl_mover()` in the
+  replay), `1761be3`'s wheel against this branch's, on its list of 414 games (the seven titles' fixtures, scrape samples,
+  80 games of `1830_clean_all`) plus 1871's two fixtures and 40 scrape games: **456 games, 271,071 positions, every
+  game's digest identical** (version 5 on both; the 82 games the harness stops -- its known refusals, the seven-seat
+  panic -- stop at the same place on both).
+- Every neutrality pin passes unchanged in both builds (22 each: 1830's, 1867's and 1822's walks and determinism; 1817's,
+  1846's and 1871's walks, full walks, legal-move walks and determinism).
+- Nothing outside `src/site` changed, so the wheel (`--features python`, no `site`) compiles none of it.
+
+**Gate** (the head; `taskset -c 24-31,56-63 nice -n 19`): `cargo test --release --no-default-features --features site`
+**514 passed, 0 failed, 18 ignored**; `--features python` (PYO3_PYTHON the worktree's venv) **408 passed, 0 failed, 15
+ignored**; `cargo check --target wasm32-unknown-unknown` with `--features wasm` and `--features wasm,site-titles`
+clean; default `cargo check` clean; `uv run pytest tests/` (the pre-push hook's suite, `CUDA_VISIBLE_DEVICES` empty)
+**2273 passed, 7 skipped, 2 deselected (benchmark), 0 failed** (1 h 28 min on the shared cores).
+
+**The site's checks** (living-board `docs/RUST_ENGINE.md` §19.3; the package built from this branch):
+- `test/rust/specs.cjs` (extended: each city's reservations as each page draws them, slot by slot, against Ruby's), every
+  hex at every 5th action of each title's fixtures and production game 50 (read only, one bot API GET, mode 600,
+  deleted after): every title **all equal on both pages** -- keys, drawings, Ruby's tile, the marks (1846's on Rust
+  **37,924 / 37,924**, 35,383 before) and the reservations (1822CA 83,404 city positions, 954 with an empty place before
+  a reservation; 1822 34,874; 1846 11,477, 190 with an empty place; 1830 7,840; 1867 8,755; 1817 18,831; 1871 3,708).
+  With `1761be3`'s package the same client finds 1822CA's reservations on Rust at 82,450 / 83,404: the 954 the view sent
+  without their places.
+- `authority_replay.rb --files` (rl18xx-next's, a scratch stack, nothing written), `1761be3`'s binary (production's and
+  :9301's, byte for byte) against this branch's: the site's 84 fixtures of the seven titles and `site/fixtures`' games
+  (59,469 moves, 57,260 accepted on both, the rest the records' own refusals and stops as before): **every game's record
+  identical**. :9301's games and production's: rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` (the re-pin to this branch).
+- The site's parity, hands and words checks: as before (living-board `docs/RUST_ENGINE.md` §19.3).
+- rl18xx-next pins `1739502` (`0de44f0`, package `17395029c64e`); the commit after it adds only the pytest result above,
+  so its `engine-rs/` is the pin's byte for byte. Production's 44 games, :9301's games and the pages' engine on both
+  packages: rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` and `DEPLOY.md` -- every record identical, every key and menu
+  identical, the views only by the new fields.
