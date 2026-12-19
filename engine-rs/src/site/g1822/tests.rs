@@ -139,11 +139,13 @@ impl Fnv {
     }
 }
 
-/// A fixed-seed 1822CA walk through the generator (`policy`), every position's moves and the router's run hashed.
-fn walk_ca(players: u32, seed: u64, policy: CrossPlayerPolicy, max_moves: usize) -> (u64, usize, bool) {
+/// A fixed-seed 1822CA walk through the generator (`policy`) under `rules`, every position's moves and the router's
+/// run hashed.
+fn walk_ca(players: u32, seed: u64, policy: CrossPlayerPolicy, rules: &[&str], max_moves: usize) -> (u64, usize, bool) {
     let ids: Vec<u32> = (1..=players).map(|i| 1000 + i).collect();
     let names = ids.iter().map(|&i| (i, format!("Player {}", i - 1000))).collect();
-    let mut g = crate::game::BaseGame::build_seeded("1822CA", ids, names, Vec::new(), Some(seed));
+    let rules = rules.iter().map(|r| r.to_string()).collect();
+    let mut g = crate::game::BaseGame::build_seeded("1822CA", ids, names, rules, Some(seed));
     let mut h = Fnv(0xcbf2_9ce4_8422_2325);
     let mut rng = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     let mut n = 0;
@@ -176,25 +178,31 @@ fn walk_ca(players: u32, seed: u64, policy: CrossPlayerPolicy, max_moves: usize)
 /// generator and router, which 1822CA shares): with site_rules off nothing of the site layer may move them.
 /// Re-pin (and say so) only for an intended change of the 1822CA generator or router:
 ///   cargo test --release --no-default-features --features site ca_walks_are_pinned -- --nocapture
+/// Re-pinned 2026-12-19 for the small mail contracts as written (the user's ruling; `g1822::ca_route::ca_mail_total`):
+/// the 4p and 5p walks reach a run that pays differently. Under the optional rule `small_mail_one_per_train` (Ruby's
+/// reading) the walks are the old pins, unchanged.
 #[test]
 fn ca_walks_are_pinned() {
     let cases: &[(u32, u64, bool)] = &[(3, 1822, false), (4, 1823, false), (5, 1824, true), (6, 1825, false)];
-    let mut got = Vec::new();
-    for &(p, seed, rules) in cases {
-        let policy = if rules { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED };
-        let (d, n, fin) = walk_ca(p, seed, policy, 700);
-        eprintln!("1822CA walk {p}p seed {seed} rules {rules}: {d:#018x} ({n} moves, finished {fin})");
-        got.push(d);
+    let ruby_mail = [crate::title::g1822ca::SMALL_MAIL_ONE_PER_TRAIN];
+    for (rules, pinned) in [(&[][..], PINNED_CA), (&ruby_mail[..], PINNED_CA_RUBY_MAIL)] {
+        let mut got = Vec::new();
+        for &(p, seed, policy_rules) in cases {
+            let policy = if policy_rules { CrossPlayerPolicy::RULES } else { CrossPlayerPolicy::RESTRICTED };
+            let (d, n, fin) = walk_ca(p, seed, policy, rules, 700);
+            let fin = if fin { "finished" } else { "not finished" };
+            eprintln!("1822CA walk {p}p seed {seed} rules {policy_rules} {rules:?}: {d:#018x} ({n} moves, {fin})");
+            got.push(d);
+        }
+        assert_eq!(got, pinned, "1822CA walks changed ({rules:?})");
     }
-    let pinned: &[u64] = PINNED_CA;
-    if pinned.is_empty() {
-        return;
-    }
-    assert_eq!(got, pinned, "1822CA walks changed");
 }
 
-/// The digests of `ca_walks_are_pinned` (computed on site/engine-rs-1822 before P5, fbad02a's parent).
-const PINNED_CA: &[u64] = &[0xf3992ff745f9075c, 0xc645efc85ef47ac4, 0x160839b73374634a, 0x486dd74f0ab54232];
+/// The digests of `ca_walks_are_pinned`: the default (the small mail contracts as written, 2026-12-19) ...
+const PINNED_CA: &[u64] = &[0xf3992ff745f9075c, 0xa51599f56410f166, 0x665dfdaa3afd966a, 0x486dd74f0ab54232];
+/// ... and under `small_mail_one_per_train` (computed on site/engine-rs-1822 before P5, fbad02a's parent: the pins
+/// until 2026-12-19).
+const PINNED_CA_RUBY_MAIL: &[u64] = &[0xf3992ff745f9075c, 0xc645efc85ef47ac4, 0x160839b73374634a, 0x486dd74f0ab54232];
 
 /// Debugging aid: a fixture's whole log, one step per line group (G1822_LOG_FIXTURE, G1822_LOG_OUT).
 #[test]
