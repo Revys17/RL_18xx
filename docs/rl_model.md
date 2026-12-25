@@ -1,5 +1,23 @@
 # Title-generic policy / value model (RL bridge milestone B2)
 
+**Status, 2026-12-25 (read this first).** Everything this document describes is built and has run on the GPU. It was
+written milestone by milestone (dates in the headings); the sections below keep their plans, dry runs and estimates as
+they were made, with a dated line where the outcome differs.
+
+| Title | Supervised + critic start | Policy gradient | Bots |
+|---|---|---|---|
+| 1830 | 2026-11-18 | arms A0-A5p, A4 to u1528 (11-19 .. 11-24; `docs/robustness_measurement.md`) | gen6 still (the legacy network) |
+| 1867 | 11-18, rerun 11-19 | `gpg1867_a4_20261122`, u2080 | u2000, searched |
+| 1822 | 11-19 | `gpg1822_a4_20261127`, u995 | u800 |
+| 1822CA | 11-19 | `gpg1822CA_a4_20261203`, u1000 | u1000 |
+| 1846 | 12-17 | `gpg1846_20261217`, u1418 | u1400 |
+| 1871 | 12-18 | `gpg1871_20261217`, u1000 | u1000 |
+| 1822PNW | 11-19 | `gpg1822PNW_a4_20261217`, u1000 | u700 |
+| 1822MX | 11-19 | none | none |
+
+Results: `docs/training_runs_2026_11.md` (supervised), `docs/training_runs_2026_12.md` (PG, the bots' checkpoints, the
+strategy review). What the services run: `docs/advisor_and_bots.md`.
+
 *2026-11-13. Code: `rl18xx/agent/alphazero/model_generic.py`; tests:
 `tests/agent/alphazero/test_model_generic.py`. Inputs: B1's typed tokens (`docs/rl_encoder.md`) and A1's
 action descriptors (`docs/rl_descriptors.md`). Design: `docs/rl_bridge_design.md` §2.6, §2.7, §3.3, §4 and
@@ -16,17 +34,18 @@ descriptor rows of the position's **legal** actions, and returns
   6 seats with padding masked. `value_only=True` skips the policy and price heads; a critic is this
   architecture used value-only.
 
-Milestone C1 (2026-11-13, below: "Supervised data and pretraining", "The 1830 GPU check") gives it a supervised
-dataset, a two-stage training loop, a comparison with legacy checkpoints and a policy-only player for
-`eval_policy_only.py`. Milestone C2 (below: "Policy gradient for the generic model") trains it by policy-only
-policy gradient against a league, on generic inference servers. Milestone A3 ("1867: data, starts, caps and the CPU
-smoke") gives 1867 its human importer, a supervised dataset, start files, legal prices on every sampling path and an
-end-to-end CPU smoke; C3 ("Mixed-title training and the sharing probe") trains on several datasets at once. The last
-section ("1822 family: data, starts, caps and the CPU smoke", 2026-11-14) does A3's work for 1822, 1822PNW, 1822MX
-and 1822CA -- and fixes the seat bookkeeping for titles that reorder their players; "1822+: the optional rules" moves
-1822 onto its optional rules; "GPU run queue" (2026-11-14) holds the GPU recipes of every new title, their CPU dry runs,
-the GPU estimates and the recommended order. "Serving generic checkpoints" (2026-11-15) lets the advisor and the bots
-play a generic 1830 checkpoint, policy-only or searched. The frozen 1830 model (`model_transformer.py`) is untouched.
+Milestone C1 (2026-11-13, below: "Supervised data and pretraining", "The 1830 GPU check") gives it a supervised dataset,
+a two-stage training loop, a comparison with legacy checkpoints and a policy-only player for `eval_policy_only.py`.
+Milestone C2 (below: "Policy gradient for the generic model") trains it by policy-only policy gradient against a league,
+on generic inference servers. Milestone A3 ("1867: data, starts, caps and the CPU smoke") gives 1867 its human importer,
+a supervised dataset, start files, legal prices on every sampling path and an end-to-end CPU smoke; C3 ("Mixed-title
+training and the sharing probe") trains on several datasets at once. The last section ("1822 family: data, starts, caps
+and the CPU smoke", 2026-11-14) does A3's work for 1822, 1822PNW, 1822MX and 1822CA -- and fixes the seat bookkeeping
+for titles that reorder their players; "1822+: the optional rules" moves 1822 onto its optional rules; "GPU run queue"
+(2026-11-14) holds the GPU recipes of every new title, their CPU dry runs, the GPU estimates and the recommended order;
+"1846" and "1871" (2026-12-17) do A3's work for those two. "Serving generic checkpoints" (2026-11-15) lets the advisor
+and the bots play a generic checkpoint, policy-only or searched. The frozen 1830 model (`model_transformer.py`) is
+untouched.
 
 ## API
 
@@ -520,6 +539,9 @@ match's ~225k generic decisions in a few minutes; a GPU inference-server path ca
 
 ## The 1830 GPU check (design §4.4)
 
+*Run 2026-11-18, passed far beyond the bar in 1.6 GPU hours: `docs/training_runs_2026_11.md` "The generic 1830 check".
+The plan as it was written:*
+
 `scripts/launch/2026-11/bridge/gpu_check_1830.sh [convert] [pretrain] [compare] [eval]` (all by default; paths and
 devices from environment variables at its top):
 
@@ -620,6 +642,12 @@ Measured per decision on the CPU (`bench_generic_server.py worker`, 1830 positio
 worker's `_rust_encode` alone.
 
 ### Update (`generic_pg._update`)
+
+*Since 2026-12-25 (92e583f): `--advantage-lambda` (default 1.0 = everything below as it was). Below 1 a decision's
+advantage is a lambda-return over the seat's kept decisions (`trace_advantages`: the critic's change to the next kept
+decisions; `adv_mc_std` beside `adv_std` in the history) instead of the game's reward minus the critic's value. A resume
+may change it; prioritized starts keep scoring on reward - V. Being tested on 1846: no result yet
+(`docs/training_runs_2026_12.md` "Strategy review").*
 
 * **Baselines** first, in one value-only pass of the critic over the update's rows (`subtract_baselines`):
   `A = reward - V(s)`, the critic's win share of the mover (reward `win`) or its score head (reward
@@ -772,7 +800,8 @@ matters more than depth (not measured for quality). Read the real numbers off `g
 
 ### GPU recipe (1830)
 
-`scripts/launch/2026-11/bridge/pg_generic_1830.sh` (NOT LAUNCHED): from the GPU check's
+*(1830's generic PG ran as the arms of `robust_arm.sh`, which build on this script: "Robustness mechanisms".)*
+`scripts/launch/2026-11/bridge/pg_generic_1830.sh`: from the GPU check's
 `model_checkpoints_generic/bridge_1830_check_20261113/final.pth` (policy, critic and the first league member),
 gen6's settings -- mix 2:15,3:20,4:35,5:20,6:10, caps 1000/1100/1200/1300/1500, 32 workers x 96 games, 32 rows
 per seat, 3 opponent slots per count, PFSP power 2, slot refresh 2, own snapshots every 50 (4 kept), placement,
@@ -803,7 +832,8 @@ the mix) -> ~55 s of generation per update, plus the update itself (the legacy's
    (finished games only: 840 games, 537,362 positions), `pretrain-generic` (default preset on the GPU), the value
    refit; no legacy model to compare with, so judge by per-family top-1 against chance and the win CE against equal
    odds (A3's CPU smoke: below).
-4. **Policy gradient**: `policy-gradient-generic --title 1867 --policy <1867 final.pth>` with the 1830 recipe at
+4. **Policy gradient** (superseded by `title_1867.sh`, "GPU run queue"; run 2026-11-24 .. 11-27):
+   `policy-gradient-generic --title 1867 --policy <1867 final.pth>` with the 1830 recipe at
    3-6 players (`--player-mix 3:25,4:40,5:25,6:10`, no 2-player game), `--auction-fraction 0.2 --midgame-fraction
    0.3 --random-start-fraction 0.2` (design §5.6: ~80% from human SR1 starts), placement reward, the decision caps
    and auction-stall setting proposed below ("Decision caps and auction stalls"). 1867's auction cannot lock, so no
@@ -1769,7 +1799,7 @@ no ambiguous match. For the other titles the base-rules subsets show the same co
 `out_of_turn` (12 discards, 1 choose), 2 re-acquisitions, 7 `unmatched` (3 raises of one's own bid, 3 UI-stale
 choices, 1 payoff above cash -- A4's documented PNW misses); MX 9 / 9 / 2 / 0; 1822 4 / 10 / 0 / 0.
 
-### The 1822 family outline (status after this milestone)
+### The 1822 family outline (status after this milestone, 2026-11-14; all of it has run since)
 
 1. **Layouts and import**: done (A4's layouts; this importer). Datasets in `<g1822data>/datasets/`, to be copied to
    `human_games/` with the start files.
@@ -2308,7 +2338,9 @@ above the longest all-T 1.0 game (the league holds the SL at T 1.0). A cap that 
 update means a degenerate policy, not a short cap. No auction stall exists (no Auction round: `--auction-stall-decisions
 0`), and no all-pass ending.
 
-### The recipe (`scripts/launch/2026-11/bridge/title_1846.sh`, NOT LAUNCHED)
+### The recipe (`scripts/launch/2026-11/bridge/title_1846.sh`)
+
+*Run 2026-12-17 .. 12-18 to the u1000 backstop, extended to u1418 on 12-20: `docs/training_runs_2026_12.md` "1846".*
 
 `title_recipe.sh`'s steps with: `DATA_NAME=generic_1846_finished_v1`, `PLAYER_MIX=3:12.8,4:65.5,5:21.7` (430 / 2,203 /
 728 finished games; every count above the 10% floor, so the PG mix is the human mix), `CAPS=3:800,4:900,5:1100`,
@@ -2325,7 +2357,10 @@ nohup bash scripts/launch/2026-11/bridge/title_1846.sh pg > logs/gpg1846.log 2>&
 nohup bash scripts/launch/2026-11/bridge/title_1846.sh evalloop > logs/gpg1846_evals.log 2>&1 &
 ```
 
-### GPU estimates (not measured: the GPU is busy)
+### GPU estimates (made before the run)
+
+*Measured, all 64 CPUs: SL 32 min, critic 5 min (estimated 2.7 h and 0.4 h); PG 2.7 h per 100 updates (~2 h), ~44k
+games/h.*
 
 The "GPU run queue" method: SL at 1830's 0.735 ms per position-pass scaled by the CPU training cost (1846 16.2 vs 1830
 17.1 ms in the same run: x0.95 -> 0.70 ms); PG inference at 0.096 ms per position x the inference ratio (5.4 / 5.8 ->
@@ -2352,14 +2387,16 @@ h).
 
 * **Search and bots**: the Rust tree's `TreeMoves::Generator` does not know 1846's move type (a searched 1846 root errs
   until its branch is added), and searching the blind draft needs determinization (the encoder hides the other picks; a
-  tree clones the true state). Policy-only play (evals, PG) works, and the bots (`titled.py`) play 1846 policy-only
-  since 2026-12-19 (branch `claude/bots-1846`; its module docstring); the advisor's analysis does not serve it.
+  tree clones the true state). Policy-only play (evals, PG) works, and the bots (`titled.py`, its module docstring) play
+  1846 policy-only since 2026-12-19 (u1400 since 2026-12-22); the advisor's analysis does not serve it.
 * **Generator speed**: 88-90% of 1846's generator time is in operating rounds (4.4-5.2 ms a position, p99 ~40 ms, max
   ~150 ms; mostly track); a speed-up there would make the pinned-core PG GPU-bound.
 * **The issue timing in the data**: the SL learns Ruby-timed issues with the rule flag on; self-play's positions carry
   it off. Whether the network transfers the human issue habits to the printed timing is for the first SL / PG runs to
   show (the family report has IssueShares / RedeemShares; 28,712 / 13,143 human positions).
 * **Thin counts**: 3 players has 430 games (142k positions) -- more than any 1822-family count.
+* **A position with no legal move**: one PG game reached one after u151 and failed the run (2026-12-17); such a game now
+  ends as it stands (`no_legal_move`, 44171a9, its log kept). None has come up since; the generator's gap is not found.
 
 ## 1871 and 1822PNW bots (2026-12-25)
 
@@ -2379,8 +2416,10 @@ u1000), **1822PNW** 3-5 (gpg1822PNW_a4_20261217), the latter through the 1822 fa
 
 Checked: 24 whole 1871 games (3-4 players, T 0.5 / 3 / 30) through the site's own engine, every move accepted, step and
 acting player equal at every position (~900 Union Bank turns, 139 purchases for it, 38 of its own sales); 53 recorded
-1822PNW games followed whole and 614 moves at sampled positions fed back. Tests: `tests/agent/advisor/test_titled_1871.py`,
-`test_titled_1822pnw.py`; fixtures `scripts/make_1846_bot_fixtures.py play --title 1871`.
+1822PNW games followed whole and 614 moves at sampled positions fed back. Served since 2026-12-25 on dev (01:53) and
+production (02:37), `~/longrun/experiments/bots_1871pnw_20261225/switch.sh`. Tests:
+`tests/agent/advisor/test_titled_1871.py`, `test_titled_1822pnw.py`; fixtures `scripts/make_1846_bot_fixtures.py play
+--title 1871`.
 
 ## 1871: data, starts, caps and the CPU dry run (2026-12-17)
 
@@ -2673,7 +2712,9 @@ as it trains is learning to sit on a lead, and a turn-based end (the humans' tur
 remedy -- the user's call. No auction stall exists (`--auction-stall-decisions 0`: each lot is sold), and no all-pass
 ending.
 
-### The recipe (`scripts/launch/2026-11/bridge/title_1871.sh`, NOT LAUNCHED)
+### The recipe (`scripts/launch/2026-11/bridge/title_1871.sh`)
+
+*Run 2026-12-18 .. 12-20 to the u1000 backstop: `docs/training_runs_2026_12.md` "1871".*
 
 `title_recipe.sh`'s steps with: `TITLE=1871` (files and `--title`; the engine's "The Old Prince 1871" through
 `titles.TITLE_ALIASES`), `DATA_NAME=generic_1871_finished_v2` (389f41a's rules; v1 before 2026-12-17's re-sync),
@@ -2699,7 +2740,10 @@ nohup bash scripts/launch/2026-11/bridge/title_1871.sh pg > logs/gpg1871.log 2>&
 nohup bash scripts/launch/2026-11/bridge/title_1871.sh evalloop > logs/gpg1871_evals.log 2>&1 &
 ```
 
-### GPU estimates (not measured: the GPU is busy)
+### GPU estimates (made before the run)
+
+*Measured, all 64 CPUs: SL 16 min, critic 3 min (estimated 1.5 h and 0.25 h); PG 4.2 h per 100 updates (~4.5 h), ~32k
+games/h.*
 
 The "GPU run queue" method: SL at 1830's 0.735 ms per position-pass scaled by the CPU training cost (1871 28.2 vs 1830
 19.9 ms in the same run: x1.42 -> 1.04 ms); PG inference at 0.096 ms per position x the inference ratio (9.2 / 6.6 ->
@@ -2729,19 +2773,24 @@ to the 1,000 backstop ~45 h (~105 h).
   the smoke model at T 0.5 does it in 28% of its 4-player self-play games. The caps bound the cost. On net worth (every
   other title's cap scoring) a leader could learn to stall, and a draw would pay the trailing seats to; so 1871's recipe
   scores a capped game 0 for every seat (`policy-gradient-generic --max-length-scoring all_lose`,
-  `generic_pg.capped_outcome`, 2026-12-17): stalling pays no one. Watch `p<n>_max_length` fall in the first run.
+  `generic_pg.capped_outcome`, 2026-12-17): stalling pays no one. In the run the capped share fell from 1.6% of the
+  games (first 100 updates) to 0.4% (last 100).
 * **The 4 emergency issues** of step 1 (games 252530, 254771, 260109, 264026; all in the dataset, train split):
   resolved by 67f0772 (in v2's rules): the generator's issue bundle is the buyable treasury certificates, Ruby's, and
   the index's own move now leaves the record's state (the completeness: 0 apply mismatches).
 * **Search and bots**: the Rust tree's `TreeMoves::Generator` does not know 1871's move type (a searched 1871 root
-  errs until its branch is added); the advisor / bots (`titled.py`) do not serve 1871 yet; policy-only play (evals, PG)
-  works.
+  errs until its branch is added); policy-only play works: evals, PG and, since 2026-12-25, the bots (above). No
+  analysis.
 * **Thin data**: 782 games (435k training positions; v1 810 / 450k), a third of 1846's; 4 players 331 games. The SL's
   10 epochs may overfit sooner (patience 4 decides).
 * **Random openings** spend the players' cash at up to 2x the minimum bid (humans bid the minimum 95% of the time), so
   they reach OR1 poorer than any human game; they are ~7% of PG games.
 
-## GPU run queue (2026-11-14: recipes for 1867 and the 1822 family, NOT LAUNCHED)
+## GPU run queue (2026-11-14: recipes for 1867 and the 1822 family; 1846 and 1871 added 2026-12-17)
+
+*Every recipe here has run, except 1822MX's `pg`: supervised steps 2026-11-18/19 and 12-17/18, PG runs 11-24 .. 12-25,
+one title after another on the whole machine (`CPUS=0-63`). Order and results: `docs/training_runs_2026_12.md`. The
+steps and settings below are the current ones; the queue, the estimates and the open decisions are as they stood.*
 
 Ready-to-run GPU recipes for every new title, each dry-run on the CPU (below), and the order to run them in when the
 GPU frees up. Scripts in `scripts/launch/2026-11/bridge/`:
@@ -2829,7 +2878,7 @@ of the opponents at every count (`SL_SEATS`, `SL_SEAT_SHARE`; A1 -- in 1830 it i
 the play against the old exploiters), and starts are drawn by prioritized level replay over the human SR1 and mid-game
 starts (`START_PRIORITY`; A2: `--start-priority --start-priority-score abs_adv`, uniform 0.3, staleness 0.3, T 1.0,
 EMA 0.5). `SL_SEATS=0 START_PRIORITY=0` is the recipe as dry-run on 2026-11-14. 1867's first run with it:
-`gpg1867_a4_20261122`, queued behind 1830's plateau run (`/home/revys/longrun/experiments/gpg1867_20261122/queue.sh`).
+`gpg1867_a4_20261122`.
 
 **Player-count floor (2026-11-15)**: `title_recipe.sh` raises every count of the PG mix to at least `MIX_FLOOR` percent
 of the games (default 10, gen6 style: gen6's smallest count, 6p, had 10%) and scales the other counts down in proportion,
@@ -2896,7 +2945,10 @@ each at 8 readouts, 66 s; `AUCTION=1` from the private auction, 18 s): the specs
 `:sample=T`), the composite servers load, `summary.json` and `results.txt` are written. (The real gen6 / lr1 paths are
 the ones `swap_bots.sh` / `advisor_service.sh` use; this work did not open anything under `/home/revys/longrun`.)
 
-### GPU estimates (not measured: no GPU)
+### GPU estimates (made without a GPU)
+
+*Measured since, hours per 100 updates on the whole machine: 1867 3.4 (3.2 estimated), 1822 13.9 (12.8), 1822PNW 11.4
+(10.4), 1822CA 23.0 (19.8), 1830 2.8 (2.4).*
 
 * **Supervised**: SL ckpt 10's two-stage run took ~3.5 GPU h for ~2.4M positions x 10 epochs; the generic model costs
   ~1.4x per position (C1) -> 0.735 ms per position-pass for generic 1830, scaled per title by the CPU training cost per
@@ -2930,7 +2982,7 @@ generator, not the network: give it the machine when the GPU is ours (e.g. `CPUS
 the wall clock. C2 / A3's games-per-hour figures (~80k generic 1830, ~90-100k 1867) counted generation alone; these
 charge the update to the same GPU.
 
-### Recommended queue
+### Recommended queue (2026-11-14; done, in the order 1830, 1867, 1822, 1822CA, 1846, 1871, 1822PNW)
 
 | # | run | command | GPU h (machine free; pinned CPUs) |
 |---|---|---|---|
@@ -2953,6 +3005,10 @@ CPUs (~6 h on the pinned cores: CPU-bound) -- a first pass to u300 ~6 h (~18 h p
 pinned).
 
 ### Decisions for the user
+
+*Where they stand (2026-12-25): 1, 8 done; 2 taken as proposed; 3 the PG runs got all CPUs; 4 the panel and its rule are
+in use, and the user added the chain rule (go on only while 4p 2v2 vs 200 updates back is at or above .55, 2026-12-03);
+5, 6 not done; 7 ran on 2026-11-19 (`docs/robustness_measurement.md`).*
 
 1. **Player mix** by the human shares (as asked) puts 1867's 6-player games at 2% (17 human games) and 1822's / CA's
    at 5%; gen6 flattened its mix on purpose (2-player training did not transfer). **Done 2026-11-15**: a 10% floor per
@@ -3076,6 +3132,9 @@ Two generic networks take ~70 MB; nothing else about the services changes.
 
 ### 1867 bots on the local site (2026-11-25)
 
+*Since 2026-11-28 they are searched (u2000 + critic 2000, FPU 0.2: "Searching 1867"); this section is the policy-only
+start and how the driver follows a game, which holds for every title. Served today: `docs/advisor_and_bots.md`.*
+
 Code: `rl18xx/agent/advisor/titled.py` (`TitledGame`, `TitledPolicy`), `BotHub.titled_move`; tests:
 `tests/agent/advisor/test_titled.py` (on the Ruby fixture `tests/fixtures/1867/hs_ahjzadkh_19792.json`, a tiny
 untrained 1867 checkpoint).
@@ -3126,6 +3185,8 @@ apply|rollback rl18xx-bot-backend[-next]` (the old command lines read from `/pro
 
 ### 1822 bots (2026-11-28; served from 2026-11-29)
 
+*1822CA's bots (2026-12-17) and 1822PNW's (2026-12-25) are this code with their own checkpoints.*
+
 The same code plays 1822 seats (`TITLES`: 1822 at 2-6 players; tests `tests/agent/advisor/test_titled_1822.py` on the
 Ruby fixtures `tests/fixtures/1822/33845.json` (1822+) and `1822_game_end_stock_market.json` (1822+ with No Removals
 and Single Stack), a tiny untrained 1822 checkpoint, policy-only and searched). Differences from 1867:
@@ -3172,7 +3233,7 @@ The site session's dev check (`docs/rl18xx-next/DEPLOY.md` "1822's bots"): four 
   Removals).
 - 6,200 actions, 5,964 bot posts: 0 refused, every Ruby check equal, no R10 row.
 - Bot moves 0.5-1 s (p50), under 1.9 s at most.
-- Refusals: 7-seat tables and 1822CA refuse bots.
+- Refusals: 7-seat tables and 1822CA refuse bots (1822CA has had its own since 2026-12-17).
 
 Switch / rollback: `~/longrun/experiments/bots_1822u300_20261129/switch.sh apply|rollback <unit>`.
 
@@ -3212,8 +3273,8 @@ since 2026-11-30 (the user's OK; docs/advisor_analysis.md "Running it").
 4. **1867 / 1822** play needs the advisor's live game to follow those titles (`live_game.SUPPORTED_TITLE` is 1830),
    their legal moves from `rl_legal_moves_json` instead of the 1830 layout, and no legacy price slots: the policy-only
    mode is the natural first step there (`generic_policy.sample_price` already prices generator layouts). Done for
-   1867's bot seats (`titled.py`, policy-only since 2026-11-25; searched with `--title-search` since 2026-11-27:
-   "Searching 1867" below).
+   every other trained title's bot seats (`titled.py`, policy-only since 2026-11-25; 1867's searched since 2026-11-28:
+   "Searching 1867" below); the advice is still 1830's.
 
 ### Head-to-head evals of generic searches (`eval_head_to_head.py`, 2026-11-15)
 
@@ -3276,8 +3337,7 @@ min, every game to its decision cap, scores and summaries as for legacy matches.
   generic policy alone ~3.2 h (the policy side is one forward per decision). At 200 readouts or 240 games, half.
   Read the real rate off the progress lines' games per minute and `RL18XX_SERVER_PROFILE=60`.
 
-**On the GPU**: the generic servers have run only on the CPU so far (the generic PG's GPU path isn't launched either:
-TF32, pinned staged replies); generic checkpoints must match the deployment's layouts (`CheckpointMismatch`
+**On the GPU** (since 2026-11-18): generic checkpoints must match the deployment's layouts (`CheckpointMismatch`
 otherwise); one server process per generic checkpoint per replica (`--server-replicas` applies to every server).
 
 ## Searching 1867 (generator titles, 2026-11-27)
@@ -3459,7 +3519,10 @@ CUDA_VISIBLE_DEVICES= taskset -c 24-31,56-63 nice -19 uv run python scripts/benc
 * A move the engine refuses inside a search (a generator bug) fails the worker's searches; `eval_generic.py`'s
   policy-only sides end such a game as `rejected_move`.
 
-## Robustness mechanisms (2026-11-15: arms A1-A3 of `docs/robustness_test_plan.md`, NOT LAUNCHED)
+## Robustness mechanisms (2026-11-15: arms A1-A3 of `docs/robustness_test_plan.md`)
+
+*All arms ran 2026-11-19 .. 11-22; A4 (A1 + A2) was adopted, carried to u1528 on 11-24 and is on by default in every
+other title's recipe. Results: `docs/robustness_measurement.md` "Step 3's first pass", "Step 4".*
 
 Training-side mechanisms for the robustness test plan (the bots' weaknesses against a human:
 `docs/bot_weaknesses_2026_11.md`), in `policy-gradient-generic`; the measurement side (M1-M3) is separate
@@ -3641,7 +3704,7 @@ members (800 games each, the generic bot on a generic server), M2 of the round's
 PG games since the previous round, and `scripts/robustness/round_summary.py`'s line (`rounds.txt`) and table across
 rounds (`robust_status.txt`); details, files and cost in docs/robustness_measurement.md "In the arms' evals".
 
-### GPU estimates per arm (not measured: no GPU)
+### GPU estimates per arm (made without a GPU)
 
 From the generic 1830 estimate above ("GPU run queue": ~88 GPU s per update, ~2.4 h per 100 updates, on the machine's
 CPUs or the pinned ones):
