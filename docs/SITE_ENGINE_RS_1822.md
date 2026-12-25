@@ -1,6 +1,6 @@
 # The site on engine-rs, step 4: 1822 and 1822CA (plan)
 
-Status: **plan, 2026-11-27; package A (engine) built 2026-11-28** (§8: branch `site/engine-rs-1822`, RL_18xx worktree
+Status: **plan, 2026-11-27; package A (engine) built 2026-11-28; 1822PNW's server side (phase P1) 2026-12-25, §9** (§8: branch `site/engine-rs-1822`, RL_18xx worktree
 `.claude/worktrees/site-engine-1822`, on step 3a's rebased head fa11715; the verification's fixes in §8.10, code head
 1069a7e). The plan below is unchanged; §8 is the record of what was built, the edits outside `src/site` function by
 function, the Ruby diff, the RESTRICTED-vs-menu comparison and the gaps. Original status: plan, 2026-11-27 (branch `site/engine-rs-1822-plan`, RL_18xx worktree `.claude/worktrees/site-1822-plan`, on
@@ -1034,3 +1034,198 @@ clean; default `cargo check` clean; `uv run pytest tests/` (the pre-push hook's 
   so its `engine-rs/` is the pin's byte for byte. Production's 44 games, :9301's games and the pages' engine on both
   packages: rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` and `DEPLOY.md` -- every record identical, every key and menu
   identical, the views only by the new fields.
+
+## 9. 1822PNW, phase P1: the server side (2026-12-25, branch `site/g1822-pnw` from origin/master 8c747e1)
+
+Caleb's choice (2026-12-25): bots for every RL-trained title, and for 1822PNW the full route first -- PNW on engine-rs
+and the living-board page, as 1822 and 1822CA. **P1** (this section) is the server side: engine-rs's site layer for
+1822PNW and the site's Ruby check (rl18xx-next branch `next/pnw`). **P2** is the page (living-board), then the switches.
+Nothing here is switched on anywhere: 1822PNW is not in `ENGINE_AUTHORITY_TITLES` or `RUST_ENGINE_TITLES` on dev or
+production, and nothing was deployed.
+
+engine-rs already played 1822PNW (`g1822/pnw.rs`, `pnw_legal.rs`, `title/g1822pnw*`: 17 / 17 Ruby fixtures, 589 / 597
+scraped games plus 8 Ruby-rejects-same, 0 per-action divergences). What was missing was the site layer and Ruby's side
+of the check. The site layer adds no rule and changes no engine behaviour: every rule decision stays the engine's.
+
+### 9.1 Commits
+
+| Commit | What |
+|---|---|
+| `2fd77dc` | **P6** (outside `src/site`, cfg only): the `site-titles` registry arm `[G1830, G1867, G1822, G1822Ca]` + `G1822Pnw` |
+| `5addf72` | the 1822PNW site layer, first cut; the 17 RL fixtures vendored as `site/fixtures/g1822/1822PNW_*`; `site_replay --generate-1822 --title 1822PNW` |
+| `65d99a5` | what Ruby's checks found (§9.4), every one in `src/site`; the tests |
+| (this) | this record (§9) |
+
+**Every edit outside `src/site`** (for the training session): **P6** only -- `engine-rs/src/title/mod.rs` `all_titles`,
+the `#[cfg(all(not(test), feature = "site-titles"))]` arm (the wasm package's registry; the default and test registries
+are unchanged, so neither the wheel nor any test build compiles it). Besides: test data
+(`engine-rs/site/fixtures/g1822/1822PNW_*.json`, the 17 RL fixtures as they are) and site tooling
+(`engine-rs/src/bin/site_replay.rs`: the generated games' table by title, `g1822::generate::table`). Nothing touches
+`g1822/*`, policy layouts, `mcts*.rs`, the encoder, `action_index.rs`, `src/rl`, Python or Ruby. `git diff 8c747e1 --
+engine-rs/src ':!engine-rs/src/site'` is P6's six lines.
+
+### 9.2 What the site layer does for 1822PNW (`src/site/g1822/*`, `game.rs`, `mod.rs`)
+
+| Module | 1822PNW |
+|---|---|
+| `mod.rs` | `TITLES` += `1822PNW`; `is_pnw`; `table_problem` (Ruby's PLAYER_RANGE from `Family::player_range`: 1822 / 1822CA 2-7, PNW 3-5; PNW's optional rules but the pairs Ruby's `Meta.check_options` refuses: the Starting Packet with an L/2 removal, both removals); `ruby_company_order` / `sync_company_order` (Ruby's `@companies` where a player's regional railway's company stays, closed, after a major acquires the regional: G1822's `acquire_entity_minor` leaves it, the engine drops it); `coal_token`; Records `order_shadow`, `order_kept`, `coal_from` |
+| `game.rs` | the family's player range by title (was 2-7 for all), `table_problem` |
+| `act.rs` | a builder cube (`BC-0`) at any rotation (Ruby's `legal_tile_rotation?` is true for it; stored as posted); 1822PNW's run strings (`pnw_parts`: `" (+$10 Mill) "`, `" (+$20 LB) "` -- written even at $0 on the route taking it --, `" (+30 Ski Haus) "`, `" (-$10 Portage) "`, Ruby's words and spaces, the route taking a bonus the last of the biggest, as the engine's pricer places it); a discard, or a train bought from a company, as the posted instance (same name and holder); `pnw_dead_end` (Ruby's dead ends the generator leaves out, in words Ruby's check classes R13: a conversion's par at which no exchange works, the par of a major whose associated minor another player owns -- `after_par` crashes --, a conversion's share count that leaves the player short of their bids, the acquisition of a regional the major can pay for in no way) |
+| `autos.rs` | MinorAcquisition's auto pass by Ruby's own `mergeable` in PNW (`pnw_mergeable_empty`, on a copy: PNW's `potentially_mergeable` adds the regionals paid out twice after G1822's pay filter, so Ruby stands at the step where the generator offers only the pass) |
+| `menu.rs` | the new facts (§9.3); bid lots of kind `regional` (MA / MB / MC), the EMPTY bid box left out (`empty` counts it) |
+| `view.rs` | `g1822.pnw` (§9.3); `corps[].type` `regional`; the round label "Merger Round T.N of M"; step labels "Merge Corporation", "Bid or buy/sell shares" (Ruby's) |
+| `key.rs` | §9.3's key fields; `tax_haven` only where the title has one (PNW has none, nor Ruby's dummy player); the stacks in Ruby's order |
+| `log.rs` | Ruby's words: the Merger round's header and skipped minors ("X has no valid companies to merge with and is skipped", a whole Merger round within one action too), a merge ("8 and 2 merge into SWW"), `transfer_posessions`' "SWW receives $40, companies (...), trains (["2"]), Mine token from 2", par / shares / token lines, a conversion ("converts associate minor 8 to SWW at  a par price of $100", Ruby's two spaces; "gets  shares", Ruby's missing count), "Associated minor 20 closes", builder cubes, assignments, P20's replacement and home / destination, a regional's win and token, PNW's optional rules; corporations by sym as Ruby's `name` |
+| `generate.rs` | `RULES_PNW` (none, starting_packet, remove_two_ls, remove_three_ls), `table(title, k)`: PNW 3-5 players |
+
+### 9.3 For P2 (the page): the new facts, shapes
+
+RawMenu (every move also in `moves`, as before):
+- **`merge`** (the Merger round, step `Merge`): `{minor, name, associated, major, phase: "select" | "par" | "shares" |
+  "token", candidates: [{minor, name, associated, major, value, cash, action}]}`, and once a merge is under way
+  `selected: {associated, unassociated, major, value (the minors' value, Ruby's (price + price) × 2), cash (the major's
+  treasury), par}`, `prompt` (Ruby's `choice_name`), `options`: par `[{choice, price, text, action}]`, shares `[{choice,
+  shares, cash (> 0 the president receives, < 0 pays), text (Ruby's words), action}]`, token `[{choice: "replace" |
+  "exchange", text, action}]`. The pass is `pass`.
+- **`par[]`** (the stock round): PNW adds `kind` ("convert": the player's floated associated minor, then `via` the minor,
+  `exchangeValue` its value, `minorCash`; "par": straight from the market, `closesMinor` the associated minor still in
+  the bank, which closes), `minor`.
+- **`convert`** (after a conversion's par): `{major, minor, par, value, minorCash, prompt: "Exchange options", options:
+  [{choice, shares, cash, text, action}]}`.
+- **`choices`** context `"p20"` (P20 bought by an unassociated minor): `{company: "P20", companyName, minor (the new
+  associated minor), prompt, options: [{choice (the minor it replaces), major, text, action}]}`.
+- **`assign`** (P15's paper mill, P17's ski haus; 1822CA keeps `sawmill`): `[{company, name, kind: "mill" | "ski",
+  hexes: [{hex, action}]}]`.
+- **`cubes`** (builder cubes, the tile `BC-0`): `[{hex, via (a company, or null for the company's own lay), held (the
+  hex's cubes now), action}]`; the same lays are in `tileHexes` / `abilities[].hexes` and `tileOptions` (tile `BC-0`).
+- **`bidBoxes`**: lots `kind` `regional`; the minor box's `empty` (EMPTY placeholders, not lots).
+- **`deadEnd`**: as before, with PNW's words.
+
+Snapshot **`g1822.pnw`**: `{associations: [{minor, major, formation: "formed" | "convertible" | "parable" | "none"}]
+(as the player to act sees it), regionals: [{sym, owner, closed, payouts, acquirable (2 payouts), value: 200, home}],
+cubes: {hex: n}, assignments: {hex: ["forest" | "P15" | "P17"]}, coal: {hex, owner} | null, homes: {major: hex} and
+destinations: {major: hex} (P20's), emptyBidboxes, merging: {associated, unassociated, major, par} | null, converting:
+{major, par} | null}`; `corps[].type` `regional`; StaticInfo's companies `kind` `regional`. Runs (`autoRoute`, the stored
+run): PNW's revenue strings. The title pack (`title-1822PNW`, from the Opal bundles g_1822 + g_1822_pnw) is P2's.
+
+The shadow key's 1822PNW fields (Ruby: rl18xx-next `lib/engine_shadow.rb` `pnw_fields`): `associations` (minor =>
+major), `regional_payouts`, `cubes` (`{hex => current_builder_cubes(hex.tile)}`), `assignments` (`{hex =>
+hex.assignments.keys sorted}`), `merging` (`{state, minors: [associated, unassociated], major}` while a merge is under
+way) and `converting` (`{major, par}`); the family's fields but `tax_haven`.
+
+### 9.4 What Ruby's checks found (fixed in `65d99a5`, `src/site` only)
+
+The key against Ruby's (`EngineShadow.capture`) at every position of the site's 17 fixtures, then `authority_replay.rb`:
+1. **A player's regional company**: G1822's `acquire_entity_minor` leaves the regional's company (MC) in `@companies`
+   and PNW's `close_corporation` closes it there; the engine's acquisition drops it (`delete_company`, as for a minor's
+   proxy). The key and the snapshot keep it where it was (a bank regional's, acquired by `acquire_bank_minor`, leaves
+   in both). 258 + 53 positions.
+2. **The coal token during a merge**: Ruby's `transfer_posessions` appends the coal token to the major's tokens and
+   leaves it in the minor's until the merge closes it. 9 positions.
+3. **Train instances**: a recorded discard of P+-1 or a purchase of L-15 from a company stored as the generator's
+   instance (P+-0, L-16), so Ruby's key named another train. Now as posted where the name and holder are the same.
+4. **MinorAcquisition's auto pass** (the one behaviour difference a live game would have shown): PNW's
+   `potentially_mergeable` lists a regional paid out twice whatever the pay (it is added after G1822's pay filter), so
+   Ruby doesn't auto-pass a major whose only candidate is such a regional, while the site predicted Ruby's pass from the
+   generator's moves (only the pass). 48 positions on the fixtures (state, key, autos). Now Ruby's `mergeable` itself.
+   A merge of such a regional (the fixtures have 4, each undone by its player) is refused in Ruby's-dead-end words, R13.
+
+After them: **the keys equal Ruby's at every position** -- the site's 17 fixtures **9,582 / 9,582** and the three dev
+bot games of :9301 (1375-1377) **5,057 / 5,057**.
+
+### 9.5 Verification (`taskset -c 24-31,56-63 nice -n 19`, no GPU)
+
+| Check | Result |
+|---|---|
+| The 17 fixtures through the site layer | 17 / 17 to the end, results 17 / 17 equal (`pnw_fixtures_replay_to_their_results`) |
+| Menus vs engine-rs's RESTRICTED set at every fixture position (`check.rs`, both directions) | **9,978 / 9,978 equal, 0 menu-only, 0 engine-only, 0 fallbacks, 0 moves without a fact** |
+| Generated games through the site layer (`generate.rs`: moves from the menus, or Ruby's whole set with cross-player deals, posted by `act`) | unit test 4 × 320 moves (3-5 players, the rules, both policies: 40 cross-player deals): 0 refused, each replays to its key, the binding check holds at every position. `site_replay --generate-1822 12 --title 1822PNW` (seeds 7100-7111) and `--rules-policy` (7200-7211): **24 games, all finished** (bank or stock market), 3-5 players, the four rule sets, **21,115 moves, 1,198 cross-player deals, 0 refused, 24 / 24 replay to the walk's key**, 83 s in all; `--restricted-check` over them: **21,115 / 21,115 positions equal, 0 fallbacks, 0 moves without a fact** |
+| Recorded moves through the authority (`corpus_check`) | 9,955 moves: 9,741 accepted; 209 runs not the router's (R10), 2 out-of-order discards (R11), 3 old records (below) |
+| Stored runs vs the records | 811 recorded runs taken: 807 with every route's revenue and bonus words the record's (61 routes' stops in another order: old strings or the router's form); 4 the router's form of the same stops whose revenue splits otherwise between two trains (same total) |
+| Pinned walks | `pnw_walks_are_pinned` (3-5 players, both policies, remove_three_ls, starting_packet; 900 moves): `0x995653867b99e0a6`, `0x3bc071dd0fea0ee1`, `0x97222d9dce9d44b9`, `0x3965645bad2ef996` -- computed at `5addf72`, whose engine outside `src/site` is 8c747e1's but P6's cfg arm |
+
+**Training neutrality and the gate** (the RL session's invariants):
+- **Legal-move walks** (`scripts/legal_move_walk.py`, this branch's wheel against 8c747e1's -- the `ca-small-mail`
+  worktree's 843aa96 wheel, whose engine and script are 8c747e1's byte for byte; `--compare` exits 0): **`all`
+  `328965aa62b1d5f9ec354318a95f6b36d8427c48de5f20df1f311068864136af` before and after**, every title equal (1830
+  `86c87834…`, 1867 `7a440758…`, 1822 `a5dd5d5e…`, 1822PNW `51c2fe77…`, 1822MX `98241ce1…`, 1822CA `7b59e0e4…`, 1817
+  `b8910d99…`, 1846 `6d89f118…`, 1846rl `63e9e5fa…`, 1871 `ce661f3e…`, 1871rl `98b1abf4…`).
+- **The encoder's v4 / v5 bit-identity**: not re-run -- the wheel (`--features python`, no `site`, no `site-titles`)
+  compiles nothing this branch changed (`src/site` is behind `site`, P6 behind `site-titles`), so its code is 8c747e1's.
+- **The pins**: every neutrality pin passes in both builds (22 in the site build -- 1830's, 1867's and 1822's walks and
+  determinism, 1817's, 1846's and 1871's -- and 22 in the python build), `ca_walks_are_pinned` unchanged, and the new
+  `pnw_walks_are_pinned`.
+- **Gate**: `cargo test --release --no-default-features --features site` **525 passed, 0 failed, 22 ignored** (8c747e1:
+  517 / 0 / 18; + the eight 1822PNW tests and four debugging aids); `--features python`
+  (`PYO3_PYTHON` the worktree's venv, its libpython on `LD_LIBRARY_PATH`) **411 passed, 0 failed, 15 ignored**;
+  `cargo check --target wasm32-unknown-unknown` with `--features wasm,site-titles` and `--features wasm` clean; default
+  `cargo check` clean. The wasm package (rl18xx-next's `scripts/engine-build.sh`): 4,328,562 bytes raw, 1,522,868 gzip,
+  1,119,445 brotli (8c747e1's 4,247,349 / 1,497,986 / 1,100,752: +81 KB raw, +19 KB brotli).
+
+The 3 old records the authority refuses (`PNW_OTHER_REFUSALS`): `p19_merge_coal_company_3` @85, an issue at $100 a
+share where Ruby's UI (`reduced_bundle_price_for_market_drop`) posts $65 (Ruby's process takes any price);
+`p20_replaces_closed_minor` @487, a merge's token prompt answered "3" (a share count: Ruby takes anything but
+"replace" as "exchange"; RL's "UI-stale chooses"); `merger_final_minor_merged_before_its_turn` @644, a P11 upgrade of
+G14 after SWW's yellow lay, which Ruby's process takes and its UI doesn't offer (`SpecialTrack#available_hex(P11, G14)`
+is nil; Ruby's hexes for P11 there are I14, P7, N15, O4 -- the generator's lays).
+
+### 9.6 Ruby's check (rl18xx-next `next/pnw`, the site's own Ruby 24e59e1 + the fork)
+
+rl18xx-next `docs/rl18xx-next/ENGINE_RS.md` "1822PNW, phase P1" has the table; in short (`authority_replay.rb --files`,
+this branch's `site_engine`, nothing written):
+- **The site's 17 fixtures**: 10,978 moves, 10,745 accepted; refused 220 R10, 2 R11, 4 R13 (an unpayable regional's
+  merge, each undone in its record), 2 P11 lays Ruby refuses live too (@1186 of `game_end_stock_market` and its copy),
+  3 old records (§9.5). State, auto actions (but 9 R8 reasons), master mode and the key equal Ruby's, but the key's
+  `last_action` at 9 runs: 5 old records stored without the mail subsidy Ruby pays, 4 the router's form of the same
+  stops (the revenue split otherwise, the same total).
+- **RL's 17 copies**: the same, but the copies' blanked reasons (151 R8) and their missing times at one program
+  decision (`179700` @1250).
+- **:9301's three dev bot games (1375-1377)**: **5,054 / 5,054 accepted**; everything equal Ruby's but `last_action.subsidy`
+  at the 19 runs where the bots posted `subsidy: 0` and Ruby stored it as posted (1375: 8 runs, $490; 1377: 11, $545):
+  engine-rs stores Ruby's own `routes_subsidy` (and answers `repriced`). Neither engine pays from the stored number --
+  both Dividends compute the subsidy from the routes -- so a stored 0 replays with the subsidy paid
+  (`pnw_a_runs_subsidy_is_rubys_whatever_was_posted`).
+- **MRI** prices every run engine-rs stores as engine-rs does (the fixtures 838 / 838, the bot games 372 / 372: revenues,
+  strings, subsidy): 1822PNW needs no `RUBY_UNPRICED_RUNS` entry.
+- **Generated games** judged by Ruby (8 of §9.5's 24: 3-5 players, the four rule sets, both policies, 573 cross-player
+  deals): **7,005 / 7,005 moves accepted, every run equal, state, auto actions, master mode and the key equal Ruby's**,
+  but in `gen-1822PNW-7105` (starting_packet) from @273 on, where Ruby raises: minor 8 discarded L-7 (@265), minor 17
+  bought it back from the discard pile (@272) and upgrades it to a 2 (@273). G1822's DiscardTrain calls
+  `remove_variants!`, so the card keeps only its L variant, and Ruby's `Train#variant=` raises ("undefined method 'each'
+  for nil") on the upgrade its own UI offers (`discountable_trains_for` lists every L); Ruby's load of the record stops
+  there too. engine-rs's generator offers the upgrade and its process makes it (the printed rules: an L train may be
+  upgraded to a 2). It is G1822's, so 1822 and 1822CA have it too. Ruby's check classes such a row R13
+  (`move_hints_1822`'s `discarded_l_upgrade`), and Ruby's later rows of the game with it (`ruby_stuck`).
+
+### 9.7 The Ruby reference
+
+tobymao `46a592e` (engine-rs's 1822-family reference, a blobless clone of tobymao/18xx in the scratchpad) against
+`24e59e1` (the site's base): **no difference in `lib/engine/game/g_1822_pnw/` or `g_1822/`** (nor `g_1822_ca/`). The
+shared engine changes between them are §8.3's (`Action::Choose` targets, double towns, a stub's neighbour, label /
+path / tile parts): 1822PNW has no double town and no stub, and its choices name no target, so none reaches it. The
+fork's own changes since 24e59e1 are §8.3's (`revenue_str` over `visited_hexes`, RunRoutes' hexes from the track) plus
+`Step::Train`'s `borrow_from` guard (the family's emergency buys take player debt, never `borrow_from`) and 1822's
+phase-revenue event words. **No rules difference.**
+
+### 9.8 Known gaps and risks
+
+1. **Runs: only the router's run**, as for the family (§8.7 1). The dev bots post the generator's run (their
+   `subsidy: 0` is repriced to Ruby's, `repriced: true`, a `revenue_mismatch` note).
+2. **Generator vs Ruby's UI, both ways** (for the RL session, not the site): the generator offers P11's (and any
+   extra-track company's) builder cube on hexes Ruby's UI doesn't offer P11 (mountain-icon hexes: Ruby's
+   `available_hex` is nil there; its process takes the cube); the menus follow the generator.
+3. **Track-turn speed**: the generator's PNW tails (p99 66 ms natively in the RL corpus); `site_engine move` replays the
+   whole game per move: on the fixtures and the bot games (16,032 moves) **p50 85 ms, p95 245, p99 367, max 676**; the
+   family's 20 s move limit applies.
+4. **Log lines**: Ruby's templates for the main beats; not yet compared with Opal's line by line (P2's goldens).
+5. **Programs in the Merger round**: Ruby's `available_programmed_actions` for 1822PNW is G1822's default (buy shares,
+   share pass), and the site refuses `program_merger_pass` as for the family; Ruby's Merge step would raise on one
+   (`merger_auto_pass_entity` is undefined there).
+6. **The Opal fallback**: its 1822PNW page is the generic list (CLIENT.md); P2 replaces it.
+7. **An L train bought back from the discard pile and upgraded to a 2** (§9.6; the whole family): engine-rs offers and
+   makes the upgrade (the printed rules), Ruby raises on it, so a game that makes it can't be loaded by Ruby again --
+   no rollback to Ruby (`settings.engine_authority`) and every later row of Ruby's check `ruby_stuck` (classed R13).
+   Whether the site should refuse such an upgrade (Ruby's behaviour as a refusal: a generator / RL question, it moves
+   the binding check) or keep the printed rule is the RL session's and Caleb's call; P1 keeps engine-rs's behaviour
+   and classes Ruby's side. None of the family's site fixtures makes it; on :9301 or production such a move would have
+   shown as an unclassified `ruby_refused` row of Ruby's check (not looked at here).
