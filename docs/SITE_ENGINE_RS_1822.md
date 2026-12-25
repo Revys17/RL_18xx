@@ -1307,7 +1307,7 @@ but StaticInfo's `layout`):
   G1822's "runs for X and pays half" (MRI compares `:half` with `'half'` and never writes it) and Floats ("$10" per
   share, MRI "$10.0"), and MRI's for an Array interpolated into a line, as P1 decided for the merge (§9.2):
   "trains (["2"])", "a token on hex ["A7"]" (Opal: "trains (2)", "a token on hex A7"); `log.rs` `ruby_array` is the
-  one place to take the page's form instead.
+  one place to take the page's form instead. **Taken since `43f2c34`** (below): the Opal page's form throughout.
 - `g1822/view.rs`: StaticInfo's `layout` is "pointy" for 1822PNW, "flat" for 1822 and 1822CA. `game.rs`: the
   game-over line in the title's currency (1822's £).
 - Tests (`g1822/tests_log.rs`): `a_merged_minor_is_not_logged_as_skipped` (165580 @410),
@@ -1366,3 +1366,31 @@ fixtures 1822 6,412 / 6,414, 1822CA 13,686 / 13,702, 1822PNW 21,132 / 21,148; :9
 Pinned by rl18xx-next `7db1347` (its `docs/rl18xx-next/ENGINE_RS.md` "Re-pinned to RL_18xx site/g1822-log-fixes
 d1a8e21"): on :9301 since 2026-12-25 16:11:47 UTC; production's image `18xx-next-prod:7db13472aea2` built, not
 deployed.
+
+#### 9.10.1 Arrays in the Opal page's form (`43f2c34`, 2026-12-25)
+
+Caleb's coordinator's decision: the pages are read by people, and the Opal page's form is what 18xx.games' players
+have always seen, so an Array interpolated into a log line is now written as Opal writes it -- `log.rs` `ruby_array`
+is `join(",")`: "ORNC receives $25, companies (...), trains (2,L) from 18", "PGE acquired 30 receiving $30, trains
+(2), a token on hex A7" (MRI: `trains (["2", "L"])`, `a token on hex ["A7"]`). It reverses P1's choice for the
+merge's line (§9.2). Checked first that nothing on the server compares log text with MRI's: Ruby's check and the
+shadow compare keys and state (`lib/ruby_check.rb`, `lib/engine_shadow.rb`; engine-rs's key has no log), the bot
+API's view has no log (`authority.rs` `bot_view`), programs read actions, `lib/engine_authority.rb` names `log` only
+as a free action type; the only log readers are the pages (their beats, `fx/beats.ts`, parse neither form) and
+`replay_digest`'s native-vs-wasm determinism check. Test `arrays_in_a_line_are_written_as_the_opal_page_writes_them`
+(165580 @407, 1822_33845 @1492); the other tests' expectations in the page's form.
+
+The log against Opal's after it (logdiff on the pinned package `43f2c348ac22`): **1822 6,983 / 6,985 (99.97%), 1822CA
+14,124 / 14,127 (99.98%), 1822PNW 21,946 / 21,950 (99.98%)**; whole steps 3,281 / 3,283, 6,422 / 6,437, 9,980 /
+9,995; :9301's 1375-1377 and 1382-1384 18,639 / 18,642, 1372-1374 2,889 / 2,889. Left: the site's consent notes
+(13 + 10 extra lines), 3 merges' companies in another order, 2 tile discounts, 1822CA's 2 "has no valid actions and
+passes" and 1 "Extra token ... is returned", the record with two actions numbered 414.
+
+Checked again (`taskset -c 24-31,56-63 nice -n 19`): the site tests **535 passed, 0 failed, 23 ignored** (+ the
+test above); the pins by name 27 passed; the legal-move walks `all` `328965aa…` equal (the Python extension is
+byte for byte the first run's: it compiles no `src/site`); `authority_replay.rb --files` over the same 134 games, old
+`b20607e4124a` against `43f2c348ac22` (the dev build, byte for byte the image's): 134 games, 103,366 moves, 100,691 accepted on both: **every game's record identical** (and identical
+to `d1a8e21`'s); :9301's 1372-1384 18,729 / 18,729 accepted.
+
+Pinned by rl18xx-next `ef3578b` (its `docs/rl18xx-next/ENGINE_RS.md` "Re-pinned to RL_18xx site/g1822-log-fixes
+43f2c34"): on :9301 since 2026-12-25 17:12:52 UTC; production's image `18xx-next-prod:ef3578b4aad8` built, not deployed.
