@@ -1181,12 +1181,14 @@ impl SiteGame {
     }
 
     pub(crate) fn log_game_over(&mut self) {
+        // (the title's currency: the 1822 family's £ for 1822, $ elsewhere)
+        let cur = if self.game.g1822.is_some() { super::g1822::currency(&self.game) } else { "$" };
         let res = self.result();
         let scores: Vec<String> = res
             .iter()
             .map(|(id, v)| {
                 let name = self.players.iter().find(|p| p.0 == *id).map(|p| p.1.clone()).unwrap_or_default();
-                format!("{name} (${v})")
+                format!("{name} ({cur}{v})")
             })
             .collect();
         self.log_push(format!("-- Game over: {} --", scores.join(", ")));

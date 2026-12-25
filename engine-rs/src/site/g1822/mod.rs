@@ -26,6 +26,8 @@ pub mod view;
 mod tests;
 #[cfg(test)]
 pub(crate) mod tests_pnw;
+#[cfg(test)]
+mod tests_log;
 
 use super::game::SiteGame;
 use crate::entities::EntityId;

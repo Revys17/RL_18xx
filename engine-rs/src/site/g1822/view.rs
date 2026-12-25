@@ -644,7 +644,8 @@ pub fn static_info(g: &SiteGame) -> Value {
         "title": game.title,
         "description": g.meta.get("description").cloned().unwrap_or(json!("")),
         "status": g.meta.get("status").cloned().unwrap_or(json!("")),
-        "layout": "flat",
+        // (Ruby's LAYOUT: the family's flat map, 1822PNW's pointy one)
+        "layout": if super::is_pnw(game) { "pointy" } else { "flat" },
         "players": players,
         "corporations": corporations,
         "companies": companies,
