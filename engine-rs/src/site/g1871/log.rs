@@ -1,11 +1,11 @@
 //! 1871's log lines (docs/SITE_ENGINE_RS_1871.md): Ruby's words (the templates of `Engine::Step::*`,
 //! `Engine::SharePool`, `Engine::Phase` and `G1871::*`) for what an action did, read off the position before and
 //! after it. The main beats: the setup (the Mainline, the Shortline, the Union Bank's share, the PEIR's tokens, the
-//! piles), the auction (offers, bids, passes, wins, forced buys, the auto-pass), pars, buys and sales (the Union
-//! Bank's, the exchanges), the split (each choice and the share exchange), lays, stations, runs, dividends (the PEIR's
-//! half pay, the 400 bonus), trains (the Hunslet's), discards, bankruptcies, presidencies, price moves, closings, the
-//! phase and the rounds. A beat Ruby writes that is missing here shows as fewer lines, never as wrong state (the log
-//! is display only).
+//! piles), the auction (offers, bids, passes, wins, forced buys, and the auto-passes, auto-offers and sales inside one
+//! move: `auction_lines`), pars, buys and sales (the Union Bank's, the exchanges), the split (each choice and the share
+//! exchange), lays, stations, runs, dividends (the PEIR's half pay, the 400 bonus), trains (the Hunslet's), discards,
+//! bankruptcies, presidencies, price moves, closings, the phase and the rounds. A beat Ruby writes that is missing here
+//! shows as fewer lines, never as wrong state (the log is display only).
 
 use super::super::game::SiteGame;
 use crate::actions::{Action, DividendKind};
@@ -14,6 +14,7 @@ use crate::g1871::shares::ub_id;
 use crate::g1871::RoundKind;
 use crate::game::BaseGame;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The position before an action, as the log reads it.
 pub struct Before {
@@ -177,13 +178,7 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
     let kind_before = bg.r71().kind;
     let purchase_for_ub = raw.get("purchase_for").and_then(Value::as_i64) == Some(-1);
     match action {
-        Action::Offer { company_sym, .. } => out.push(format!("{who} offers {}", coname(bg, company_sym))),
-        Action::Bid { company_sym, price, .. } => out.push(format!("{who} bids {} for {}", money(*price), coname(bg, company_sym))),
-        Action::Pass { .. } if kind_before == RoundKind::Auction => {
-            if let Some(c) = &bg.r71().auction.auctioning {
-                out.push(format!("{who} passes on {}", coname(bg, c)));
-            }
-        }
+        Action::Offer { .. } | Action::Bid { .. } | Action::Pass { .. } if kind_before == RoundKind::Auction => out.extend(auction_lines(bg, ag, action)),
         Action::Pass { .. } => {
             let line = match kind_before {
                 RoundKind::Stock => {
@@ -314,26 +309,6 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
         }
         _ => {}
     }
-    // the auction's sale (a win, a forced buy) and the auto-pass of a bidder who can't pay
-    if kind_before == RoundKind::Auction {
-        for c in &bg.companies {
-            let Some(i) = ag.g1871_co_idx(&c.sym) else { continue };
-            let (o0, o1) = (&c.owner, &ag.companies[i].owner);
-            if o0 != o1 {
-                if let Some(p) = o1.player_id() {
-                    let paid = bg.g1871_player_cash(p) - ag.g1871_player_cash(p);
-                    let bid = bg.r71().auction.highest(&c.sym).map(|(w, _)| w);
-                    if bid == Some(p) || matches!(action, Action::Bid { .. }) {
-                        out.push(format!("{} wins {} for {}", pname(ag, p), c.name, money(paid)));
-                    } else if bg.r71().auction.receiver == Some(p) {
-                        out.push(format!("{} is forced to buy {} for {}", pname(ag, p), c.name, money(paid)));
-                    } else {
-                        out.push(format!("{} is forced to buy {} for {} - highest cash", pname(ag, p), c.name, money(paid)));
-                    }
-                }
-            }
-        }
-    }
     presidents(bg, ag, &mut out);
     price_moves(bg, ag, &mut out);
     // closings
@@ -361,6 +336,269 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
         }
     }
     out
+}
+
+/// G1871::Step::Auction's lines for one auction move, in Ruby's words and order: the move, then what the step does
+/// inside it -- a bidder who can't pay the minimum passes at once (`auto_pass_if_forced!`: "does not have", "passes
+/// on"), the sale (`win_item` at the high bid; `force_item` at face on the receiver, or `force_on_highest_cash` with
+/// its payouts), and the next auctioneer's last company offered at once (`end_auction!`), and so on. So one move can
+/// sell two companies or more, each at its own price (dev game 1378 @52: a $45 winning bid, then the next pile's last
+/// company offered and forced on its receiver at $80). The engine runs these steps inside the one action and keeps no
+/// trace of them, so they are replayed here on the position before; if the replay's sales differ from the engine's,
+/// only the move's own line is written (fewer lines, never wrong ones).
+fn auction_lines(bg: &BaseGame, ag: &BaseGame, action: &Action) -> Vec<String> {
+    let r = bg.r71();
+    let mut s = AuctionReplay {
+        bg,
+        ag,
+        ents: r.entities.clone(),
+        idx: r.entity_index,
+        cash: bg.players.iter().map(|p| (p.id, p.cash)).collect(),
+        passed: r.entities.iter().copied().filter(|&p| bg.g1871_player_passed(p)).collect(),
+        a: r.auction.clone(),
+        unsold: bg.g71().unsold.clone(),
+        owners: BTreeMap::new(),
+        stalled: false,
+        out: Vec::new(),
+        steps: 0,
+    };
+    let pid = action.entity_id().parse::<u32>().unwrap_or(0);
+    match action {
+        Action::Offer { company_sym, .. } => s.offer(pid, company_sym),
+        Action::Bid { company_sym, price, .. } => s.bid(pid, company_sym, *price),
+        Action::Pass { .. } if s.a.auctioning.is_some() => s.pass(pid),
+        _ => return Vec::new(),
+    }
+    let sold: BTreeMap<String, u32> = bg
+        .companies
+        .iter()
+        .filter_map(|c| {
+            let i = ag.g1871_co_idx(&c.sym)?;
+            let o1 = &ag.companies[i].owner;
+            (c.owner != *o1).then(|| o1.player_id().map(|p| (c.sym.clone(), p))).flatten()
+        })
+        .collect();
+    if s.stalled || s.steps > AuctionReplay::MAX_STEPS || s.owners != sold {
+        s.out.truncate(1);
+    }
+    s.out
+}
+
+/// The auction step replayed for the log ([`auction_lines`]): Ruby's `G1871::Step::Auction` as the engine has it
+/// (`crate::g1871::auction`), on copies of what it reads and writes.
+struct AuctionReplay<'a> {
+    bg: &'a BaseGame,
+    ag: &'a BaseGame,
+    ents: Vec<u32>,
+    idx: usize,
+    cash: BTreeMap<u32, i32>,
+    passed: BTreeSet<u32>,
+    a: crate::g1871::auction::AuctionSt,
+    unsold: BTreeMap<u32, Vec<String>>,
+    /// The companies sold in the move, to whom
+    owners: BTreeMap<String, u32>,
+    /// A payout that paid nothing (Ruby loops forever there; the engine's way out is its own: `rules::AUCTION_STALL`)
+    stalled: bool,
+    out: Vec<String>,
+    steps: usize,
+}
+
+impl AuctionReplay<'_> {
+    /// A bound on the replay's steps (a move's steps are a few dozen at most).
+    const MAX_STEPS: usize = 500;
+
+    fn name(&self, p: u32) -> String {
+        pname(self.bg, p)
+    }
+    fn co(&self, c: &str) -> String {
+        coname(self.bg, c)
+    }
+    fn cash(&self, p: u32) -> i32 {
+        self.cash.get(&p).copied().unwrap_or(0)
+    }
+    fn goto(&mut self, p: u32) {
+        if let Some(i) = self.ents.iter().position(|&x| x == p) {
+            self.idx = i;
+        }
+    }
+    fn step(&mut self) -> bool {
+        self.steps += 1;
+        self.steps <= Self::MAX_STEPS
+    }
+
+    /// Auction#min_bid: the company's value + 5 with no bid, else the high bid + 5.
+    fn min_bid(&self, c: &str) -> i32 {
+        match self.a.highest(c) {
+            Some((_, price)) => price + crate::title::g1871_data::MIN_BID_INCREMENT,
+            None => self.bg.g1871_company_value(c) + crate::title::g1871_data::MIN_BID_INCREMENT,
+        }
+    }
+
+    /// Auction#process_offer.
+    fn offer(&mut self, p: u32, c: &str) {
+        if !self.step() || self.ents.is_empty() {
+            return;
+        }
+        let n = self.ents.len();
+        let (p1, p2, rc) = (self.ents[(self.idx + 1) % n], self.ents[(self.idx + 2) % n], self.ents[(self.idx + 3) % n]);
+        self.a.selected_company = Some(c.to_string());
+        self.a.auctioneer = Some(p);
+        self.a.player1 = Some(p1);
+        self.a.player2 = Some(p2);
+        self.a.receiver = Some(rc);
+        self.a.auctioning = Some(c.to_string());
+        self.passed.remove(&p1);
+        self.passed.remove(&p2);
+        self.out.push(format!("{} offers {}", self.name(p), self.co(c)));
+        self.goto(p1);
+        self.auto_pass_if_forced();
+    }
+
+    /// Auctioner#add_bid (a player's new bid replaces its old one), then `next_bidder!`.
+    fn bid(&mut self, p: u32, c: &str, price: i32) {
+        if !self.step() {
+            return;
+        }
+        match self.a.bids.iter_mut().find(|(x, _)| x == c) {
+            Some((_, bids)) => {
+                bids.retain(|(q, _)| *q != p);
+                bids.push((p, price));
+            }
+            None => self.a.bids.push((c.to_string(), vec![(p, price)])),
+        }
+        self.out.push(format!("{} bids {} for {}", self.name(p), money(price), self.co(c)));
+        self.next_bidder();
+    }
+
+    /// Auction#process_pass: with a bid on the company the high bid wins it; with none, both bidders passing force it.
+    fn pass(&mut self, p: u32) {
+        if !self.step() {
+            return;
+        }
+        let c = self.a.auctioning.clone().unwrap_or_default();
+        self.out.push(format!("{} passes on {}", self.name(p), self.co(&c)));
+        self.passed.insert(p);
+        if let Some((winner, price)) = self.a.highest(&c) {
+            // win_item
+            self.assign(winner, &c, price);
+            self.out.push(format!("{} wins {} for {}", self.name(winner), self.co(&c), money(price)));
+            return self.end_auction();
+        }
+        let both = [self.a.player1, self.a.player2].iter().all(|x| x.is_some_and(|q| self.passed.contains(&q)));
+        if both {
+            return self.force_item(&c);
+        }
+        self.next_bidder();
+    }
+
+    /// Auction#next_bidder!.
+    fn next_bidder(&mut self) {
+        let cur = self.ents.get(self.idx).copied();
+        let next = if cur == self.a.player1 { self.a.player2 } else { self.a.player1 };
+        if let Some(q) = next {
+            self.goto(q);
+        }
+        self.auto_pass_if_forced();
+    }
+
+    /// Auction#auto_pass_if_forced!: a bidder who can't pay the minimum passes.
+    fn auto_pass_if_forced(&mut self) {
+        let Some(&p) = self.ents.get(self.idx) else { return };
+        let min = self.min_bid(&self.a.selected_company.clone().unwrap_or_default());
+        let cash = self.cash(p);
+        if cash >= min {
+            return;
+        }
+        self.out.push(format!("{} does not have {} ({})", self.name(p), money(min), money(cash)));
+        self.pass(p);
+    }
+
+    /// Auction#force_item: the receiver buys at face if it can ("is forced to buy"), else `force_on_highest_cash`:
+    /// the privates pay out until the richest player can pay, who buys at face ("- highest cash").
+    fn force_item(&mut self, c: &str) {
+        let value = self.bg.g1871_company_value(c);
+        let rc = self.a.receiver.unwrap_or_default();
+        if self.cash(rc) >= value {
+            self.assign(rc, c, value);
+            self.out.push(format!("{} is forced to buy {} for {}", self.name(rc), self.co(c), money(value)));
+        } else {
+            while self.cash.values().copied().max().unwrap_or(0) < value {
+                self.out.push(format!("No player can afford {} ({}), paying out companies", self.co(c), money(value)));
+                if !self.step() {
+                    break;
+                }
+                if !self.payout() {
+                    self.stalled = true;
+                    break;
+                }
+            }
+            // the richest player (the engine's choice: Ruby's `max_by(&:cash)`, or the printed rules' tie-break)
+            let ci = self.ag.g1871_co_idx(c);
+            let buyer = ci.and_then(|i| self.ag.companies[i].owner.player_id()).unwrap_or_else(|| {
+                let max = self.cash.values().copied().max().unwrap_or(0);
+                self.ents.iter().copied().find(|&q| self.cash(q) == max).unwrap_or_default()
+            });
+            self.out.push(format!("{} is forced to buy {} for {} - highest cash", self.name(buyer), self.co(c), money(value)));
+            self.assign(buyer, c, value);
+        }
+        self.end_auction();
+    }
+
+    /// Game::Base#payout_companies(ignore: [the King's Mail]): every owned company with a revenue pays it to its owner,
+    /// the players' first (by seat), then by revenue and name. Whether anything was paid.
+    fn payout(&mut self) -> bool {
+        let seat = |o: &EntityId| o.player_id().and_then(|p| self.bg.players.iter().position(|x| x.id == p)).unwrap_or(usize::MAX);
+        let mut list: Vec<(usize, i32, String, EntityId)> = self
+            .bg
+            .companies
+            .iter()
+            .filter(|c| c.sym != crate::g1871::KM && !c.closed && c.revenue > 0)
+            .filter_map(|c| {
+                let owner = self.owners.get(&c.sym).map(|&p| EntityId::player(p)).unwrap_or_else(|| c.owner.clone());
+                (!owner.is_none()).then(|| (seat(&owner), c.revenue, c.name.clone(), owner))
+            })
+            .collect();
+        list.sort_by(|x, y| (x.0, x.1, &x.2).cmp(&(y.0, y.1, &y.2)));
+        for (_, revenue, name, owner) in &list {
+            if let Some(p) = owner.player_id() {
+                *self.cash.entry(p).or_default() += revenue;
+            }
+            self.out.push(format!("{} collects {} from {name}", holder_name(self.bg, owner), money(*revenue)));
+        }
+        !list.is_empty()
+    }
+
+    /// Auction#assign_item: the company to the player, paid; out of the auctioneer's pile and the auction.
+    fn assign(&mut self, p: u32, c: &str, price: i32) {
+        *self.cash.entry(p).or_default() -= price;
+        self.owners.insert(c.to_string(), p);
+        if let Some(a) = self.a.auctioneer {
+            if let Some(v) = self.unsold.get_mut(&a) {
+                v.retain(|x| x != c);
+            }
+        }
+        self.a.companies.retain(|x| x != c);
+        self.a.bids.retain(|(x, _)| x != c);
+    }
+
+    /// Auction#end_auction!: the first bidder is the next auctioneer; with one company left in their pile, they offer
+    /// it at once.
+    fn end_auction(&mut self) {
+        let next = self.a.player1.unwrap_or_default();
+        self.goto(next);
+        for q in [self.a.player1, self.a.player2].into_iter().flatten() {
+            self.passed.remove(&q);
+        }
+        self.a.auctioneer = None;
+        self.a.auctioning = None;
+        self.a.player1 = None;
+        self.a.player2 = None;
+        self.a.receiver = None;
+        let pile = self.unsold.get(&next).cloned().unwrap_or_default();
+        if pile.len() == 1 {
+            self.offer(next, &pile[0]);
+        }
+    }
 }
 
 /// A hex as Ruby's log names it: "N18 (Vernon River)" where the map names it.

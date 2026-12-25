@@ -658,3 +658,75 @@ fn a_buy_program_for_a_company_not_started_is_disabled_at_once() {
         }
     }
 }
+
+/// One auction move can sell two companies, each logged at its own price in Ruby's words and order.
+/// `site/fixtures/g1871_cases/auction_two_sales_1378.json` is rl18xx-next's dev game 1378 (three bots) up to its action
+/// 52, anonymized: there Player 3 bids $45 on Merchants and Co., Player 1 can't pay $50 and passes at once, so the bid
+/// wins; Player 3's pile then has one company left, PEIR - Alberton - 2, offered at once, and as neither bidder can pay
+/// $85, its receiver, Player 3, must buy it at face, $80. The log said "wins" for both, each at the move's $125.
+/// Actions 50 (a receiver's forced buy, then the next pile's last company offered at once) and 51 (a forced buy on the
+/// richest player) are Ruby's too. Ruby's lines here are the site Ruby's on this fixture, but for its round-change lines
+/// ("has priority deal", "has no valid actions and passes"), a beat the site doesn't write.
+#[test]
+fn an_auction_move_selling_two_companies_logs_each_sale_at_its_price() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/fixtures/g1871_cases/auction_two_sales_1378.json");
+    let data: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut g = SiteGame::load(&data).unwrap();
+    let cash3 = |g: &SiteGame| g.game.players.iter().find(|p| p.name == "Player 3").unwrap().cash;
+    let mut logs = std::collections::BTreeMap::new();
+    let mut before_52 = None;
+    while !g.done() {
+        if g.raw.get(g.pos).and_then(|a| a["id"].as_i64()) == Some(52) {
+            before_52 = Some(cash3(&g));
+        }
+        if let Some(step) = g.process_next() {
+            logs.insert(step.action_id, step.log);
+        }
+    }
+    assert!(g.stopped.is_none(), "{:?}", g.stopped);
+    assert_eq!(before_52.unwrap() - cash3(&g), 125, "the move's total: $45 + $80");
+    assert_eq!(
+        logs[&52],
+        [
+            "Player 3 bids $45 for Merchants and Co.",
+            "Player 1 does not have $50 ($35)",
+            "Player 1 passes on Merchants and Co.",
+            "Player 3 wins Merchants and Co. for $45",
+            "Player 3 offers PEIR - Alberton - 2",
+            "Player 1 does not have $85 ($35)",
+            "Player 1 passes on PEIR - Alberton - 2",
+            "Player 2 does not have $85 ($40)",
+            "Player 2 passes on PEIR - Alberton - 2",
+            "Player 3 is forced to buy PEIR - Alberton - 2 for $80",
+            "-- Stock Round 1 --",
+        ]
+    );
+    assert_eq!(
+        logs[&50],
+        [
+            "Player 3 offers PEIR - Charlottetown - 7",
+            "Player 1 does not have $85 ($35)",
+            "Player 1 passes on PEIR - Charlottetown - 7",
+            "Player 2 does not have $85 ($40)",
+            "Player 2 passes on PEIR - Charlottetown - 7",
+            "Player 3 is forced to buy PEIR - Charlottetown - 7 for $80",
+            "Player 1 offers PEIR - Mount Stewart - 3",
+            "Player 2 does not have $85 ($40)",
+            "Player 2 passes on PEIR - Mount Stewart - 3",
+        ]
+    );
+    assert_eq!(
+        logs[&51],
+        [
+            "Player 3 passes on PEIR - Mount Stewart - 3",
+            "Player 3 is forced to buy PEIR - Mount Stewart - 3 for $80 - highest cash",
+            "Player 2 offers Merchants and Co.",
+        ]
+    );
+    // the owners, as the engine has them
+    let owner = |sym: &str| g.game.companies.iter().find(|c| c.sym == sym).unwrap().owner.player_id();
+    let p3 = g.game.players.iter().find(|p| p.name == "Player 3").unwrap().id;
+    for sym in ["MC", "P2", "P3", "P7"] {
+        assert_eq!(owner(sym), Some(p3), "{sym}");
+    }
+}
