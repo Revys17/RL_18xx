@@ -1,7 +1,8 @@
 # The site on engine-rs: 1846 (package A, the engine site layer)
 
-*Today (2026-12-25): merged into master (2026-12-01), on production since 2026-12-01, with bots since 2026-12-19 (3-5
-players, no optional rule; `docs/advisor_and_bots.md`). The status below is of the day it was written.*
+*Today (2026-12-25; dates Pacific): merged into master (2026-12-01), on production since 2026-12-01, with bots since
+2026-12-19 (3-5 players, no optional rule; `docs/advisor_and_bots.md`). The status below is of the day it was
+written.*
 
 Status: **package A built, 2026-11-30; the verification's findings fixed, 2026-12-01 (§14)** (branch `site/engine-rs-1846`, RL_18xx worktree
 `.claude/worktrees/site-engine-1846`, from `site/engine-rs-1817` 669c551 with `port/g1846` efc59a2 merged; nothing

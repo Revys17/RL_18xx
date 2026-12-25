@@ -1,8 +1,9 @@
 # The site on engine-rs, step 4: 1822 and 1822CA (plan)
 
-*Today (2026-12-25): all of it is on master (dd52cb8). engine-rs decides 1822 and 1822CA on production since 2026-11-28
-and 1822PNW since 2026-12-25; all three have bots there (1822 since 2026-11-29, 1822CA 2026-12-17, 1822PNW 2026-12-25).
-Production and dev run the engine of 43f2c34 (§9.10.1). The status below is of the day it was written.*
+*Today (2026-12-25; dates Pacific): all of it is on master (dd52cb8). engine-rs decides 1822 and 1822CA on production
+since 2026-11-28 and 1822PNW since 2026-12-25; all three have bots there (1822 since 2026-11-29, 1822CA 2026-12-17,
+1822PNW 2026-12-25). Production and dev run the engine of 43f2c34 (site/g1822-log-fixes, §9.10.1), which is master
+dd52cb8's engine-rs; the site pins master from 2026-12-25 on. The status below is of the day it was written.*
 
 Status: **plan, 2026-11-27; package A (engine) built 2026-11-28; 1822PNW's server side (phase P1) 2026-12-25, §9; the family's log against Ruby's, §9.10** (§8: branch `site/engine-rs-1822`, RL_18xx worktree
 `.claude/worktrees/site-engine-1822`, on step 3a's rebased head fa11715; the verification's fixes in §8.10, code head

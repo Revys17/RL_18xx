@@ -1,7 +1,7 @@
 # The site on engine-rs, step 2: 1867 in the browser and in the server's shadow
 
-*Today (2026-12-25): merged into master; engine-rs decides 1867 on production and dev since 2026-11-28 (step 3a), with
-bots since 2026-11-25. The status below is of the day it was written.*
+*Today (2026-12-25; dates Pacific): merged into master; engine-rs decides 1867 on production and dev since 2026-11-28
+(step 3a), with bots since 2026-11-25. The status below is of the day it was written.*
 
 Status: **design, 2026-11-26** (branch `site/engine-rs-1867`, RL_18xx worktree `.claude/worktrees/site-engine-1867`,
 on `site/engine-rs-1830` f6a9fe5; it is rebased onto the polished step-1 head before the build). Approved by Caleb:
