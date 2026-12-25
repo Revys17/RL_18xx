@@ -72,8 +72,8 @@ yet; `docs/training_runs_2026_12.md` "Strategy review".
 - A run paused with a `STOP` file does not resume until the file is deleted.
 - A `git push` runs the pre-push gate (`scripts/pre-push.hook`: pytest, cargo with the `python` and `site` features, the
   wasm check), one to two hours here: run it in the background.
-- Checkpoints, datasets and logs are not in git, and `model_checkpoints_generic_pg/` is not even ignored: never
-  `git add -A` in the main checkout.
+- Checkpoints, datasets and logs are not in git (`.gitignore`). Add files by name in the main checkout, never
+  `git add -A`: it holds other sessions' untracked work.
 
 ## Commands
 

@@ -147,6 +147,7 @@ model_checkpoints_search/
 model_checkpoints_ag/
 model_checkpoints_ph/
 model_checkpoints_generic/
+model_checkpoints_generic_pg/
 runs/
 self_play_games_status/
 human_games/
