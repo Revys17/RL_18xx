@@ -1062,7 +1062,7 @@ are unchanged, so neither the wheel nor any test build compiles it). Besides: te
 (`engine-rs/site/fixtures/g1822/1822PNW_*.json`, the 17 RL fixtures as they are) and site tooling
 (`engine-rs/src/bin/site_replay.rs`: the generated games' table by title, `g1822::generate::table`). Nothing touches
 `g1822/*`, policy layouts, `mcts*.rs`, the encoder, `action_index.rs`, `src/rl`, Python or Ruby. `git diff 8c747e1 --
-engine-rs/src ':!engine-rs/src/site'` is P6's six lines.
+engine-rs/src ':!engine-rs/src/site'` is P6 (`title/mod.rs`, 7 lines) and `bin/site_replay.rs` (5 lines).
 
 ### 9.2 What the site layer does for 1822PNW (`src/site/g1822/*`, `game.rs`, `mod.rs`)
 
