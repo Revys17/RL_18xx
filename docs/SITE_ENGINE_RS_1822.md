@@ -1189,13 +1189,19 @@ this branch's `site_engine`, nothing written):
   strings, subsidy): 1822PNW needs no `RUBY_UNPRICED_RUNS` entry.
 - **Generated games** judged by Ruby (8 of §9.5's 24: 3-5 players, the four rule sets, both policies, 573 cross-player
   deals): **7,005 / 7,005 moves accepted, every run equal, state, auto actions, master mode and the key equal Ruby's**,
-  but in `gen-1822PNW-7105` (starting_packet) from @273 on, where Ruby raises: minor 8 discarded L-7 (@265), minor 17
-  bought it back from the discard pile (@272) and upgrades it to a 2 (@273). G1822's DiscardTrain calls
-  `remove_variants!`, so the card keeps only its L variant, and Ruby's `Train#variant=` raises ("undefined method 'each'
-  for nil") on the upgrade its own UI offers (`discountable_trains_for` lists every L); Ruby's load of the record stops
-  there too. engine-rs's generator offers the upgrade and its process makes it (the printed rules: an L train may be
-  upgraded to a 2). It is G1822's, so 1822 and 1822CA have it too. Ruby's check classes such a row R13
-  (`move_hints_1822`'s `discarded_l_upgrade`), and Ruby's later rows of the game with it (`ruby_stuck`).
+  but in `gen-1822PNW-7105` (starting_packet) from @273 on, where Ruby refuses: minor 8 discarded L-7 (@265), minor 17
+  bought it back from the discard pile (@272) and upgrades it to a 2 (@273). **Ruby deliberately bars flipping a
+  discarded L card**: G1822's DiscardTrain calls `remove_variants!` (train.rb: "the physical train card is not allowed
+  to be flipped/rotated any more"), so the card keeps only its L variant and `Train#variant=` fails on the upgrade
+  ("undefined method 'each' for nil"); Ruby's UI still offering the flip (`discountable_trains_for` lists every L) is
+  the slip, not the bar. Ruby's load of the record stops there too. **The printed rules make no exception**: the 1822
+  rulebook's Table 7, "L-trains can be flipped to upgrade to 2-trains for £80", and 5.5.7, an upgrade "counts as a train
+  purchase", with nothing for an L bought from the bank pool -- though the rulebook doesn't address this case by name.
+  So the site follows the printed text: engine-rs's generator offers the upgrade and its process makes it; revisit if
+  the paper rulebook's 5.15–5.18 says otherwise. It is G1822's, so 1822 and 1822CA have it too. Ruby's check classes
+  such a row R13 (`move_hints_1822`'s `discarded_l_upgrade`, whose note and the row's message say "Ruby deliberately
+  bars flipping a discarded L card; the printed rules make no exception, so the site follows the printed text; revisit
+  if the paper rulebook's 5.15-5.18 says otherwise"), and Ruby's later rows of the game with it (`ruby_stuck`).
 
 ### 9.7 The Ruby reference
 
@@ -1222,10 +1228,10 @@ phase-revenue event words. **No rules difference.**
    share pass), and the site refuses `program_merger_pass` as for the family; Ruby's Merge step would raise on one
    (`merger_auto_pass_entity` is undefined there).
 6. **The Opal fallback**: its 1822PNW page is the generic list (CLIENT.md); P2 replaces it.
-7. **An L train bought back from the discard pile and upgraded to a 2** (§9.6; the whole family): engine-rs offers and
-   makes the upgrade (the printed rules), Ruby raises on it, so a game that makes it can't be loaded by Ruby again --
-   no rollback to Ruby (`settings.engine_authority`) and every later row of Ruby's check `ruby_stuck` (classed R13).
-   Whether the site should refuse such an upgrade (Ruby's behaviour as a refusal: a generator / RL question, it moves
-   the binding check) or keep the printed rule is the RL session's and Caleb's call; P1 keeps engine-rs's behaviour
-   and classes Ruby's side. None of the family's site fixtures makes it; on :9301 or production such a move would have
+7. **An L train bought back from the discard pile and upgraded to a 2** (§9.6; the whole family): Ruby deliberately
+   bars flipping a discarded L card (`remove_variants!`: "the physical train card is not allowed to be flipped/rotated
+   any more"; its UI offering the flip is the slip); the printed rules make no exception (Table 7, 5.5.7), so the site
+   follows the printed text and engine-rs offers and makes the upgrade; revisit if the paper rulebook's 5.15–5.18 says
+   otherwise. Ruby refuses it, so a game that makes it can't be loaded by Ruby again -- no rollback to Ruby
+   (`settings.engine_authority`) and every later row of Ruby's check `ruby_stuck` (classed R13, with the note). None of the family's site fixtures makes it; on :9301 or production such a move would have
    shown as an unclassified `ruby_refused` row of Ruby's check (not looked at here).
