@@ -32,6 +32,7 @@
 # above it keep their proportions; 0 = the title's PLAYER_MIX as given; PLAYER_MIX itself can be overridden too).
 # SL_SEATS [1]: A1's league (the SL at T 1.0 and 0.5, each pinned at SL_SEAT_SHARE [0.125]; 0 = the SL alone at the
 # opponent temperature, the recipe before 2026-11-22); START_PRIORITY [1]: A2's prioritized starts (0 = uniform).
+# PG_ARGS: more options for a new run's `pg`, after the recipe's own (the later one wins), e.g. for a recipe test.
 # DRY=1: the CPU dry run -- tiny model / steps / games, CPU servers, every output under DRY_ROOT (nothing in the
 # repository); the real settings are untouched by it.
 set -uo pipefail
@@ -224,7 +225,7 @@ step_pg() {
     --entropy-coef 0.0 --learner-temperature 0.5 --opponent-temperature 0.5 --opponent-price-eps 0.0 \
     --max-updates "$MAX_UPDATES" --pool-refresh-every 5 \
     --auction-fraction 0.5 --midgame-fraction 0.3 --random-start-fraction 0.2 --auction-stall-decisions 0 \
-    --start-positions "$START_T" --midgame-positions "$MID_T" "${arm[@]}" ${PG_EXTRA[@]+"${PG_EXTRA[@]}"}
+    --start-positions "$START_T" --midgame-positions "$MID_T" "${arm[@]}" ${PG_EXTRA[@]+"${PG_EXTRA[@]}"} ${PG_ARGS:-}
 }
 
 # Newest learner snapshot that is a multiple of $1 (snapshots at multiples of SNAPSHOT_EVERY are kept for good).
