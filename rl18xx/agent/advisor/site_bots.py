@@ -32,7 +32,7 @@ from typing import Optional
 from rl18xx.agent.advisor.autoplay import SKIPPED_PURCHASE_STEPS
 from rl18xx.agent.advisor.bot_hub import LOCAL, CannotMove, Connector
 from rl18xx.agent.advisor.live_game import SUPPORTED_TITLE
-from rl18xx.agent.advisor.titled import SHARED_MOVE_TITLES
+from rl18xx.agent.advisor.titled import G1871, SHARED_MOVE_TITLES, UNION_BANK
 
 POLL_SECONDS = 1.0  # between looks when no bot has a move to make
 IMPLICIT_PASS_STEPS = SKIPPED_PURCHASE_STEPS
@@ -173,7 +173,7 @@ class LocalSite(Connector):
             return False
         if result is None:
             return False  # another search is running, or the move is a human's after all: on the next look
-        player = result.get("user", entity.get("player"))  # (1846's receivership: the deciding seat's bot)
+        player = result.get("user", entity.get("player"))  # (the deciding seat's bot, where not the view's player)
         try:
             self.client.post(game_id, player, last_id, result["action"])
         except SiteError as e:
@@ -189,13 +189,14 @@ class LocalSite(Connector):
         return True
 
     def _offered_to_bots(self, game: dict, view: dict, bots) -> bool:
-        """Whether the site offers a move with no player behind its entity to several players, bots among them: 1846's
-        receivership (:mod:`titled` decides whose it is: the RL rule's player, posted only for a bot's seat)."""
+        """Whether the site offers bots a move whose entity's player is none of the game's: 1846's receivership, a
+        corporation without a president offered to several players (:mod:`titled` decides whose it is: the RL rule's
+        player, posted only for a bot's seat), and a corporation 1871's Union Bank presides (player -1), offered to the
+        Union Bank's owner."""
         title = str(game.get("title"))
-        entity = view.get("entity") or {}
+        player = (view.get("entity") or {}).get("player")
         return (
-            entity.get("player") is None
-            and title in SHARED_MOVE_TITLES
+            ((player is None and title in SHARED_MOVE_TITLES) or (player == UNION_BANK and title == G1871))
             and title in self.hub.titled
             and bool(set(bots) & set(view.get("acting") or []))
         )

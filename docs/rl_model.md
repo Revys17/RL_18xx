@@ -2361,6 +2361,27 @@ h).
   show (the family report has IssueShares / RedeemShares; 28,712 / 13,143 human positions).
 * **Thin counts**: 3 players has 430 games (142k positions) -- more than any 1822-family count.
 
+## 1871 and 1822PNW bots (2026-12-25)
+
+The user, 2026-12-25: "I want bots on the site for every game we've trained for." `titled.py` plays both, policy-only at
+the runs' T 0.5 and base rules (the site's optional rules refused by name): **1871** 3-4 players (gpg1871_20261217
+u1000), **1822PNW** 3-5 (gpg1822PNW_a4_20261217), the latter through the 1822 family's path with nothing of its own.
+
+1871's own parts:
+* The Union Bank is Ruby's player -1 and no seat. A corporation it presides is its company's owner's to run: the site's
+  view gives `entity.player` -1 and names the owner in `acting`; `site_bots` looks there, and the move is posted as that
+  user. `purchase_for` / `borrow_from` are user ids on the site and seats in the engine; the bank's own emergency sales
+  keep the entity -1.
+* The Vernon River Bridge (N18): track there needs its owner's permission, which 18xx.games takes on the laying player's
+  word. A bot can't ask, so those lays are never sampled while another player owns the open company. Self-play allows
+  them, so this is the one place the bots depart from what they trained on.
+* The search tree doesn't know 1871's move type: `--title-search 1871` is refused, and it gets no analysis.
+
+Checked: 24 whole 1871 games (3-4 players, T 0.5 / 3 / 30) through the site's own engine, every move accepted, step and
+acting player equal at every position (~900 Union Bank turns, 139 purchases for it, 38 of its own sales); 53 recorded
+1822PNW games followed whole and 614 moves at sampled positions fed back. Tests: `tests/agent/advisor/test_titled_1871.py`,
+`test_titled_1822pnw.py`; fixtures `scripts/make_1846_bot_fixtures.py play --title 1871`.
+
 ## 1871: data, starts, caps and the CPU dry run (2026-12-17)
 
 Step 3 of making "The Old Prince 1871" an RL title (branch `claude/rl-1871`; step 1, the layout `1871-v1`:

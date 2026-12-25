@@ -490,8 +490,10 @@ def load_models(args, device: str):
 
 
 def parse_title_policy(spec: str) -> tuple:
-    """``(title, checkpoint, temperature or None)`` of ``--title-policy <title>=[generic:]<checkpoint>[@<T>]``."""
+    """``(title, checkpoint, temperature or None)`` of ``--title-policy <title>=[generic:]<checkpoint>[@<T>]`` (a short
+    title name -- ``1871`` -- resolved, as in ``--title-search``)."""
     from rl18xx.agent.alphazero.game_network import spec_path
+    from rl18xx.agent.alphazero.titles import canonical_title
 
     title, sep, rest = str(spec).partition("=")
     if not sep or not title or not rest:
@@ -499,7 +501,7 @@ def parse_title_policy(spec: str) -> tuple:
     path, at, temperature = spec_path(rest).rpartition("@")
     if not at:
         path, temperature = spec_path(rest), ""
-    return title, path, float(temperature) if temperature else None
+    return canonical_title(title), path, float(temperature) if temperature else None
 
 
 def parse_title_search(spec: str, policy: str):
@@ -508,6 +510,7 @@ def parse_title_search(spec: str, policy: str):
     settings (``generic_search.BOT_SEARCH``) and ``BOT_READOUTS`` readouts unless given, the critic's ``score`` head
     unless ``#win`` / ``#blend=<w>``; ``self`` for the policy network's own value heads."""
     from rl18xx.agent.alphazero.generic_search import BOT_READOUTS, BOT_SEARCH, parse_search_spec
+    from rl18xx.agent.alphazero.titles import canonical_title
 
     title, sep, rest = str(spec).partition("=")
     if not sep or not title or not rest:
@@ -516,12 +519,14 @@ def parse_title_search(spec: str, policy: str):
     if search.policy_only:
         raise ValueError(f"--title-search {spec!r}: sample=<t> is --title-policy's play (no search)")
     search.overrides = {**BOT_SEARCH, **search.overrides}
-    return title, search
+    return canonical_title(title), search
 
 
 def title_specs(args) -> dict:
     """``--title-policy`` (and ``--title-search``) -> {title: (checkpoint, temperature or None, ``generic_search.SearchSpec``
     or None)}."""
+    from rl18xx.agent.alphazero.titles import canonical_title
+
     specs = {}
     for spec in getattr(args, "title_policy", None) or []:
         title, path, temperature = parse_title_policy(spec)
@@ -529,7 +534,7 @@ def title_specs(args) -> dict:
             raise ValueError(f"--title-policy: {title} given twice")
         specs[title] = (path, temperature, None)
     for spec in getattr(args, "title_search", None) or []:
-        title = str(spec).partition("=")[0]
+        title = canonical_title(str(spec).partition("=")[0])
         if title not in specs:
             raise ValueError(f"--title-search {spec!r}: no --title-policy for {title}")
         if specs[title][2] is not None:
@@ -554,7 +559,7 @@ def titled_analysis_systems(specs: dict, device: str) -> dict:
     """{title: a callable building its ``titled_analysis.TitledSystem``} for the analysis (``analysis_jobs`` builds one
     on the first analysis of its title): the ``--title-policy`` checkpoint and, with ``--title-search``, its critic
     and search settings (the critic's win head); without one the title's analysis is policy only. A title the bots
-    play policy-only (``titled.POLICY_ONLY_TITLES``: 1846) has no analysis: its games are refused as unsupported."""
+    play policy-only (``titled.POLICY_ONLY_TITLES``: 1846, 1871) has no analysis: its games are unsupported."""
     from rl18xx.agent.advisor.titled import POLICY_ONLY_TITLES
     from rl18xx.agent.advisor.titled_analysis import TitledSystem
 
@@ -568,6 +573,8 @@ def run(args) -> None:
     """``main.py advisor``: load the checkpoints and serve on ``--host`` (127.0.0.1 by default)."""
     import torch
 
+    from rl18xx.agent.alphazero.titles import short_title
+
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
     if device == "cpu" and args.cpu_threads:
         torch.set_num_threads(args.cpu_threads)
@@ -577,7 +584,7 @@ def run(args) -> None:
     # The bots' title policies (only they play); the analysis builds its own on its first game of a title.
     title_policies = load_title_policies(args, device, specs) if getattr(args, "bots", False) else {}
     for title, policy in title_policies.items():
-        labels[f"play_{title}"] = policy.label  # shown by /api/health and the admin page
+        labels[f"play_{short_title(title)}"] = policy.label  # shown by /api/health and the admin page
         LOGGER.info(
             "The bots play %s seats with %s (%s)", title, policy.label, "searched" if policy.search else "policy only"
         )
