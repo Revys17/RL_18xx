@@ -5,7 +5,11 @@ directories are under `model_checkpoints_pg/<run>/` (`config.json` holds the
 exact `PGConfig`, `history.jsonl` the per-update metrics, `state.json` the
 league/pool state); logs under `logs/` are not in git. The launch scripts from
 round 3 on are kept in `scripts/launch/2026-10/` (earlier ones were lost with a
-scratch directory).
+scratch directory). Continued in `docs/training_runs_2026_11.md`. The run
+directories are not in the main checkout: they are in the worktree
+`.claude/worktrees/gpu-experiments-training-93d287/model_checkpoints_pg/` (all of
+them; the value nets beside it) and, for the league's members, in
+`/home/revys/longrun/work/lr1/model_checkpoints_pg/`.
 
 ## How runs were judged
 

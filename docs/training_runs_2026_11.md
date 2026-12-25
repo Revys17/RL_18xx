@@ -6,6 +6,8 @@ deployments under `/home/revys/longrun/deploy/` in the lr1 work dir (`/home/revy
 Launch scripts, eval scripts, design notes and raw results are archived in
 `scripts/launch/2026-11/{pg2p_20261109,gen5_20261107,gen6_20261110}/` (each has a `DESIGN.md`); the league
 file is `scripts/launch/2026-11/populations/league_v8_gen5.json` (as launched; `_final` = after gen6's changes).
+*Record of 2026-11-09..19. What came after: 1830's robustness arms and A4 (`docs/robustness_measurement.md`), then every
+other title's PG run (`docs/training_runs_2026_12.md`). gen6 u2400 still plays the 1830 bots (2026-12-25).*
 
 Evals are policy-only at T 0.5 from the private auction under the real rules, seats rotated
 (`scripts/eval_policy_only.py`). "1v3" = one copy of the checkpoint alone against three copies of the
