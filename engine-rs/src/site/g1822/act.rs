@@ -77,7 +77,10 @@ fn key(g: &SiteGame, a: &Value) -> Value {
             let base = tile.split('-').next().unwrap_or("").to_string();
             let mut combo: Vec<String> = a.get("combo_entities").and_then(Value::as_array).map(|v| v.iter().map(|x| sval(Some(x))).collect()).unwrap_or_default();
             combo.sort();
-            json!([sval(a.get("hex")), base, ival(a.get("rotation")).unwrap_or(0), combo])
+            // (1822PNW's builder cube, the tile BC-0: Ruby places it whatever the rotation, and its tile selector posts
+            // any: `legal_tile_rotation?` is true for the cube)
+            let rotation = if is_cube(&tile) { 0 } else { ival(a.get("rotation")).unwrap_or(0) };
+            json!([sval(a.get("hex")), base, rotation, combo])
         }
         "place_token" | "remove_token" => json!([sval(a.get("city")), sval(a.get("hex"))]),
         "hex_token" => json!([sval(a.get("hex"))]),
@@ -95,6 +98,11 @@ fn key(g: &SiteGame, a: &Value) -> Value {
         "assign" => json!([sval(a.get("target")), sval(a.get("target_type"))]),
         _ => json!([]),
     }
+}
+
+/// 1822PNW's builder cube "tile" (`cube_tile`: BC-0), laid as a lay_tile.
+pub(crate) fn is_cube(tile: &str) -> bool {
+    tile == crate::g1822::pnw_legal::CUBE_TILE
 }
 
 /// The price a posted action chose: a bid's, a train's, a partial debt payoff's amount.
@@ -140,6 +148,12 @@ fn canonical(g: &SiteGame, posted: &Value, w: &Value, m: &Move) -> Value {
             "bid" | "buy_train" => out["price"] = posted["price"].clone(),
             "payoff_player_debt_partial" => out["amount"] = posted["amount"].clone(),
             _ => {}
+        }
+    }
+    // a builder cube's rotation as posted (Ruby takes any: the cube goes on the hex's tile)
+    if atype(posted) == "lay_tile" && is_cube(&sval(posted.get("tile"))) {
+        if let Some(r) = posted.get("rotation") {
+            out["rotation"] = r.clone();
         }
     }
     // the posted action's own metadata keys stay (`user`, `created_at`)
@@ -192,6 +206,11 @@ fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)]) -> String 
         }
         return format!("{ent_site} may not act now");
     }
+    if super::is_pnw(&g.game) {
+        if let Some(words) = pnw_dead_end(g, posted, &ent_site) {
+            return words;
+        }
+    }
     let same_type: Vec<&(Move, Value)> = moves.iter().filter(|(_, w)| atype(w) == t && sval(w.get("entity")) == ent).collect();
     if same_type.is_empty() {
         return format!("{ent_site} may not {} now", t.replace('_', " "));
@@ -206,6 +225,53 @@ fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)]) -> String 
     format!("That {} is not on offer", t.replace('_', " "))
 }
 
+/// 1822PNW's moves Ruby takes into a dead end, which the generator leaves out (engine-rs `legal.rs`, `pnw_legal.rs`),
+/// in words the site's Ruby check classes (lib/ruby_check.rb, "Ruby's dead end"): a conversion's par at which no
+/// exchange of the associated minor works (Ruby's process_par takes it and stands at its share-count choice with none
+/// to make), the par of a major whose associated minor another player owns (Ruby's `after_par` crashes closing it),
+/// and a conversion's share count that leaves the player short of the bids they hold (Ruby raises when the stock
+/// round settles them). None for any other move.
+fn pnw_dead_end(g: &SiteGame, posted: &Value, who: &str) -> Option<String> {
+    let game = &g.game;
+    let cur = super::currency(game);
+    match atype(posted) {
+        "par" => {
+            let major = sval(posted.get("corporation"));
+            let pid: u32 = sval(posted.get("entity")).parse().ok()?;
+            let minor = game.g1822_pnw_assoc_minor(&major)?;
+            let price = ival(posted.get("share_price"))?;
+            if !game.g1822_pnw_par_prices().iter().any(|p| p.price as i64 == price) {
+                return None;
+            }
+            let mi = *game.corp_idx.get(minor.as_str())?;
+            let m = &game.corporations[mi];
+            match game.g1822_pnw_formation(&major, Some(pid)) {
+                crate::g1822::pnw::Formation::Convertable => Some(format!(
+                    "{who} may not convert minor {minor} to {major} at {cur}{price}: no exchange of the minor for {major}'s \
+                     shares works at that par (Ruby's dead end: its conversion would stand with no exchange to choose)"
+                )),
+                crate::g1822::pnw::Formation::None if m.floated && !m.owner_id.is_none() => Some(format!(
+                    "Only the owner of the associated minor can convert {major} (Ruby's dead end: its par would crash \
+                     closing minor {minor}, after_par)"
+                )),
+                _ => None,
+            }
+        }
+        "choose" if game.rnd().kind == crate::g1822::RoundKind::Stock => {
+            let major = game.rnd().converting_major.clone()?;
+            let choice = sval(posted.get("choice"));
+            if !game.g1822_pnw_convert_choices().contains(&choice) {
+                return None;
+            }
+            Some(format!(
+                "{who} may not take {choice} shares of {major} for the minor: the exchange leaves them short of the bids they \
+                 hold (Ruby's dead end: it raises when the stock round settles them)"
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// The engine's words when no move is left because every candidate raises (a Ruby dead end, docs/SITE_ENGINE_RS_1822.md
 /// §5.2 4): the first "(Ruby raises)" message, else None.
 pub fn dead_end(g: &mut SiteGame) -> Option<String> {
@@ -217,8 +283,9 @@ pub fn dead_end(g: &mut SiteGame) -> Option<String> {
 }
 
 /// Ruby's revenue string of a route of the run (base `revenue_str` over `visited_hexes`, the site's Ruby: one entry
-/// per stop; G1822 adds the destination bonus "(£20)"; 1822CA its sawmill and grain / port bonuses).
-fn revenue_str(g: &SiteGame, corp: &str, hexes: &[String], dest_bonus: i32, sawmill: i32, grain: &str) -> String {
+/// per stop; G1822 adds the destination bonus "(£20)"; 1822CA its sawmill and grain / port bonuses; 1822PNW its mill,
+/// lumber baron, ski haus and portage parts, `pnw`).
+fn revenue_str(g: &SiteGame, corp: &str, hexes: &[String], dest_bonus: i32, sawmill: i32, grain: &str, pnw: &str) -> String {
     let mut s = hexes.join("-");
     let cur = super::currency(&g.game);
     if dest_bonus > 0 {
@@ -228,8 +295,94 @@ fn revenue_str(g: &SiteGame, corp: &str, hexes: &[String], dest_bonus: i32, sawm
         s.push_str(&format!(" + Sawmill (${sawmill})"));
     }
     s.push_str(grain);
+    s.push_str(pnw);
     let _ = corp;
     s
+}
+
+/// The biggest of a run's per-route values and its route (Ruby `sort_by { revenue }.reverse.first`, which among equal
+/// values takes the last route: the engine's pricer places the bonus there, `g1822_price_recorded_routes`).
+fn biggest(vals: &[i32]) -> Option<(usize, i32)> {
+    vals.iter().copied().enumerate().max_by_key(|&(i, v)| (v, i))
+}
+
+/// 1822PNW's parts of each route's revenue string (G1822PNW#revenue_str after G1822's), in Ruby's order and words:
+/// the mill bonus on the route taking it, `" (+$10 Mill) "` (P15's hex a stop: $10, $30 from phase 5; an E-train
+/// twice that through its own token there, else none); the lumber baron's on the route taking it, `" (+$20 LB) "`
+/// (the train's owner holds P14: the route's forest revenue, written even at $0); `" (+30 Ski Haus) "` (P17's hex
+/// on the route's track, not an E-train); `" (-$10 Portage) "` ($10 a portage tile PNW1 / PNW2 on the route's
+/// track, unless the owner holds P16). A route's track is Ruby's `Route#all_hexes` (its paths' hexes: none for a
+/// local run), its stops `Route#hexes`.
+fn pnw_parts(g: &SiteGame, corp: &str, routes: &[crate::actions::RouteData]) -> Vec<String> {
+    let game = &g.game;
+    let mut out = vec![String::new(); routes.len()];
+    if !super::is_pnw(game) || routes.is_empty() {
+        return out;
+    }
+    let cur = super::currency(game);
+    let Some(&ci) = game.corp_idx.get(corp) else { return out };
+    let e_name = game.fam().e_train;
+    let etrain = |r: &crate::actions::RouteData| game.corporations[ci].trains.iter().find(|t| t.id == r.train_name).is_some_and(|t| t.name == e_name);
+    let track = |r: &crate::actions::RouteData| -> Vec<String> {
+        if is_local(r) {
+            return Vec::new();
+        }
+        let mut hs: Vec<String> = Vec::new();
+        for h in r.connections.iter().flatten().map(|h| hex_of(h).to_string()) {
+            if !hs.contains(&h) {
+                hs.push(h);
+            }
+        }
+        hs
+    };
+    let stop_hexes: Vec<Vec<String>> = routes.iter().map(|r| r.nodes.iter().map(|n| n.rsplit_once('-').map_or(n.clone(), |x| x.0.to_string())).collect()).collect();
+    // the mill (P15's hex)
+    let mill_hex = game.hexes.iter().find(|h| game.g1822_pnw_assigned(&h.id, "P15")).map(|h| h.id.clone());
+    let amount = if crate::g1822::operating::ruby_to_i(&game.phase.name) < 5 { 10 } else { 30 };
+    let mill: Vec<i32> = routes
+        .iter()
+        .zip(&stop_hexes)
+        .map(|(r, stops)| {
+            let Some(mh) = mill_hex.as_ref().filter(|m| stops.contains(m)) else { return 0 };
+            if !etrain(r) {
+                return amount;
+            }
+            // (an E-train: twice the amount through its own token in the mill's city, the coal token aside)
+            let tokened = game.hex_idx.get(mh.as_str()).and_then(|&hi| game.hexes[hi].tile.cities.first()).is_some_and(|c| {
+                c.tokens.iter().flatten().any(|t| t.corporation_id == corp && t.token_type != "coal")
+            });
+            if tokened { 2 * amount } else { 0 }
+        })
+        .collect();
+    if let Some((i, v)) = biggest(&mill).filter(|x| x.1 > 0) {
+        out[i].push_str(&format!(" (+{cur}{v} Mill) "));
+    }
+    let forest: Vec<i32> = routes
+        .iter()
+        .map(|r| if etrain(r) { 0 } else { 10 * track(r).iter().filter(|h| game.g1822_pnw_assigned(h, "forest")).count() as i32 })
+        .collect();
+    if game.g1822_owns(corp, "P14") {
+        if let Some((i, v)) = biggest(&forest) {
+            out[i].push_str(&format!(" (+{cur}{v} LB) "));
+        }
+    }
+    let portage_owner = game.g1822_owns(corp, "P16");
+    for (i, r) in routes.iter().enumerate() {
+        let hs = track(r);
+        if !etrain(r) && hs.iter().any(|h| game.g1822_pnw_assigned(h, "P17")) {
+            out[i].push_str(" (+30 Ski Haus) ");
+        }
+        if !portage_owner {
+            let n = hs
+                .iter()
+                .filter(|h| game.hex_idx.get(h.as_str()).is_some_and(|&hi| matches!(game.hexes[hi].tile.name.split('-').next(), Some("PNW1" | "PNW2"))))
+                .count() as i32;
+            if n > 0 {
+                out[i].push_str(&format!(" (-{cur}{} Portage) ", 10 * n));
+            }
+        }
+    }
+    out
 }
 
 /// The hexes of a route's stops in the order the train reaches them (the site's Ruby `Route#visited_hexes`: the
@@ -542,13 +695,15 @@ pub fn checked_run(g: &mut SiteGame, a: &Value) -> Result<Value, String> {
         run.into_iter().zip(prices.iter()).map(|(r, p)| crate::actions::RouteData { revenue: Some(*p), ..r }).collect();
     let dest = destination_bonuses(g, &corp, &run);
     let saw = sawmill_bonuses(g, &corp, &run, &dest);
+    // (1822PNW's parts read the stops in the order the train reaches them, as the engine priced them)
+    let pnw = pnw_parts(g, &corp, &in_turn);
     let rs: Vec<Value> = run
         .iter()
         .enumerate()
         .map(|(i, r)| {
             let grain = grain_desc(g, &corp, r);
             json!({"train": r.train_name, "connections": r.connections, "hexes": r.hexes, "revenue": r.revenue.unwrap_or(0),
-                   "revenue_str": revenue_str(g, &corp, &visited(r), dest[i], saw[i], &grain), "nodes": r.nodes})
+                   "revenue_str": revenue_str(g, &corp, &visited(r), dest[i], saw[i], &grain, &pnw[i]), "nodes": r.nodes})
         })
         .collect();
     let routes = run;

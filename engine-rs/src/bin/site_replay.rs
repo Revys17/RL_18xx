@@ -7,7 +7,7 @@
 //!     [--act-check]   (1867: every recorded move checked by the generator, the step autos predicted)
 //!     [--authority]   (step 3a: every kept move decided at its position as `site_engine move` decides it)
 //!     --generate N [--seed S] [--moves M] [--out DIR]   (1867 generated games, SITE_ENGINE_RS_1867.md §10.4)
-//!     --generate-1822 N --title 1822|1822CA [--rules-policy] [--seed S] [--moves M] [--out DIR]
+//!     --generate-1822 N --title 1822|1822CA|1822PNW [--rules-policy] [--seed S] [--moves M] [--out DIR]
 //!         (1822-family generated games through the site layer, SITE_ENGINE_RS_1822.md §6.1 A2: 2-7 players and the
 //!         rule combinations in turn, each written as site JSON and replayed to the walk's key)
 //!     --restricted-check <files...>   (1822 family: the site's menus vs engine-rs's RESTRICTED set at every position)
@@ -367,8 +367,7 @@ fn main() {
         std::fs::create_dir_all(&out).unwrap();
         for k in 0..n {
             let seed = gen_seed + k as u64;
-            let players = 2 + (k % 6);
-            let rules: &[&str] = if title == "1822" { engine_rs::site::g1822::generate::RULES_1822[(k / 6) % 6] } else { &[] };
+            let (players, rules) = engine_rs::site::g1822::generate::table(&title, k);
             let t0 = Instant::now();
             let game = engine_rs::site::g1822::generate::generate(&title, players, rules, seed, gen_moves, 0.8, rules_policy);
             let gen_ms = t0.elapsed().as_millis() as u64;

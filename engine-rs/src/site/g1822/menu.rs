@@ -162,6 +162,7 @@ pub fn menu(g: &mut SiteGame, pid: u32) -> Value {
         Step::Choose => {
             choices(g, "double_cash", g.game.fam().company_double_cash, &mine, &mut m);
         }
+        Step::Merge => merge_parts(g, &ent, &mine, &mut m),
         _ => operating_parts(g, bi, step, &ent, &mine, &mut m),
     }
     // the debt of a player who still owes some (paid off in a stock round)
@@ -207,11 +208,7 @@ fn bid_boxes(g: &SiteGame, seat: u32, mine: &[Offer]) -> Value {
         } else {
             json!("other")
         };
-        let kind = match sym.chars().next() {
-            Some('M') => "minor",
-            Some('C') => "concession",
-            _ => "private",
-        };
+        let kind = lot_kind(game, sym);
         json!({"sym": sym, "kind": kind, "name": company_name(g, sym), "value": value,
                "minBid": offer.and_then(|o| o.m.price.map(|r| r.lo)).unwrap_or(min),
                "maxBid": offer.and_then(|o| o.m.price.map(|r| r.hi)).unwrap_or(cash - committed),
@@ -219,8 +216,10 @@ fn bid_boxes(g: &SiteGame, seat: u32, mine: &[Offer]) -> Value {
                "mine": my, "canBid": offer.is_some(), "why": why,
                "action": offer.map(|o| o.action.clone()), "range": offer.map(|o| o.range())})
     };
+    // (1822PNW: a box emptied by a major parred from it holds Ruby's placeholder EMPTY until the round's refill, no lot)
     let mut boxes = vec![
-        json!({"kind": "minor", "lots": game.bidbox_minors().iter().map(|s| lot(s)).collect::<Vec<_>>()}),
+        json!({"kind": "minor", "lots": game.bidbox_minors().iter().filter(|s| s.as_str() != crate::g1822::pnw::EMPTY_BIDBOX).map(|s| lot(s)).collect::<Vec<_>>(),
+               "empty": game.bidbox_minors().iter().filter(|s| s.as_str() == crate::g1822::pnw::EMPTY_BIDBOX).count()}),
         json!({"kind": "concession", "lots": game.bidbox_concessions().iter().map(|s| lot(s)).collect::<Vec<_>>()}),
     ];
     let privates = game.bidbox_privates();
@@ -235,6 +234,19 @@ fn bid_boxes(g: &SiteGame, seat: u32, mine: &[Offer]) -> Value {
     }
     json!({"boxes": boxes, "tokens": {"left": left, "total": total}, "committed": committed, "cash": cash,
            "available": cash - committed, "bidsThisTurn": game.rnd().bid_actions, "perTurn": per_turn, "step": inc})
+}
+
+/// A bid-box lot's kind: a minor's (M1..), a concession's (C1..), a private's (P1..); 1822PNW's regional railways
+/// (MA / MB / MC: regional A / B / C).
+pub fn lot_kind(game: &crate::game::BaseGame, sym: &str) -> &'static str {
+    if super::is_pnw(game) && crate::g1822::pnw::REGIONAL_COMPANIES.contains(&sym) {
+        return "regional";
+    }
+    match sym.chars().next() {
+        Some('M') => "minor",
+        Some('C') => "concession",
+        _ => "private",
+    }
 }
 
 fn stock_parts(g: &mut SiteGame, seat: u32, mine: &[Offer], m: &mut Map<String, Value>) {
@@ -285,8 +297,12 @@ fn stock_parts(g: &mut SiteGame, seat: u32, mine: &[Offer], m: &mut Map<String, 
                     .filter(|co| game.co_owner(co).player_id() == Some(seat));
                 let value = via.as_ref().and_then(|co| game.company_idx.get(co.as_str()).map(|&i| game.companies[i].value));
                 let pres = c.shares.iter().find(|s| s.president).map_or(20, |s| s.percent);
-                json!({"corp": corp, "via": via, "exchangeValue": value, "cash": cash, "floatPercent": c.float_percent,
-                       "presPercent": pres, "sharePercent": c.share_unit_percent, "prices": prices})
+                let mut p = json!({"corp": corp, "via": via, "exchangeValue": value, "cash": cash, "floatPercent": c.float_percent,
+                                   "presPercent": pres, "sharePercent": c.share_unit_percent, "prices": prices});
+                if super::is_pnw(game) {
+                    pnw_par(g, seat, &corp, &mut p);
+                }
+                p
             })
             .collect();
         m.insert("par".into(), json!(list));
@@ -339,6 +355,138 @@ fn stock_parts(g: &mut SiteGame, seat: u32, mine: &[Offer], m: &mut Map<String, 
     }
     debt_part(g, mine, m);
     ability_choices(g, mine, m);
+    // 1822PNW: the conversion in progress (after its par): how many of the major's shares the minor is exchanged for
+    if super::is_pnw(game) {
+        if let Some(c) = convert_part(g, mine) {
+            m.insert("convert".into(), c);
+        }
+    }
+}
+
+/// 1822PNW's par of a major (G1822PNW::Step::BuySellParShares, `major_formation_status`): `kind` "convert" where the
+/// player owns its floated associated minor (the par is the conversion's first half: then `convert`'s exchange,
+/// `via` the minor, `exchangeValue` its value, Ruby's `minor.share_price.price * 2`, `minorCash` its treasury), else
+/// "par" (straight from the market; its associated minor, `closesMinor`, still in the bank, closes: `after_par`).
+fn pnw_par(g: &SiteGame, seat: u32, corp: &str, p: &mut Value) {
+    let game = &g.game;
+    let minor = game.g1822_pnw_assoc_minor(corp);
+    let formation = game.g1822_pnw_formation(corp, Some(seat));
+    let convert = formation == crate::g1822::pnw::Formation::Convertable;
+    p["kind"] = json!(if convert { "convert" } else { "par" });
+    p["minor"] = json!(minor);
+    if convert {
+        let ci = minor.as_ref().and_then(|x| game.corp_idx.get(x.as_str()).copied());
+        p["via"] = json!(minor);
+        p["exchangeValue"] = json!(ci.and_then(|i| game.corporations[i].share_price.as_ref().map(|s| s.price * 2)));
+        p["minorCash"] = json!(ci.map(|i| game.corporations[i].cash));
+    } else {
+        let open = minor.as_ref().is_some_and(|x| !game.co_closed(&format!("M{x}")));
+        p["closesMinor"] = json!(minor.filter(|_| open));
+    }
+}
+
+/// 1822PNW's conversion in progress (BuySellParShares' `choose` after a conversion's par, Ruby's "Exchange options"):
+/// the major, its associated minor, the par, the minor's value; each share count with what the player gets (`cash`
+/// above 0) or pays (below 0) beside it and Ruby's words.
+fn convert_part(g: &SiteGame, mine: &[Offer]) -> Option<Value> {
+    let game = &g.game;
+    let r = game.rnd();
+    let major = r.converting_major.clone()?;
+    let minor = game.g1822_pnw_assoc_minor(&major)?;
+    let mi = *game.corp_idx.get(minor.as_str())?;
+    let value = game.corporations[mi].share_price.as_ref().map_or(0, |s| s.price) * 2;
+    let par = r.convert_par;
+    let who = game.corporations[mi].owner_id.player_id().map(|p| player_name(g, g.site_id(p))).unwrap_or_default();
+    let cur = super::currency(game);
+    let options: Vec<Value> = of(mine, "choose")
+        .map(|o| {
+            let choice = sval(o.action.get("choice"));
+            let n: i32 = choice.parse().unwrap_or(0);
+            let diff = value - par * n;
+            let text = match diff {
+                0 => format!("{who} receives {n} shares"),
+                d if d > 0 => format!("{who} receives {n} shares and {cur}{d}"),
+                d => format!("{who} receives {n} shares and pays {cur}{}", -d),
+            };
+            json!({"choice": choice, "shares": n, "cash": diff, "text": text, "action": o.action})
+        })
+        .collect();
+    Some(json!({"major": major, "minor": minor, "par": par, "value": value, "minorCash": game.corporations[mi].cash,
+                "prompt": "Exchange options", "options": options}))
+}
+
+/// 1822PNW's Merger round (G1822PNW::Step::Merge): the minor whose turn it is, the minors it may merge with (an
+/// associated minor with an unassociated one of the same president, connected, at a workable par) and the major
+/// they form; then the merge's three choices in turn (`phase` "par" / "shares" / "token"), each option with its
+/// numbers and Ruby's words (`choices`), and Ruby's prompt (`choice_name`).
+fn merge_parts(g: &SiteGame, ent: &Ent, mine: &[Offer], m: &mut Map<String, Value>) {
+    let Ent::Corp(c) = ent else { return };
+    let game = &g.game;
+    let r = game.rnd();
+    let cur = super::currency(game);
+    let value = |x: &str| game.corp_idx.get(x).and_then(|&i| game.corporations[i].share_price.as_ref().map(|s| s.price * 2)).unwrap_or(0);
+    let cash = |x: &str| game.corp_idx.get(x).map_or(0, |&i| game.corporations[i].cash);
+    let major_of = |a: &str, b: &str| game.g1822_pnw_assoc_major(a).or_else(|| game.g1822_pnw_assoc_major(b));
+    let phase = match r.merge_state {
+        crate::g1822::MergeState::None => "select",
+        crate::g1822::MergeState::SelectingPar => "par",
+        crate::g1822::MergeState::SelectingShares => "shares",
+        crate::g1822::MergeState::SelectingToken => "token",
+    };
+    let candidates: Vec<Value> = of(mine, "merge")
+        .map(|o| {
+            let other = sval(o.action.get("corporation"));
+            json!({"minor": other, "name": corp_name(g, &other), "associated": game.g1822_pnw_is_associated(&other),
+                   "major": major_of(c, &other), "value": value(c) + value(&other), "cash": cash(c) + cash(&other), "action": o.action})
+        })
+        .collect();
+    let mut f = json!({"minor": c, "name": corp_name(g, c), "associated": game.g1822_pnw_is_associated(c),
+                       "major": game.g1822_pnw_assoc_major(c), "phase": phase, "candidates": candidates});
+    if let (Some(a), Some(u), Some(major)) = (r.merge_assoc.clone(), r.merge_unassoc.clone(), r.merge_new.clone()) {
+        if phase != "select" {
+            let total = value(&a) + value(&u);
+            let treasury = cash(&major);
+            let who = r.merge_player.map(|p| player_name(g, g.site_id(p))).unwrap_or_default();
+            let prompt = match phase {
+                "par" => format!("Choose par value for new company (total value of minors is {cur}{total})"),
+                "shares" => format!("Choose number of shares to make up minors value of {cur}{total}"),
+                _ => "What to do with the token".to_string(),
+            };
+            let options: Vec<Value> = of(mine, "choose")
+                .map(|o| {
+                    let choice = sval(o.action.get("choice"));
+                    match phase {
+                        "par" => json!({"choice": choice, "price": choice.parse::<i32>().ok(), "text": format!("{cur}{choice}"), "action": o.action}),
+                        "shares" => {
+                            let n: i32 = choice.parse().unwrap_or(0);
+                            let diff = total - r.merge_par * n;
+                            let (got, text) = match diff {
+                                0 => (0, format!("{who} receives {n} shares")),
+                                d if d > 0 => {
+                                    let to = d.min(treasury);
+                                    (to, format!("{who} receives {n} shares and {cur}{to}"))
+                                }
+                                d => (d, format!("{who} receives {n} shares and pays {cur}{}", -d)),
+                            };
+                            json!({"choice": choice, "shares": n, "cash": got, "text": text, "action": o.action})
+                        }
+                        _ => {
+                            let text = match choice.as_str() {
+                                "replace" => "Replace token on the map with an exchange token",
+                                _ => "Move an exchange token to available token area on the corporation chart",
+                            };
+                            json!({"choice": choice, "text": text, "action": o.action})
+                        }
+                    }
+                })
+                .collect();
+            f["selected"] = json!({"associated": a, "unassociated": u, "major": major, "value": total, "cash": treasury,
+                                   "par": if phase == "par" { Value::Null } else { json!(r.merge_par) }});
+            f["prompt"] = json!(prompt);
+            f["options"] = json!(options);
+        }
+    }
+    m.insert("merge".into(), f);
 }
 
 /// Player debt (EBUY's loan, 50% interest at each stock round's end): what is owed and its payoff, whole or in part.
@@ -629,6 +777,23 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
             let then: Vec<Value> = of(mine, "choose").map(|o| json!({"choice": sval(o.action.get("choice")), "action": o.action})).collect();
             m.insert("sawmill".into(), json!({"hexes": [], "then": then}));
         }
+        Step::AcquireCompany if super::is_pnw(&g.game) && !g.game.rnd().p20_choices.is_empty() => {
+            // 1822PNW's P20 (Backroom Negotiations) bought by an unassociated minor: which associated minor it replaces
+            // (G1822PNW::Step::AcquireCompany's `choices`: "Replace 5 as associated minor for GNR")
+            let opts: Vec<Value> = of(mine, "choose")
+                .map(|o| {
+                    let choice = sval(o.action.get("choice"));
+                    let major = g.game.g1822_pnw_assoc_major(&choice);
+                    let text = format!("Replace {choice} as associated minor for {}", major.clone().unwrap_or_default());
+                    json!({"choice": choice, "major": major, "text": text, "action": o.action})
+                })
+                .collect();
+            if !opts.is_empty() {
+                m.insert("choices".into(), json!({"context": "p20", "company": "P20", "companyName": company_name(g, "P20"),
+                                                  "minor": g.game.rnd().p20_minor, "prompt": "Pick which associated minor to replace",
+                                                  "options": opts}));
+            }
+        }
         Step::SpecialChoose => {
             let co = g.game.rnd().special_choose_company.clone().unwrap_or_default();
             choices(g, "special", &co, mine, m);
@@ -659,9 +824,46 @@ fn operating_parts(g: &mut SiteGame, bi: usize, step: Step, ent: &Ent, mine: &[O
     }
     // 1822CA's sawmill (P13): placed on a hex any time in its owner's operating turn, then open or closed
     let assign: Vec<Value> = of(mine, "assign").map(|o| json!({"hex": o.action.get("target"), "company": o.action.get("entity"), "action": o.action})).collect();
-    if !assign.is_empty() {
+    if !assign.is_empty() && super::is_pnw(&g.game) {
+        // 1822PNW's P15 (paper mill: a city next to a forest its track runs into) and P17 (ski haus): placed on a hex
+        // any time in the owning company's operating turn (G1822PNW::Step::Assign), the company closing
+        let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+        for a in assign {
+            let co = sval(a.get("company"));
+            let h = json!({"hex": a["hex"], "action": a["action"]});
+            match groups.iter_mut().find(|x| x.0 == co) {
+                Some(x) => x.1.push(h),
+                None => groups.push((co, vec![h])),
+            }
+        }
+        let list: Vec<Value> = groups
+            .into_iter()
+            .map(|(co, hexes)| {
+                let kind = match co.as_str() {
+                    "P15" => "mill",
+                    "P17" => "ski",
+                    _ => "other",
+                };
+                json!({"company": co, "name": company_name(g, &co), "kind": kind, "hexes": hexes})
+            })
+            .collect();
+        m.insert("assign".into(), json!(list));
+    } else if !assign.is_empty() {
         let then = m.get("sawmill").and_then(|s| s.get("then")).cloned().unwrap_or(json!([]));
         m.insert("sawmill".into(), json!({"hexes": assign, "then": then}));
+    }
+    // 1822PNW's builder cubes (the "tile" BC-0, $40 off the hex's terrain each, as many as its terrain costs allow):
+    // the company's own (a track lay) and its privates' (P10, an extra-track company's)
+    let cubes: Vec<Value> = of(mine, "lay_tile")
+        .filter(|o| super::act::is_cube(&sval(o.action.get("tile"))))
+        .map(|o| {
+            let via = (o.action.get("entity_type").and_then(Value::as_str) == Some("company")).then(|| o.action["entity"].clone());
+            let hex = sval(o.action.get("hex"));
+            json!({"hex": hex, "via": via, "held": g.game.g1822_pnw_cubes(&hex), "action": o.action})
+        })
+        .collect();
+    if !cubes.is_empty() {
+        m.insert("cubes".into(), json!(cubes));
     }
     // the president's sales (emergency money before a train purchase, or what the step allows outside one)
     let sells = sell_list(g, mine, true);

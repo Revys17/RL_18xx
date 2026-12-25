@@ -20,6 +20,20 @@ pub const RULES_1822: [&[&str]; 6] = [
     &["tax_haven_multiple"],
 ];
 
+/// The optional-rule combinations of 1822PNW (Ruby's `check_options` refuses the Starting Packet with a removal, and
+/// both removals).
+pub const RULES_PNW: [&[&str]; 4] = [&[], &["starting_packet"], &["remove_two_ls"], &["remove_three_ls"]];
+
+/// The `k`-th generated game's player count and rules of a family title (`site_replay --generate-1822`): 1822 2-7
+/// players over its six rule combinations, 1822CA 2-7 with none, 1822PNW 3-5 over its four.
+pub fn table(title: &str, k: usize) -> (usize, &'static [&'static str]) {
+    match title {
+        "1822" => (2 + (k % 6), RULES_1822[(k / 6) % 6]),
+        "1822PNW" => (3 + (k % 3), RULES_PNW[(k / 3) % 4]),
+        _ => (2 + (k % 6), &[]),
+    }
+}
+
 /// One generated game: `title`, `players` (2-7), `rules`, `seed`; at most `max_moves` moves; `busy` the share of
 /// picks that aren't a pass; `rules_policy`: pick from Ruby's set (else the site's menus).
 pub fn generate(title: &str, players: usize, rules: &[&str], seed: u64, max_moves: usize, busy: f64, rules_policy: bool) -> Value {

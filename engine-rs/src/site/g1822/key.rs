@@ -14,6 +14,12 @@
 //! | `tile_reservations` | `{hex => [ids]}` (London's tile reservation: minor 14) |
 //! | `sawmill` (1822CA) | `{hex, owner}`: `@sawmill_hex`, `@sawmill_owner` (a closed sawmill's) |
 //! | `destinated` (1822CA) | `@destinated` ids, sorted |
+//! | `associations` (1822PNW) | `engine.minor_associations` (minor id => major id; P20 replaces one) |
+//! | `regional_payouts` (1822PNW) | `@regional_payout_count` (regional id => payouts since it floated) |
+//! | `cubes` (1822PNW) | `{hex => engine.current_builder_cubes(hex.tile)}`, the hexes whose tile holds builder cubes |
+//! | `assignments` (1822PNW) | `{hex => hex.assignments.keys sorted}` ('forest', P15's mill, P17's ski haus), the non-empty ones |
+//! | `merging` (1822PNW) | the Merge step's merge in progress: `{state (@merge_state), minors [associated, unassociated], major}` |
+//! | `converting` (1822PNW) | BuySellParShares' conversion in progress: `{major (@converting_major), par (@par_price)}` |
 
 use super::super::game::SiteGame;
 use crate::entities::EntityId;
@@ -290,5 +296,49 @@ fn family_fields(g: &SiteGame, m: &mut Map<String, Value>) {
         let mut d = st.ca.destinated.clone();
         d.sort();
         m.insert("destinated".into(), json!(d));
+    }
+    if super::is_pnw(game) {
+        pnw_fields(g, m);
+    }
+}
+
+/// 1822PNW's own fields (the table in the module doc).
+fn pnw_fields(g: &SiteGame, m: &mut Map<String, Value>) {
+    let game = &g.game;
+    let st = game.g();
+    let assoc: Map<String, Value> = st.minor_associations.iter().map(|(mi, ma)| (mi.clone(), json!(ma))).collect();
+    m.insert("associations".into(), Value::Object(assoc));
+    let payouts: Map<String, Value> = st.regional_payout_count.iter().map(|(r, n)| (r.clone(), json!(n))).collect();
+    m.insert("regional_payouts".into(), Value::Object(payouts));
+    let mut cubes = Map::new();
+    let mut assignments = Map::new();
+    for h in &game.hexes {
+        let n = game.g1822_pnw_cubes(&h.id);
+        if n > 0 {
+            cubes.insert(h.id.clone(), json!(n));
+        }
+        if let Some(keys) = st.hex_assignments.get(&h.id).filter(|v| !v.is_empty()) {
+            let mut keys = keys.clone();
+            keys.sort();
+            assignments.insert(h.id.clone(), json!(keys));
+        }
+    }
+    m.insert("cubes".into(), Value::Object(cubes));
+    m.insert("assignments".into(), Value::Object(assignments));
+    if game.finished {
+        return;
+    }
+    let r = game.rnd();
+    if r.kind == RoundKind::Merger && r.merge_state != crate::g1822::MergeState::None {
+        let state = match r.merge_state {
+            crate::g1822::MergeState::SelectingPar => "selecting_par",
+            crate::g1822::MergeState::SelectingShares => "selecting_shares",
+            crate::g1822::MergeState::SelectingToken => "selecting_token",
+            crate::g1822::MergeState::None => "none",
+        };
+        m.insert("merging".into(), json!({"state": state, "minors": [r.merge_assoc, r.merge_unassoc], "major": r.merge_new}));
+    }
+    if let Some(major) = r.converting_major.as_ref().filter(|_| r.kind == RoundKind::Stock) {
+        m.insert("converting".into(), json!({"major": major, "par": r.convert_par}));
     }
 }

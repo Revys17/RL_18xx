@@ -36,7 +36,12 @@ pub fn round_info(g: &SiteGame) -> Value {
             json!({"name": "Operating Round", "short": "OR", "label": format!("Operating Round {turn}.{} of {total}", r.round_num),
                    "turn": turn, "num": r.round_num})
         }
-        RoundKind::Merger => json!({"name": "Merger Round", "short": "MR", "label": "Merger Round", "turn": turn, "num": r.round_num}),
+        RoundKind::Merger => {
+            // (1822PNW's, after each operating round from phase 2: Ruby's round_description('Merger'))
+            let total = game.g1822_operating_rounds_in_set();
+            json!({"name": "Merger Round", "short": "MR", "label": format!("Merger Round {turn}.{} of {total}", r.round_num),
+                   "turn": turn, "num": r.round_num})
+        }
     }
 }
 
@@ -46,7 +51,10 @@ pub fn step_label(g: &SiteGame) -> Option<String> {
     let (bi, step, ent) = super::active(game)?;
     Some(match step {
         Step::DiscardTrain => "Discard Trains".into(),
+        // (G1822PNW::Step::BuySellParShares#description)
+        Step::BuySellParShares if super::is_pnw(game) => "Bid or buy/sell shares".into(),
         Step::BuySellParShares => "Bid, convert concession or buy/sell shares".into(),
+        Step::Merge => "Merge Corporation".into(),
         Step::Choose | Step::SpecialChoose => "Choose".into(),
         Step::PendingToken => {
             // HomeToken#description
@@ -105,6 +113,17 @@ pub fn pass_description(g: &SiteGame) -> String {
         Step::IssueShares => "Skip (Issue/Redeem)".into(),
         Step::AcquireCompany => if acted { "Done (Acquire companies)".into() } else { "Skip (Acquire companies)".into() },
         _ => "Pass".into(),
+    }
+}
+
+/// A corporation's type as the page names it: "minor", "major", 1822PNW's regional railways (A / B / C) "regional".
+pub fn corp_type(game: &crate::game::BaseGame, sym: &str, t: crate::title::CorpType) -> &'static str {
+    if super::is_pnw(game) && crate::g1822::pnw::REGIONALS.contains(&sym) {
+        "regional"
+    } else if t == crate::title::CorpType::Minor {
+        "minor"
+    } else {
+        "major"
     }
 }
 
@@ -310,7 +329,75 @@ pub fn family(g: &SiteGame) -> Value {
     if super::is_ca(game) {
         out["sawmill"] = json!({"hex": st.ca.sawmill_hex, "owner": st.ca.sawmill_owner, "bonus": st.ca.sawmill_bonus});
     }
+    if super::is_pnw(game) {
+        out["pnw"] = pnw(g);
+    }
     out
+}
+
+/// 1822PNW's own facts (`Snapshot.g1822.pnw`): the associated minors (minor -> major; P20 may replace one), each
+/// major's formation as the player to act sees it, the regional railways (owner, payouts: acquirable after 2), the
+/// builder cubes on each hex's tile, the hexes' assignments (forests, P15's paper mill, P17's ski haus), the coal
+/// token's place and owner (P19), the homes and destinations P20 moved, the bid boxes Ruby emptied this round (a
+/// major parred straight from the market closes its associated minor), the merge or conversion in progress.
+pub fn pnw(g: &SiteGame) -> Value {
+    let game = &g.game;
+    let st = game.g();
+    let acting = super::active(game).and_then(|(_, _, e)| super::acting_for(game, &e));
+    let associations: Vec<Value> = st
+        .minor_associations
+        .iter()
+        .map(|(minor, major)| {
+            let formation = match game.g1822_pnw_formation(major, acting) {
+                crate::g1822::pnw::Formation::Formed => "formed",
+                crate::g1822::pnw::Formation::Convertable => "convertible",
+                crate::g1822::pnw::Formation::Parable => "parable",
+                crate::g1822::pnw::Formation::None => "none",
+            };
+            json!({"minor": minor, "major": major, "formation": formation})
+        })
+        .collect();
+    let regionals: Vec<Value> = crate::g1822::pnw::REGIONALS
+        .iter()
+        .filter_map(|r| {
+            let ci = *game.corp_idx.get(*r)?;
+            let c = &game.corporations[ci];
+            let owner = c.owner_id.player_id().map(|p| g.site_id(p));
+            let n = st.regional_payout_count.get(*r).copied().unwrap_or(0);
+            Some(json!({"sym": r, "owner": owner, "closed": c.closed, "payouts": n, "acquirable": owner.is_some() && n >= 2,
+                        "value": 200, "home": c.tokens.iter().find(|t| t.used).map(|t| t.city_hex_id.clone())}))
+        })
+        .collect();
+    let mut cubes = Map::new();
+    let mut assignments = Map::new();
+    for h in &game.hexes {
+        let n = game.g1822_pnw_cubes(&h.id);
+        if n > 0 {
+            cubes.insert(h.id.clone(), json!(n));
+        }
+        if let Some(keys) = st.hex_assignments.get(&h.id).filter(|v| !v.is_empty()) {
+            assignments.insert(h.id.clone(), json!(keys));
+        }
+    }
+    let coal = game.corporations.iter().find_map(|c| {
+        c.tokens.iter().find(|t| t.token_type == "coal" && t.used).map(|t| json!({"hex": t.city_hex_id, "owner": c.sym}))
+    });
+    let r = game.rnd();
+    let merging = (r.kind == RoundKind::Merger && r.merge_state != crate::g1822::MergeState::None)
+        .then(|| json!({"associated": r.merge_assoc, "unassociated": r.merge_unassoc, "major": r.merge_new, "par": r.merge_par}));
+    let converting = r.converting_major.as_ref().filter(|_| r.kind == RoundKind::Stock).map(|m| json!({"major": m, "par": r.convert_par}));
+    json!({
+        "associations": associations,
+        "regionals": regionals,
+        "cubes": cubes,
+        "assignments": assignments,
+        "coal": coal,
+        "homes": st.home_override,
+        "destinations": st.destination_override,
+        "emptyBidboxes": game.bidbox_minors().iter().filter(|x| x.as_str() == crate::g1822::pnw::EMPTY_BIDBOX).count(),
+        "merging": merging,
+        "converting": converting,
+    })
 }
 
 pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
@@ -370,7 +457,7 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
         let operated = is_or && cur_pos.is_some_and(|ci| matches!(r.entities.iter().position(|s| s == &c.sym), Some(i) if i < ci));
         let mut cm = Map::new();
         cm.insert("sym".into(), json!(c.sym));
-        cm.insert("type".into(), json!(if c.corp_type == crate::title::CorpType::Minor { "minor" } else { "major" }));
+        cm.insert("type".into(), json!(corp_type(game, &c.sym, c.corp_type)));
         cm.insert("cash".into(), json!(c.cash));
         cm.insert("price".into(), json!(sp.map(|s| s.price)));
         cm.insert("cell".into(), sp.map_or(Value::Null, |s| json!([s.row, s.column])));
@@ -512,7 +599,7 @@ pub fn static_info(g: &SiteGame) -> Value {
             let tokens = c.token_prices.len() + (fam.destination)(c.sym).is_some() as usize;
             json!({"sym": c.sym, "name": c.name, "home": c.home_hex, "tokenCount": tokens,
                    "floatPercent": c.float_percent, "capitalization": "incremental", "sharePercent": co.share_unit_percent,
-                   "type": if co.corp_type == crate::title::CorpType::Minor { "minor" } else { "major" },
+                   "type": corp_type(game, c.sym, co.corp_type),
                    "destination": (fam.destination)(c.sym), "exchangeTokens": (fam.exchange_tokens)(c.sym)})
         })
         .collect();
@@ -521,11 +608,7 @@ pub fn static_info(g: &SiteGame) -> Value {
         .iter()
         .filter(|c| game.g().company_order.iter().any(|x| x == c.sym) || game.company_idx.get(c.sym).is_some_and(|&i| !game.companies[i].closed))
         .map(|c| {
-            let kind = match c.sym.chars().next() {
-                Some('M') => "minor",
-                Some('C') => "concession",
-                _ => "private",
-            };
+            let kind = super::menu::lot_kind(game, c.sym);
             let category = fam.plus_expansion_bidbox.iter().position(|b| b.contains(&c.sym)).map(|i| ["train", "track", "other"][i]);
             json!({"sym": c.sym, "name": c.name, "value": c.value, "revenue": c.revenue, "kind": kind, "category": category,
                    "blocks": [], "comesWith": []})

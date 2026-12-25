@@ -309,8 +309,14 @@ impl SiteGame {
             // 1867 (docs/SITE_ENGINE_RS_1867.md §3.1)
             return Err(unsupported("1867 for 2 players"));
         }
-        // the 1822 family (docs/SITE_ENGINE_RS_1822.md §1.3): Ruby's PLAYER_RANGE 2-7, seated at the site's ids + 1000
+        // the 1822 family (docs/SITE_ENGINE_RS_1822.md §1.3): Ruby's PLAYER_RANGE (1822 / 1822CA 2-7, 1822PNW 3-5, §9),
+        // 1822PNW's optional rules but Ruby's refused pairs, seated at the site's ids + 1000
         let family = super::g1822::TITLES.contains(&title);
+        if family {
+            if let Some(why) = super::g1822::table_problem(title, players.len(), &rules) {
+                return Err(unsupported(why));
+            }
+        }
         // 1817 (docs/SITE_ENGINE_RS_1817.md): 3-6 players on the site (the engine plays Ruby's 3-12), Ruby's seed
         let is_1817 = super::g1817::TITLES.contains(&title);
         // 1846 (docs/SITE_ENGINE_RS_1846.md): base 1846, 3-5 players, `first_ed` or `second_ed_co` (not both), Ruby's
@@ -330,7 +336,7 @@ impl SiteGame {
             }
         }
         let (lo, hi) = if family {
-            (2, 7)
+            crate::title::resolve(title).g1822_family().map_or((2, 7), |f| (f.player_range.0 as usize, f.player_range.1 as usize))
         } else if is_1817 {
             super::g1817::PLAYERS
         } else if is_1846 {

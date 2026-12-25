@@ -1,6 +1,7 @@
 //! The 1822 family's site layer (docs/SITE_ENGINE_RS_1822.md §4.2): titles `1822` (2-7 players, its four optional
-//! rules) and `1822CA` (the base game, 2-7 players, no optional rules), dispatched by title at the entry points of
-//! `SiteGame`, `WasmGame` and `site_engine`.
+//! rules), `1822CA` (the base game, 2-7 players, its rule `small_mail_one_per_train`) and `1822PNW` (the base game,
+//! Ruby's 3-5 players, its three optional rules but the pairs Ruby's `check_options` refuses: docs/SITE_ENGINE_RS_1822.md
+//! §9), dispatched by title at the entry points of `SiteGame`, `WasmGame` and `site_engine`.
 //!
 //! The engine is `crate::g1822`, a step machine of its own that mirrors Ruby's `G1822` steps one by one: the site
 //! layer reads its steps, entities and step state instead of the shared step machine, decides moves with its
@@ -23,6 +24,8 @@ pub mod stations;
 pub mod view;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod tests_pnw;
 
 use super::game::SiteGame;
 use crate::entities::EntityId;
@@ -31,8 +34,9 @@ use crate::game::BaseGame;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// The site titles of the family engine-rs plays (ERS / WRS are other titles: `unsupported:`).
-pub const TITLES: &[&str] = &["1822", "1822CA"];
+/// The site titles of the family engine-rs plays (ERS / WRS, PNW's Short Scenario and SRS are other titles:
+/// `unsupported:`).
+pub const TITLES: &[&str] = &["1822", "1822CA", "1822PNW"];
 
 /// What every site player id is offset by in the engine (above the minors' syms and every company's).
 pub const SEAT_BASE: u32 = 1000;
@@ -45,6 +49,31 @@ pub fn is_1822(g: &SiteGame) -> bool {
 /// The game is 1822CA's.
 pub fn is_ca(game: &BaseGame) -> bool {
     game.g1822.is_some() && game.title == "1822CA"
+}
+
+/// The game is 1822PNW's.
+pub fn is_pnw(game: &BaseGame) -> bool {
+    game.g1822.is_some() && game.title == "1822PNW"
+}
+
+/// What keeps a table of `players` with `rules` off a family title (None: it plays): Ruby's PLAYER_RANGE
+/// (`Family::player_range`: 1822 and 1822CA 2-7, 1822PNW 3-5) and, for 1822PNW, the pairs of its optional rules
+/// Ruby's `Meta.check_options` refuses (the Starting Packet with either L/2 removal; both removals).
+pub fn table_problem(title: &str, players: usize, rules: &[String]) -> Option<String> {
+    let (lo, hi) = crate::title::resolve(title).g1822_family().map_or((2, 7), |f| f.player_range);
+    if !(lo as usize..=hi as usize).contains(&players) {
+        return Some(format!("{players} players"));
+    }
+    if title == "1822PNW" {
+        let has = |r: &str| rules.iter().any(|x| x == r);
+        if has("starting_packet") && (has("remove_two_ls") || has("remove_three_ls")) {
+            return Some("optional rules starting_packet with an L/2 removal (Ruby: \"Cannot use L/2 Train Roster Adjustment with the Starting Packet Variant\")".into());
+        }
+        if has("remove_two_ls") && has("remove_three_ls") {
+            return Some("optional rules remove_two_ls with remove_three_ls (Ruby: \"Cannot use both L/2 Train Roster Adjustment Variants\")".into());
+        }
+    }
+    None
 }
 
 /// The title's money sign (Ruby's `CURRENCY_FORMAT_STR`): 1822's pounds, the dollars of 1822CA, 1822PNW and 1822MX.
