@@ -1,7 +1,11 @@
 # The site on engine-rs: 1871 (package A, the engine site layer)
 
+*Today (2026-12-25): merged into master (4b1f81f, 2026-12-01; §14's rules sync 5655310, 2026-12-17), on production since
+2026-12-01, with bots since 2026-12-25 (3-4 players, no `pdf_*` rule; `docs/advisor_and_bots.md`). The status below is
+of the day it was written.*
+
 Status: **package A built, 2026-12-01; the verification's findings fixed (§13); the rules synced to upstream 389f41a, 2026-12-17 (§14)** (branch `site/engine-rs-1871`, RL_18xx worktree `.claude/worktrees/site-engine-1871`,
-from `site/site-polish-1` 05fd367 -- production's engine pin -- with `port/g1871` 83549d3 merged; nothing pushed, nothing
+from `site/site-polish-1` 05fd367 -- production's engine pin at the time -- with `port/g1871` 83549d3 merged; nothing pushed, nothing
 merged into master). "The Old Prince 1871" joins 1830, 1867, 1822, 1822CA, 1817 and 1846 on the site's Rust engine:
 **3-4 players, people only** (no bot seat; `BOT_TITLES` unchanged), the twelve printed-rules switches as optional
 rules. The engine follows the newest upstream rules (tobymao 0721e11), not the site's Ruby fork. This is the record of

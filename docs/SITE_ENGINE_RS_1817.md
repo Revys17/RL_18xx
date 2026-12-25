@@ -1,5 +1,8 @@
 # The site on engine-rs: 1817 (package A, the engine site layer)
 
+*Today (2026-12-25): merged into master (f522f8e, 2026-11-30) and on production since 2026-11-30; still people only, no
+bots. The status below is of the day it was written.*
+
 Status: **package A built, 2026-11-29; on the dev site :9301 since 2026-11-30 (§13)** (branch `site/engine-rs-1817`, RL_18xx worktree
 `.claude/worktrees/site-engine-1817`, from `port/g1817` 5649d7f; nothing pushed, nothing merged). Base 1817 joins
 1830, 1867, 1822 and 1822CA on the site's Rust engine: human play only (no bot seat; `BOT_TITLES` unchanged), 3-6

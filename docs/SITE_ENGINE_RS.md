@@ -1,5 +1,10 @@
 # The site on engine-rs, step 1: 1830 in the browser and in the server's shadow
 
+*Today (2026-12-25): everything here is merged into master and overtaken by the later steps. engine-rs decides 1830's
+moves on production (18xx.revys.net, :9292) and dev (:9301) since 2026-11-28, Ruby checking each one; the other titles
+followed (`SITE_ENGINE_RS_STEP3.md`, `_1867`, `_1822`, `_1817`, `_1846`, `_1871`). This document stays the reference for
+the site layer's API and contracts (K1-K11). The status below is of the day it was written.*
+
 Status: **design, 2026-11-25** (branch `site/engine-rs-1830`, RL_18xx worktree `.claude/worktrees/site-engine`).
 Approved by Caleb: his site (18xx.revys.net, `rl18xx-next`) drops the Ruby/Opal engine for engine-rs, keeping only the
 titles engine-rs implements. **Step 1** (this doc): 1830 runs on engine-rs (WebAssembly) in the browser behind a switch,
@@ -576,7 +581,7 @@ replaces the spike's `selfplay_checksum.py`.
   `~/longrun/deploy/*`; never push; never stop or reconfigure :5002, :5004, :5012, :5014, :5022, rl18xx-gen*,
   watchdogs, mps; no GPU; every build, test and sweep under `taskset -c 24-31,56-63 nice -n 19`; on :9301 act only as
   `lbfb_p1`..`p4` (credentials in the session scratchpad's `creds/`, never printed); leave dev games 47, 1218, 1219
-  unchanged; commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  unchanged; commits end with the session's attribution line.
 - Ports: B's scratch stack **:9372** (`scripts/next-stack.sh up 9372`; `docker compose ... down -v` at the end); C's
   `server.mjs` **:9473**; A's browser smoke, if any, **:9474**.
 

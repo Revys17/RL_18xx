@@ -1,5 +1,9 @@
 # The site on engine-rs, step 3a: Rust decides 1830 and 1867 moves
 
+*Today (2026-12-25): merged into master (66a73aa) and switched on in production on 2026-11-28, for 1830 and 1867 and,
+with step 4, 1822 and 1822CA. Ruby still runs as the check and the rollback: step 3b (removing it) is left undone
+by the user's choice (2026-12-03). The status below is of the day it was written.*
+
 Status: **design 2026-11-27; package A built the same day** (§15: 00e8bf6, 3bb8916, e66ba2c and after); **the
 verification's findings fixed the same day** (§16: 0a98cc2, bcee0b1, 07a7cb2, ae87eee; all in `src/site`) (branch `site/engine-rs-step3`, RL_18xx worktree `.claude/worktrees/site-engine-step3`,
 on `site/engine-rs-1867` b4b2391, **rebased 2026-11-28 onto RL_18xx origin/master 341e352**, every commit kept: §17 has the

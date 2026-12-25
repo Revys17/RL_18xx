@@ -1,5 +1,8 @@
 # The site on engine-rs, step 2: 1867 in the browser and in the server's shadow
 
+*Today (2026-12-25): merged into master; engine-rs decides 1867 on production and dev since 2026-11-28 (step 3a), with
+bots since 2026-11-25. The status below is of the day it was written.*
+
 Status: **design, 2026-11-26** (branch `site/engine-rs-1867`, RL_18xx worktree `.claude/worktrees/site-engine-1867`,
 on `site/engine-rs-1830` f6a9fe5; it is rebased onto the polished step-1 head before the build). Approved by Caleb:
 his site (18xx.revys.net, `rl18xx-next`) moves from the Ruby/Opal engine to engine-rs, keeping the titles engine-rs
@@ -665,7 +668,7 @@ key at every position against Rust's; Opal's goldens over them for §10.2.
   `~/workspace/18xx-local`, the RL_18xx main checkout or `~/longrun/deploy/*`; never push; never stop or reconfigure
   :5002, :5004, :5012, :5014, :5022, rl18xx-gen*, watchdogs, mps; no GPU; every build, test and sweep under `taskset -c
   24-31,56-63 nice -n 19`; on :9301 only `lbfb_p1`..`p4` (credentials in the session scratchpad's `creds/`, never
-  printed); games 47, 1218, 1219 unchanged; commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  printed); games 47, 1218, 1219 unchanged; commits end with the session's attribution line.
 - Ports (free at design time; check before use): B's scratch stack **:9387**, C's `server.mjs` **:9487**, A's browser
   smoke **:9488**.
 

@@ -1,5 +1,9 @@
 # The site on engine-rs, step 4: 1822 and 1822CA (plan)
 
+*Today (2026-12-25): all of it is on master (dd52cb8). engine-rs decides 1822 and 1822CA on production since 2026-11-28
+and 1822PNW since 2026-12-25; all three have bots there (1822 since 2026-11-29, 1822CA 2026-12-17, 1822PNW 2026-12-25).
+Production and dev run the engine of 43f2c34 (§9.10.1). The status below is of the day it was written.*
+
 Status: **plan, 2026-11-27; package A (engine) built 2026-11-28; 1822PNW's server side (phase P1) 2026-12-25, §9; the family's log against Ruby's, §9.10** (§8: branch `site/engine-rs-1822`, RL_18xx worktree
 `.claude/worktrees/site-engine-1822`, on step 3a's rebased head fa11715; the verification's fixes in §8.10, code head
 1069a7e). The plan below is unchanged; §8 is the record of what was built, the edits outside `src/site` function by
@@ -401,7 +405,7 @@ verbatim (checked: `minor_float_phase1`, `can_convert_concessions`, `can_buy_tra
 | `lib/bots.rb` | `OPTIONAL_RULES['1822'] = %i[plus_expansion plus_expansion_no_removals plus_expansion_single_stack tax_haven_multiple]`; `PLAYER_RANGE['1822'] = [3, 6]`; `ANALYSIS_TITLES` unchanged (1830) |
 | `.env` / `next-prod.env` | `BOT_TITLES=1867,1822` (dev first) |
 | Client (C) | `isBotTitle` today mixes three meanings (1830's beats planner, the Analysis link, the par fallback): split them; bot titles and bot rules from `GET /api/titles` (`bot_titles`, each rule's `bots`) instead of the static `BOT_TITLES` / `BOT_RULES`; Analysis links only for `ANALYSIS_TITLES` |
-| 1822CA | no bots: a human-only title (no model) |
+| 1822CA | no bots: a human-only title (no model) (until 2026-12-17: `gpg1822CA_a4_20261203`'s since) |
 | Bot API | Under step 3a the views come from engine-rs; for 1822 the contract adds nothing new: `view.step` = Ruby's class names (§4.3), `view.entity.type` `corporation` for minors (Ruby's minors are corporations), `view.acting` in site ids (the seat map), `view.trains` with Ruby's train ids. `POST /api/bot/engine` (18xx.games) stays 1830. |
 
 ### 5.2 What the RL bot driver needs (questions for the training session, relayed by the parent)
@@ -1365,7 +1369,7 @@ fixtures 1822 6,412 / 6,414, 1822CA 13,686 / 13,702, 1822PNW 21,132 / 21,148; :9
 
 Pinned by rl18xx-next `7db1347` (its `docs/rl18xx-next/ENGINE_RS.md` "Re-pinned to RL_18xx site/g1822-log-fixes
 d1a8e21"): on :9301 since 2026-12-25 16:11:47 UTC; production's image `18xx-next-prod:7db13472aea2` built, not
-deployed.
+deployed (§9.10.1's replaced it).
 
 #### 9.10.1 Arrays in the Opal page's form (`43f2c34`, 2026-12-25)
 
@@ -1393,4 +1397,4 @@ byte for byte the first run's: it compiles no `src/site`); `authority_replay.rb 
 to `d1a8e21`'s); :9301's 1372-1384 18,729 / 18,729 accepted.
 
 Pinned by rl18xx-next `ef3578b` (its `docs/rl18xx-next/ENGINE_RS.md` "Re-pinned to RL_18xx site/g1822-log-fixes
-43f2c34"): on :9301 since 2026-12-25 17:12:52 UTC; production's image `18xx-next-prod:ef3578b4aad8` built, not deployed.
+43f2c34"): on :9301 since 2026-12-25 17:12:52 UTC; production's image `18xx-next-prod:ef3578b4aad8`, deployed the same day.
