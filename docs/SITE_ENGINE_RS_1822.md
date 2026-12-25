@@ -1235,3 +1235,23 @@ phase-revenue event words. **No rules difference.**
    otherwise. Ruby refuses it, so a game that makes it can't be loaded by Ruby again -- no rollback to Ruby
    (`settings.engine_authority`) and every later row of Ruby's check `ruby_stuck` (classed R13, with the note). None of the family's site fixtures makes it; on :9301 or production such a move would have
    shown as an unclassified `ruby_refused` row of Ruby's check (not looked at here).
+
+### 9.9 P2: the integration branch `site/pnw-int` (2026-12-25)
+
+The branch the site pins for 1822PNW's page (rl18xx-next `next/pnw`, its `docs/rl18xx-next/ENGINE_RS.md` "1822PNW, phase
+P2"): `site/g1822-pnw` `3bc7eb3`, merged with `site/fix-1871-auction-log` `a5597dc` (`4f43721`: `src/site/g1871` only,
+the 1871 auction log production already runs) and origin/master `53c27fd` (`d0fd9cf`: the titled driver's 1871 and
+1822PNW bots, advisor only -- `engine-rs/` unchanged), and `b20607e` (§9.6 / §9.8 7's words on the discarded L's flip:
+Ruby bars it on purpose; the printed text has no exception; docs only). Nothing else: `engine-rs/` at the head is
+`79ddf1c`'s 1822PNW site layer plus `a5597dc`'s `src/site/g1871` change; no edit outside `src/site` beyond P1's P6.
+
+Checks (`taskset -c 24-31,56-63 nice -n 19`, no GPU):
+- `cargo test --release --no-default-features --features site`: **526 passed, 0 failed, 22 ignored** (P1's 525 + 1871's
+  `an_auction_move_selling_two_companies_logs_each_sale_at_its_price`); the pins by name: `pnw_walks_are_pinned`,
+  `ca_walks_are_pinned`, every neutrality walk and determinism test of 1830, 1867, 1822, 1817, 1846 and 1871 -- 41
+  passed, 0 failed.
+- Legal-move walks (`scripts/legal_move_walk.py`, this branch's wheel (`uv sync`) against the `ca-small-mail` worktree's
+  8c747e1 wheel, `--compare` exit 0): **`all` `328965aa62b1d5f9ec354318a95f6b36d8427c48de5f20df1f311068864136af` before
+  and after**, every title equal (1830 `86c87834…`, 1867 `7a440758…`, 1822 `a5dd5d5e…`, 1822PNW `51c2fe77…`, 1822MX
+  `98241ce1…`, 1822CA `7b59e0e4…`, 1817 `b8910d99…`, 1846 `6d89f118…`, 1846rl `63e9e5fa…`, 1871 `ce661f3e…`, 1871rl
+  `98b1abf4…`).
