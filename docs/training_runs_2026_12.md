@@ -20,8 +20,8 @@ beside them); evals: `logs/eval/<run>/` (`results.txt`, `panel_status.txt`); lau
 - **Panel**: 4 players, the learner alone against three copies (fair .25) of the SL at T 0.5 and T 1.0 and of two frozen
   early snapshots (1867 u200 / u500, the others u100 / u250). The number is the mean of the four; it is complete once
   both snapshots exist. Plateau = the last two rounds both fail to beat the best earlier mean.
-- **Chain**: 4 players, 2v2, against the snapshot 200 updates back (fair .50). The user's rule since 1822 (2026-12-03):
-  at the end of a run or an extension, go on only while the chain is at or above .55.
+- **Chain**: 4 players, 2v2, against the snapshot 200 updates back (fair .50). The user's rule for 1822 (2026-12-03),
+  applied to 1846 and 1822PNW since: go on only while the chain is at or above .55.
 - **These are bot-vs-bot numbers against the run's own family. They do not measure play against people**: the user finds
   several of the bots weak, and the policy-only 1867 bots as good as or better than the searched ones, which beat them
   .817 bot vs bot (2026-12-19).
@@ -132,7 +132,8 @@ the network. The supervised steps were far cheaper than estimated: 1846 32 min +
 | u1300 | .687 | .550 | |
 | u1400 | **.717** | .515 | .960 / .932 / .713 |
 
-- Stopped at u1418 (2026-12-20 17:17) by the chain rule after u1400's round, to give the GPU back to 1822PNW.
+- Stopped at u1418 (2026-12-20 17:17) by the chain rule after u1400's round, to give the GPU back to
+  1822PNW (u1200's .520 was already below the line, and the run had gone on).
 - **u1400 vs u1000**, the bots' settings, ~400 games each: 4p 2v2 **.582 +- .025**, 4p 1v3 **.297 +- .023** (fair .25)
   (`~/longrun/experiments/bots_1846u1400_test_20261220/`).
 - Bots: u1000 from 2026-12-19 (production's tables that evening), **u1400** since 2026-12-22 23:24 (the user: "Yes
@@ -191,7 +192,7 @@ The one-time bring-up unit used on 2026-12-16 is spent, and its saved units are 
 The user asked for it (2026-12-25): better results and less cost, in training and in play. Scripts and logs:
 `/home/revys/longrun/experiments/strategy_review_20261225/`. **No conclusion on training strength exists yet.**
 
-What had not been varied since pg3 (2026-10-06): lr 2e-5, one epoch per update, and the advantage = the game's final
+What no main run had varied since pg3 (2026-10-06): lr 2e-5, one epoch per update, and the advantage = the game's final
 reward minus the critic's value of the decision.
 
 - **Lambda-return advantages** (`policy-gradient-generic --advantage-lambda`, 92e583f, off by default = 1.0): judge a

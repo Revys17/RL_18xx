@@ -51,7 +51,7 @@ yet; `docs/training_runs_2026_12.md` "Strategy review".
   games, by the generators' own-trades rules (no purchases or mergers across players), 10% floor per count in the PG
   mix.
 - **A run is extended only while its chain** (4p 2v2 vs 200 updates back) **is at or above .55** (the user's rule for
-  1822, 2026-12-03, used for every run since).
+  1822, 2026-12-03; applied to 1846 and 1822PNW since).
 - **1830's auctions are judged by consistency, not price** (2026-11-24): no private at face while others go far over it.
 - **Nothing here acts on the public 18xx.games**, with one exception made at the user's request: the bot connector, for
   games with friends who know the seat is a bot. It is off, because the site blocks this machine's address. Never route
