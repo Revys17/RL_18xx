@@ -25,9 +25,9 @@ the rolling scores (``_Scores``) and resume semantics (``resume_overrides``). Wh
   its price cell's; ``kl_coef`` * KL(learner || anchor) over the legal rows and the chosen row's price cells
   (adaptive with ``kl_target``; the anchor is the starting policy or, with ``anchor_every``, the learner every
   N updates); advantages ``reward - V(s)`` from the critic in one batched pass before the update
-  (``gae_lambda`` 1, the legacy default); the critic (the same architecture used value-only, initialized from
-  ``value_checkpoint`` -- by default the starting checkpoint's own value heads) trains on the same rows
-  (win CE + score MSE on placement points, ``model_generic.value_losses``).
+  (``--advantage-lambda`` below 1: a trace over the seat's kept decisions, :func:`trace_advantages`); the critic
+  (the same architecture used value-only, initialized from ``value_checkpoint`` -- by default the starting checkpoint's
+  own value heads) trains on the same rows (win CE + score MSE on placement points, ``model_generic.value_losses``).
 - **Rewards**: ``win`` (win share, ties split) or ``placement`` (placement points per player count, the
   1830 recipe's; ``placement:<1st>,<2nd>,...`` custom). The baseline is the critic's win head (win) or its
   score head (placement). The 1830 exploiter goals (``president:<CORP>``, ``rusher``, ``rust``, ``bankrupt``)
@@ -199,6 +199,12 @@ class GenericPGConfig:
     #: points, so ending a game on a lead by stalling pays no one; 1871, whose unlimited bank lets a game with no train
     #: purchases run on to Ruby's turn-100 limit: docs/rl_model.md "1871").
     max_length_scoring: str = "net_worth"
+    #: Lambda of the advantages' trace over a learner seat's kept decisions of a game, in order (:func:`trace_advantages`,
+    #: GAE between kept decisions: ``positions_per_seat`` of them, so a step is about 1/32 of the seat's game whatever the
+    #: title). 1 (every run before 2026-12-25): the game's reward minus the critic's value. Below 1, a decision is judged
+    #: more by what the critic says of the seat's next kept positions than by the game's final result: much less noise, at
+    #: the price of trusting the critic.
+    advantage_lambda: float = 1.0
     #: Trainer device (None: cuda when available) and CPU threads.
     device: Optional[str] = None
     threads: Optional[int] = None
@@ -259,6 +265,7 @@ RESUME_SETTINGS = tuple(s for s in pg.RESUME_SETTINGS if s != "value_follow") + 
     "server_pipeline",
     "server_threads",
     "threads",
+    "advantage_lambda",
     "ref_kl_coef",
     "start_priority",
     "start_priority_uniform",
@@ -339,6 +346,8 @@ def check_config(cfg: GenericPGConfig) -> None:
     except ValueError as e:
         raise SystemExit(str(e)) from None
     parse_reward(cfg.reward)
+    if not 0.0 <= cfg.advantage_lambda <= 1.0:
+        raise SystemExit("--advantage-lambda must be in [0, 1]")
     if cfg.max_length_scoring not in MAX_LENGTH_SCORING:
         raise SystemExit(f"--max-length-scoring {cfg.max_length_scoring!r}: one of {', '.join(MAX_LENGTH_SCORING)}")
     if cfg.anchor_every and cfg.anchor_every % cfg.snapshot_every:
@@ -603,6 +612,10 @@ class PGRow:
     #: The game's start label (``human:<id>``, ``midgame:<id>:sr<k>``, ``auction``, ``random``): prioritized starts
     #: score each start from its rows.
     start: Optional[str] = None
+    #: The game and seat the decision belongs to, and its number among the seat's decisions (:func:`trace_advantages`).
+    trace: Optional[str] = None
+    step: int = 0
+    value: float = 0.0  # the critic's V(s) (subtract_baselines)
 
 
 @dataclass
@@ -950,6 +963,8 @@ def play_generic_pg_games(num_games: int, settings: dict) -> dict:
                             num_players=n_players,
                             price_grid=bool(legal.price_grid),
                             order=seat_order(g.raw, g.seating, int(rotation[i])),
+                            trace=f"{g.uid}:{seat}",
+                            step=g.seen[seat],
                         )
                         if slot < len(g.reservoir[seat]):
                             g.reservoir[seat][slot] = row
@@ -1317,8 +1332,24 @@ def subtract_baselines(critic, rows: List[PGRow], cfg: GenericPGConfig, device, 
     values = np.concatenate(values) if values else np.zeros(0, dtype=np.float32)
     rewards = np.array([r.advantage for r in rows], dtype=np.float64)
     for r, v in zip(rows, values):
+        r.value = float(v)
         r.advantage = float(r.advantage) - float(v)
     return {"critic_row_brier": float(np.mean((values - rewards) ** 2)) if len(rows) else float("nan")}
+
+
+def trace_advantages(rows: List[PGRow], lam: float) -> None:
+    """Turn each row's ``reward - V(s)`` (:func:`subtract_baselines`) into its lambda-return advantage over the kept
+    rows of its game and seat, in order (``policy_gradient.seat_advantages``): ``A_i = d_i + lam * A_(i+1)`` with ``d_i =
+    V(s_(i+1)) - V(s_i)``, the last one's next value the reward. ``lam`` 1 is ``reward - V(s)`` again; the moves between
+    two kept rows are credited to the first, as the reward credits every later move."""
+    traces = defaultdict(list)
+    for row in rows:
+        traces[row.trace].append(row)
+    for trace in traces.values():
+        trace.sort(key=lambda r: r.step)
+        reward = trace[-1].advantage + trace[-1].value
+        for row, advantage in zip(trace, pg.seat_advantages([r.value for r in trace], reward, lam)):
+            row.advantage = float(advantage)
 
 
 def _critic_pass(critic, critic_opt, rows: List[PGRow], cfg: GenericPGConfig, device, rng, collate) -> tuple:
@@ -1844,6 +1875,9 @@ def run(cfg: GenericPGConfig, resume: Optional[str] = None, explicit: Optional[s
                 baseline_seconds = time.time() - t0
                 if priorities is not None:  # each start's score from this update's rows (reward - V(s))
                     baseline_stats["starts_scored_update"] = priorities.observe_rows(buffer)
+                if cfg.advantage_lambda < 1.0:
+                    baseline_stats["adv_mc_std"] = float(np.std([r.advantage for r in buffer]))
+                    trace_advantages(buffer, cfg.advantage_lambda)
                 stats = _update(
                     learner, critic, anchor, learner_opt, critic_opt, buffer, cfg, kl_coef, device, rng, reference,
                     critic_rows=critic_buffer if cfg.critic_seats == "all" else None,
@@ -2050,4 +2084,5 @@ __all__ = [
     "reload_population",
     "run",
     "subtract_baselines",
+    "trace_advantages",
 ]

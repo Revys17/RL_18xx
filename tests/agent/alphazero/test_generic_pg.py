@@ -325,6 +325,38 @@ def test_league_games_record_pairwise_results(start_file, clients):
         assert all(0.0 <= share <= 1.0 for _, share in g["pairwise"])
 
 
+def test_advantages_traced_over_a_seats_kept_decisions(start_file, clients, model):
+    """``advantage_lambda``: the rows a seat keeps of one game, in order, whatever order the buffer holds them in: 1 is
+    reward - V(s), 0 the critic's change to the seat's next kept decision (the last: to the reward)."""
+    result = gpg.play_generic_pg_games(3, _settings(start_file))
+    rows = [r for g in result["games"] for r in g["rows"]]
+    seats = {f"{g['uid']}:{s}" for g in result["games"] for s in g["learner_seats"]}
+    assert {r.trace for r in rows} <= seats and any(r.step > 6 for r in rows)  # (6 kept of more decisions)
+    np.random.default_rng(0).shuffle(rows)
+    cfg = gpg.GenericPGConfig(policy_checkpoint="unused", reward="placement")
+    rewards = [r.advantage for r in rows]
+    gpg.subtract_baselines(model, rows, cfg, "cpu")
+    plain = [r.advantage for r in rows]
+    assert plain == pytest.approx([z - r.value for z, r in zip(rewards, rows)])
+
+    def traced(lam):
+        for r, a in zip(rows, plain):
+            r.advantage = a
+        gpg.trace_advantages(rows, lam)
+        return [r.advantage for r in rows]
+
+    assert traced(1.0) == pytest.approx(plain, abs=1e-6)
+    one_step = traced(0.0)
+    for trace in seats & {r.trace for r in rows}:
+        kept = sorted((r.step, r.value, z, a) for r, z, a in zip(rows, rewards, one_step) if r.trace == trace)
+        assert len({step for step, *_ in kept}) == len(kept)
+        values = [value for _, value, _, _ in kept] + [kept[0][2]]
+        assert [a for *_, a in kept] == pytest.approx(np.diff(values), abs=1e-6)
+    assert np.std(traced(0.5)) < np.std(plain)
+    with pytest.raises(SystemExit, match="advantage-lambda"):
+        gpg.check_config(gpg.GenericPGConfig(policy_checkpoint="unused", advantage_lambda=1.5))
+
+
 def test_update_trains_learner_and_critic(start_file, clients, model):
     rows = []
     for n in (2, 4, 5):  # rows of several player counts in one batch
@@ -478,12 +510,14 @@ def test_run_two_updates_snapshot_and_resume(tmp_path, checkpoint, start_file):
         rows_per_update=24, minibatch=16, microbatch=8, max_updates=2, snapshot_every=1, slot_refresh_every=1,
         league_snapshot_every=1, reward="placement", learner_temperature=0.5, opponent_temperature=0.5,
         server_cpu=True, server_threads=1, inference_batch_size=64, save_game_every=1, threads=2,
+        advantage_lambda=0.9,
     )
     run_dir = gpg.run(cfg)
     history = [json.loads(line) for line in (run_dir / "history.jsonl").read_text().splitlines()]
     assert [h["update"] for h in history] == [1, 2]
     for h in history:
         assert np.isfinite(h["pg_loss"]) and np.isfinite(h["critic_ce"]) and h["games"] > 0
+        assert np.isfinite(h["adv_mc_std"])  # advantage_lambda < 1
     assert (run_dir / "learner" / "2.pth").exists() and (run_dir / "critic" / "2.pth").exists()
     state = json.loads((run_dir / "state.json").read_text())
     assert state["snapshot_update"] == 2 and set(state["league"]["by_count"]) == {"3", "4"}
