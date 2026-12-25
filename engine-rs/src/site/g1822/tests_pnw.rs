@@ -394,7 +394,7 @@ fn pnw_log_has_rubys_beats() {
         lines.join("\n")
     };
     let a = text("1822PNW_p19_merge_coal_company_1");
-    for want in ["-- Merger Round 3.1 (of 1) --", "2 passes merge corporation", "8 and 2 merge into SWW", "SWW receives $40, trains ([\"2\"]) from 8",
+    for want in ["-- Merger Round 3.1 (of 1) --", "2 passes merge corporation", "8 and 2 merge into SWW", "SWW receives $40, trains (2) from 8",
                  "SWW receives $45, companies (P19-", "Mine token from 2", "SWW is parred at $100", "Player 1 gets 3 shares of SWW and $10",
                  "SWW replaces the 8 token in H11", "SWW replaces the 2 token in B19"] {
         assert!(a.contains(want), "p19_merge_coal_company_1: no {want:?}");

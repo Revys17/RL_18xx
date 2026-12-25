@@ -131,27 +131,27 @@ fn p21_exchange_token_is_logged() {
 
 /// (f) G1822::Step::MinorAcquisition's last choice, family-wide: the payment (the owner's name, or a bid-box minor's or
 /// a regional's price to the bank), "X acquired Y receiving ..." and the minor's close. An Array interpolated into
-/// the line is written as the server's MRI writes it (`trains (["2"])`, `a token on hex ["A7"]`).
+/// the line is written as the Opal page writes it (`trains (2)`, `a token on hex A7`).
 #[test]
 fn a_minor_acquisition_is_logged_as_ruby_does() {
     // 1822: two shares and money from MR
     assert_eq!(
         lines_at("g1822/1822_33845", &[591])[0],
-        owned(&["Player 4 receives 2 shares and £40 from MR", "MR acquired 24 receiving £55, trains ([\"2\"]), one token from exchange to available", "24 closes"])
+        owned(&["Player 4 receives 2 shares and £40 from MR", "MR acquired 24 receiving £55, trains (2), one token from exchange to available", "24 closes"])
     );
     // 1822CA: the minor's token replaced by the major's
     assert_eq!(
         lines_at("g1822/1822CA_3", &[391])[0],
-        owned(&["Player 2 receives 2 shares from PGE", "PGE acquired 30 receiving $30, trains ([\"2\"]), a token on hex [\"A7\"]", "30 closes"])
+        owned(&["Player 2 receives 2 shares from PGE", "PGE acquired 30 receiving $30, trains (2), a token on hex A7", "30 closes"])
     );
     // 1822CA, :9301's game 1372 @1655: one share, the owner paid
     assert_eq!(
         lines_at("g1822_cases/acquisition_1372", &[1655])[0],
-        owned(&["Player 1 receives 1 share and $240 from CNoR", "CNoR acquired 8 receiving $320, trains ([\"3\"]), a token on hex [\"AE15\"]", "8 closes"])
+        owned(&["Player 1 receives 1 share and $240 from CNoR", "CNoR acquired 8 receiving $320, trains (3), a token on hex AE15", "8 closes"])
     );
     // 1822PNW, :9301's game 1384: GNR acquires minor 19; CPR a bid-box minor; NP the regional railway C (from the bank)
     let got = lines_at("g1822_cases/acquisitions_1384", &[1310, 1472, 1505]);
-    assert_eq!(got[0], owned(&["Player 1 receives 2 shares and $80 from GNR", "GNR acquired 19 receiving $105, trains ([\"6\"]), one token from exchange to available", "19 closes"]));
+    assert_eq!(got[0], owned(&["Player 1 receives 2 shares and $80 from GNR", "GNR acquired 19 receiving $105, trains (6), one token from exchange to available", "19 closes"]));
     assert_eq!(got[1], owned(&["CPR pays $200 to the bank", "CPR acquired 3 receiving a token on hex D11", "3 closes"]));
     assert_eq!(got[2], owned(&["NP pays $200 to the bank", "NP acquired C receiving a token on hex O10", "C closes"]));
     // 1822PNW: a regional where the major already has a station, the owner paying the difference
@@ -162,6 +162,25 @@ fn a_minor_acquisition_is_logged_as_ruby_does() {
             "GNR acquired B receiving one token from exchange to available since GNR cant have 2 tokens in the same city",
             "B closes",
         ])
+    );
+}
+
+/// An Array interpolated into a line is written as the Opal page writes it (Opal's `Array#to_s`, `join(",")`), what
+/// 18xx.games' players read: a merge's "trains (2,L)" (G1822PNW#transfer_posessions) and an acquisition's
+/// "trains (LP,6)" -- not the server's MRI `trains (["2", "L"])` (§9.10).
+#[test]
+fn arrays_in_a_line_are_written_as_the_opal_page_writes_them() {
+    assert_eq!(
+        lines_at("g1822/1822PNW_165580", &[407])[0],
+        owned(&[
+            "18 and 16 merge into ORNC",
+            "ORNC receives $25, companies (P16-Pacific Portage Company (Special Tile Placement)), trains (2,L) from 18",
+            "ORNC receives $30, trains (2) from 16",
+        ])
+    );
+    assert_eq!(
+        &lines_at("g1822/1822_33845", &[1492])[0][..3],
+        &owned(&["Player 4 receives £400 from NER", "NER acquired 19 receiving trains (LP,6), one token from exchange to available", "19 closes"])[..]
     );
 }
 

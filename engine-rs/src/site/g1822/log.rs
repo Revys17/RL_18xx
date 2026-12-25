@@ -8,8 +8,9 @@
 //! as wrong state (the log is display only).
 //!
 //! Where the server's Ruby (MRI) and the Opal page write the same template differently, the site follows the Opal
-//! page (a dividend's "runs for X and pays half", "$10 per share"), except an Array interpolated into a line
-//! ("trains (["2"])", "a token on hex ["A7"]"), written as MRI writes it (P1's decision, §9.2): `ruby_array`.
+//! page, what 18xx.games' players have always read: a dividend's "runs for X and pays half", "$10 per share", and an
+//! Array interpolated into a line, "trains (2,L)" and "a token on hex A7" (MRI: `trains (["2", "L"])`,
+//! `a token on hex ["A7"]`): `ruby_array`. Nothing on the server compares log text with MRI's.
 
 use super::super::game::SiteGame;
 use crate::actions::{Action, DividendKind};
@@ -52,10 +53,10 @@ fn num(x: f64) -> String {
     }
 }
 
-/// An Array interpolated into a line, as the server's MRI writes it (`Array#to_s`): `["2", "L"]` (the Opal page
-/// writes `2,L`). One place, so the site can take the page's form instead.
+/// An Array interpolated into a line, as the Opal page writes it (Opal's `Array#to_s` is `join(",")`): `2,L`, `A7`
+/// (the server's MRI writes `Array#inspect`, `["2", "L"]`).
 fn ruby_array(items: &[String]) -> String {
-    format!("[{}]", items.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(", "))
+    items.join(",")
 }
 
 fn pname(game: &BaseGame, pid: u32) -> String {
@@ -1198,8 +1199,8 @@ fn dividend(bg: &BaseGame, a: &BaseGame, sym: &str, kind: &str, routes: &[RunRou
     out.extend(price_line(a, sym, from, to, steps));
 }
 
-/// G1822PNW#transfer_posessions' line, "SWW receives $40, companies (P10-Name), trains (["L", "2"]), Mine token from 8"
-/// (the trains as Ruby interpolates an Array), on the position before: None when nothing passes.
+/// G1822PNW#transfer_posessions' line, "SWW receives $40, companies (P10-Name), trains (L,2), Mine token from 8" (the
+/// trains as Opal interpolates an Array), on the position before: None when nothing passes.
 fn receives(b: &BaseGame, from: &str, to: &str) -> Option<String> {
     let &fi = b.corp_idx.get(from)?;
     let c = &b.corporations[fi];
@@ -1223,7 +1224,8 @@ fn receives(b: &BaseGame, from: &str, to: &str) -> Option<String> {
 
 /// G1822::Step::MinorAcquisition's last choice (the token's): the payment (pay_choice_str with the owner's name, or a
 /// bid-box minor's price to the bank), "X acquired Y receiving <cash, companies, trains, 1822PNW's Mine token, the
-/// token>" and Game#close_corporation's "Y closes". On the position before.
+/// token>" and Game#close_corporation's "Y closes" (Arrays as the Opal page writes them: "trains (2)", "a token on hex
+/// A7"). On the position before.
 fn acquisition(bg: &BaseGame, c: &str, token_choice: &str, out: &mut Vec<String>) {
     let r = bg.rnd();
     let Some(m) = r.selected_minor.clone() else { return };
