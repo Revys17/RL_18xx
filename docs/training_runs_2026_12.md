@@ -113,7 +113,7 @@ the network. The supervised steps were far cheaper than estimated: 1846 32 min +
 
 ## 1846: `gpg1846_20261217` (2026-12-17 .. 12-18, extended 12-20)
 
-- The user, 2026-12-16: "For the next titles, I'd like to do 1846, then 1871." 3-5 players, mix 3:12.8,4:65.5,5:21.7,
+- The user chose 1846 and then 1871 as the next titles (2026-12-16). 3-5 players, mix 3:12.8,4:65.5,5:21.7,
   base rules, the printed issue timing in self-play, the blind draft hidden from the mover.
 - SL (`bridge_1846_sl_20261217`): 10 epochs in 32 min, top-1 .687 / top-5 .925 on 60,612 validation positions (chance
   .276), win CE .847 against 1.409 for equal odds: its value heads are informative, unlike the November titles' SL runs.
@@ -188,9 +188,8 @@ The one-time bring-up unit used on 2026-12-16 is spent, and its saved units are 
 
 ## Strategy review (2026-12-25, in progress)
 
-The user, 2026-12-25: look at the training strategy for "more ways to improve performance and efficiency both during
-training and during play". Scripts and logs: `/home/revys/longrun/experiments/strategy_review_20261225/`. **No
-conclusion on training strength exists yet.**
+The user asked for it (2026-12-25): better results and less cost, in training and in play. Scripts and logs:
+`/home/revys/longrun/experiments/strategy_review_20261225/`. **No conclusion on training strength exists yet.**
 
 What had not been varied since pg3 (2026-10-06): lr 2e-5, one epoch per update, and the advantage = the game's final
 reward minus the critic's value of the decision.

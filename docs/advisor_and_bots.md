@@ -147,3 +147,7 @@ engine side is `engine-rs/src/site/` (`docs/SITE_ENGINE_RS*.md`), the site's sid
 `~/workspace/18xx-next/docs/rl18xx-next/` (`ENGINE_RS.md`, `DEPLOY.md`). Another session works on it. A rules change
 here reaches players only when the site re-pins engine-rs and the bot services get a deployment with the same engine: do
 the two together.
+
+The first local site (`~/workspace/18xx-local`, until mid-November) had an Engine panel on its game
+page, fed by :5002 (`--web-site-port 9292`). It went with that site: the current one shows no engine output during a
+game, only analyses of finished ones.
