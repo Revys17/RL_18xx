@@ -33,8 +33,8 @@ yet; `docs/training_runs_2026_12.md` "Strategy review".
 - **Engine work is Rust only** (2026-11-25): rules fixes and new rules go into engine-rs alone. No work on the Python
   engine (`rl18xx/game/engine/`: frozen, kept only while code and tests import it) or on the Ruby engine. A
   Python-vs-Rust parity test that a Rust-only rules change breaks is retired, not ported to Python.
-- **A Rust change that could alter training must be shown not to**: compare the legal moves on fixed-seed walks before
-  and after (policy indices + price ranges per position): `scripts/legal_move_walk.py`. The pins in
+- **A Rust rules change that could alter training must be shown not to**: compare the legal moves on fixed-seed walks
+  before and after (policy indices + price ranges per position): `scripts/legal_move_walk.py`. The pins in
   `engine-rs/src/neutrality.rs` move only on purpose, with the reason in the commit.
 - **Printed rules by default** (2026-11-29): where 18xx.games' Ruby differs from the rulebook, or can't go on, play the
   rules as written. Ambiguous text: the designer's intent is the default, the other reading an optional variant. The

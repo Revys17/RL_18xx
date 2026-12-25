@@ -20,7 +20,8 @@ them; the value nets beside it) and, for the league's members, in
   three, equal = 0.25 -- the closest to one bot at a table of humans.
 - **Search evals** (`scripts/eval_head_to_head.py`): **every result before
   2026-10-16 is invalid** -- the Rust tree searched every operating-round node
-  for seat 0 (fixed 3217c28; see CLAUDE.md, MCTS). The seat-0 edge it produced
+  for seat 0 (fixed 3217c28; `docs/training_1830_notes.md`, "MCTS
+  selection Q"). The seat-0 edge it produced
   (seat 0 won 0.27-0.50 of search games, 0.25 in policy-only games) was first
   noticed 2026-10-07 and not chased.
 - Styles (openings, first 3-train / D, payout rate, B&O in OR1, stock rounds per

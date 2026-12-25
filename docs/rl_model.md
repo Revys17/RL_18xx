@@ -787,7 +787,9 @@ CPU (`bench_generic_server.py`, shared machine at load ~30, 1830 positions at 3-
 So on the CPU the network is the limit, and one server process moves ~35k positions/s (50k with the collector
 thread) before its forward -- above what a GPU forward of the default model is expected to give (below).
 
-**GPU estimate (not measured: no GPU).** The legacy servers ran ~14-25k states/s per GPU (2 replicas, staged
+*Measured on 1830 (arm A4, 2026-11-21 .. 11-24, evals alongside): ~45k games/h, ~100 s an update.*
+
+**GPU estimate (made without a GPU).** The legacy servers ran ~14-25k states/s per GPU (2 replicas, staged
 replies; `docs/search_learning_design.md` "Reply path") and gen6 made ~125k games/h. The generic default model costs
 ~1.5x the 1830 v2 model per position (CPU forward, "Throughput" above; ~6.5 against 4 hex-layer equivalents), the
 generic worker ~0.4x the legacy worker's CPU per decision, and the server's transport ceiling is above the GPU's
