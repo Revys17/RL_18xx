@@ -1,5 +1,7 @@
 # 1867 Port Notes — Engine-Gap Analysis
 
+*Record, June 2026: the analysis before the port, which is done. Status and gates: `docs/g1867_remaining_work.md`.*
+
 Companion to the data draft at `engine-rs/src/title/g1867_draft.rs` (not compiled,
 not registered). Ruby reference: `docs/ruby_reference/g_1867/` (vendored from
 tobymao/18xx `lib/engine/game/g_1867/`). Line numbers below refer to those vendored

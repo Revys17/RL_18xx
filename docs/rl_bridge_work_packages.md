@@ -1,5 +1,8 @@
 # RL bridge: work packages (2026-11-13)
 
+*Record: packages A, B and C were finished on 2026-11-13/14. Their results: `docs/rl_descriptors.md` (A),
+`docs/rl_encoder.md` (B), `docs/rl_model.md` (C).*
+
 Briefs for the sessions that build the title-generic RL bridge, scoped by the user's decisions of
 2026-11-13 (top of `docs/rl_bridge_design.md`). Start each from branch `gen6-mixed-count` (it has the
 latest policy-gradient code: mixed player counts, per-count PFSP, `min_share_players`) in its own
@@ -15,7 +18,7 @@ Common constraints (all packages):
 - Never touch `/home/revys/longrun/` (running deployments and the bots), `.claude/worktrees/autoplay`, or
   another session's worktree. Ask before deleting anything. Commit on the package's own branch; never push.
 - `lib.rs` registration is shared between A and B: keep edits there small.
-- Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit messages end with the session's attribution line.
 
 ## A. Action layout, indexing and import (Rust + Python)
 

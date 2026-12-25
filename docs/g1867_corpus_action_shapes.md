@@ -1,5 +1,7 @@
 # 1867 corpus action shapes (18xx.games export, 2022 scrape)
 
+*Record, June 2026: reference for the 1867 importer, which exists (`generic_import_1867.py`).*
+
 Scanned 400 finished games from `human_games/1867/` (893 finished total,
 1027 files; 85×2p / 308×3p / 496×4p / 117×5p / 20×6p; only optional rule in
 the wild: `grid_market` ×161). This is the RAW action vocabulary the

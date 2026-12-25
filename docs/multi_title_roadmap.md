@@ -4,28 +4,25 @@ Plan for extending the engine beyond 1830 to the other 18xx titles we want to tr
 for: **1867: The Railways of Canada** and **1822 / 1822CA: The Railways of Great Britain
 (+ Canada)**.
 
-## STATUS (2026-10-15) — start here
+## STATUS (2026-12-25) — start here
 
-- **Phase 1 (1867 RULES ENGINE) is substantially DONE** (merged to `master`
-  2026-08-02; the 2026-10-15 rules-fidelity seams follow on a branch —
-  find seam commits by subject line). All four Ruby fixtures replay END TO
-  END with exact recorded final scores; the 300-game human-corpus audit stands at
-  206 exact-outcome / 60 Ruby-verified recorded drift / 3 result_mismatch /
-  4 rejected / 27 never-finished corpus files (was 114 / — / 64 / 95 / 27),
-  and a per-action Rust-vs-Ruby-HEAD diff of all 273 replayable sample games
-  finds no state divergence (`scripts/g1867_ruby_diff.py`).
-  **Resume point: `docs/g1867_remaining_work.md`** — status, the remaining
-  items (2-player variant, grid_market, trade-ins, two documented quirks),
-  known failure points, probe rig, and per-commit gates. The 1867 **RL bridge**
-  (action layout / encoder / MCTS / self-play; `alphazero_bridge_ready` is still
-  false) is the remaining Phase 1 deliverable before 1867 training.
-- **Phase 0 + 0.5** (ability system, step/round machinery, validating engine, the
-  seven pre-1867 seams) are DONE — see "Phase 0 outcomes & carry-forwards" below.
-  1830 verification rituals: `docs/verification_rituals.md` (pre-push hook runs
-  pytest + cargo incl. the frozen-1830-action-layout test).
-- **Validation strategy for new titles is fixture/corpus-based, NOT dual-engine** — the
-  Python engine stays 1830-only (see "Per-title validation strategy" below), with the
-  real Ruby engine (dockerized) as the per-action oracle for divergences.
+The plan below (June to October 2026) is carried out and overtaken: read it as a record of how the engine became
+multi-title. Where things are now:
+
+| Title | Rules engine | RL layout, encoder, data | Trained | Record |
+|---|---|---|---|---|
+| 1867 | done (merged 2026-08-02; generator, router, fuzz 2026-10-18) | 2026-11-13 | PG to u2080 | `docs/g1867_remaining_work.md` |
+| 1822, 1822PNW, 1822MX, 1822CA | done 2026-10-16 .. 10-18 | 2026-11-13/14 | all but 1822MX by PG | `docs/g1822_remaining_work.md` |
+| 1846 | done 2026-11-30 | 2026-12-17 | PG to u1418 | `docs/RUST_PORT_1817_1871_1846.md` |
+| 1871 | done 2026-12-01, re-synced to upstream 2026-12-17 | 2026-12-17 | PG to u1000 | same |
+| 1817 | done 2026-11-29 | none: a rules title, played by people on the site | no | same |
+
+- What differs from the plan: the network is **not** per title (one title-generic architecture over tokens and action
+  descriptors, one checkpoint per title: `docs/rl_model.md`); no title was trained by an AlphaZero loop, all by
+  supervised learning and then policy gradient (`docs/training_runs_2026_12.md`); 7 players are out (`MAX_SEATS` 6).
+- **Validation of a new title is fixture- and corpus-based, not dual-engine** (below, "Per-title validation strategy"):
+  the Python engine stays 1830-only and has been frozen since 2026-11-25; the Ruby engine is the per-action oracle.
+- Next candidates were never decided here; `docs/rl_bridge_design.md` ranks the families.
 
 Reference rules: the Ruby source at
 [tobymao/18xx](https://github.com/tobymao/18xx/tree/master/lib/engine/game) —
@@ -33,7 +30,7 @@ Reference rules: the Ruby source at
 [`g_1822`](https://github.com/tobymao/18xx/tree/master/lib/engine/game/g_1822),
 [`g_1822_ca`](https://github.com/tobymao/18xx/tree/master/lib/engine/game/g_1822_ca).
 
-## Branching strategy
+## Branching strategy (historical: all of it is on master)
 
 Do this work on a **dedicated long-lived branch** (e.g. `multi-title`), kept separate from
 the primary MCTS/1830 training work on `master`.
@@ -66,7 +63,7 @@ There are two layers with opposite reuse profiles, and the plan treats them diff
 So "unify vs fork" only really applies to the rules engine. The RL bridge is per-title
 regardless — implement it as per-title submodules in the same repo.
 
-## Current state (1830-only) — what blocks a second title
+## The state in June 2026 (1830-only) — what blocked a second title
 
 The 1830 *data* is already cleanly data-driven (`engine-rs/src/title/g1830.rs`,
 `rl18xx/.../game/title/g1830.py`): corporations, companies, trains, phases, market grid, hex
@@ -349,7 +346,7 @@ In Ruby this `extends G1822::Game`, so it reuses Phase 2's machinery.
 
 ## Related docs
 
-- `CLAUDE.md` — current architecture (dual Python/Rust engine, v1/v2 models).
+- `CLAUDE.md` — current architecture.
 - `docs/rust_engine_*_audit.*`, `docs/cleaning_engine_parity.*`, `docs/rust_engine_bugs.md` —
   the parity tooling to replicate per title.
 - Root `roadmap.md` — lists multi-title support as a stretch goal among other engine/model work.

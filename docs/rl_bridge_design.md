@@ -1,7 +1,8 @@
 # Title-generic RL bridge: design and gap analysis (1867 first)
 
-*Phase 1 deliverable, 2026-10-16. A design for review: nothing here is implemented
-yet. Branch base: `master` @ 05184fa. Line numbers below are for that commit.*
+*Design record, 2026-10-16 (branch base `master` @ 05184fa; line numbers are for that commit). Built from 2026-11-13 on,
+with the changes the user's decisions below made, and in use for 1867, the 1822 family, 1846 and 1871. What was built:
+`docs/rl_descriptors.md` (layouts), `docs/rl_encoder.md` (tokens), `docs/rl_model.md` (model and pipeline).*
 
 The rules engine can play 1867 (it replays the 18xx.games corpus as Ruby HEAD does,
 `docs/g1867_remaining_work.md`), but everything between the engine and the

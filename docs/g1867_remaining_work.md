@@ -12,6 +12,9 @@ predate it; seam commits are identifiable by subject,
 and `docs/rl_bridge_design.md`, and every seam commit carries a dense
 description, including how it was confirmed against Ruby.*
 
+*2026-12-25: the RL side is done too -- layout, encoder, importer, a policy-gradient run and bots on the site
+(`docs/rl_model.md`). What stays open here is the optional work below.*
+
 ## Where things stand
 
 **Rules engine: 1867 replays the human corpus as Ruby HEAD does.** All
@@ -452,7 +455,7 @@ put that setup at roughly 1.1-1.7k games/h (not re-run).
 
 ## Remaining work (ordered by expected yield)
 
-1. **The RL bridge — the actual goal** (off hold since 2026-11-13; status in
+1. **The RL bridge** — done 2026-11-13, trained 2026-11-24 .. 11-27 (record in
    `docs/rl_descriptors.md` §8 -- layout `1867-v1`, index API -- and
    `docs/rl_model.md` "1867: data, starts, caps and the CPU smoke": the human
    importer, a 965-game supervised dataset, start files, the generic

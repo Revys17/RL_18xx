@@ -8,6 +8,10 @@ carry dense descriptions, including how each was confirmed against Ruby
 engine also replays 2 and 7 (the 1822 rules for them cost nothing extra)
 but no effort goes into 2p/7p-only rules.*
 
+*2026-12-25: the family's RL side is done (layouts, encoder, importers; 1822, 1822CA and 1822PNW trained, with bots on
+the site; 1822MX supervised only): `docs/rl_model.md`, `docs/training_runs_2026_12.md`. Rules changes since the tables
+below: "Known issues / divergences", "CA known issues" and `git log --grep=1822`.*
+
 ## Where things stand
 
 | leg | status |
@@ -421,8 +425,9 @@ president. Cases, and what the switch does with each:
    `1822PNW-v1`, `1822MX-v1`, `1822CA-v1`, registry layouts over this
    generator, `docs/rl_descriptors.md` §9; `rl_layout_kind` = Generator,
    `rl_legal_indices` / `rl_decode_index` / `rl_apply_index` /
-   `rl_price_range`); the encoder is milestone B's (`rl_encoder_ready`
-   stays false). See `docs/rl_bridge_design.md`.
+   `rl_price_range`); the token encoder done the same
+   day (`docs/rl_encoder.md`; `rl_encoder_ready` stays false: that flag is the
+   1830 encoder's). See `docs/rl_bridge_design.md`.
 3. Variants: 1822PNW, 1822MX and 1822CA done (see their sections); the
    1822CA scenarios (ERS / WRS) and 1822Africa / 1822MRS / 1822NRS would go
    the same way — `scripts/g1822_title_data.{rb,py}` generates the data module

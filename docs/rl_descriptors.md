@@ -14,16 +14,14 @@ legal indices of a state from their descriptors, so the same weights score "buy 
 "lay tile T on hex H" in any title, and a layout can be any size (1822CA's tile lays alone are
 162k indices).
 
-Six layouts exist: **1830 v1**, the frozen flat layout of `action_index.rs::build_layout` (26,537
-indices) with a descriptor for every index; **1867 v1** (38,875 indices), a registry layout built
-from title data whose index function maps the moves of 1867's legal-move generator
-(`g1867/legal.rs`) to indices (§8); and the 1822 family's four registry layouts over its generator
-(`g1822/legal.rs` and the variants' `*_legal.rs`): **1822-v1**, **1822PNW-v1**, **1822MX-v1** and
-**1822CA-v1** (§9, with the schema extensions they needed). Since 2026-12-17 (draft, branch
-`claude/rl-1846`) a seventh: **1846-v1** (23,106 indices) over 1846's generator (`g1846/legal.rs`,
-`legal_or.rs`), 1846 having moved from the rules titles into the RL registry (§10); and an eighth:
-**1871-v1** (39,370 indices) over 1871's generator (`g1871/legal.rs`, `legal_or.rs`), "The Old Prince 1871"
-moved into the RL registry the same way (§11, branch `claude/rl-1871`). Every registered title is bridge-ready.
+Eight layouts exist: **1830 v1**, the frozen flat layout of `action_index.rs::build_layout` (26,537 indices) with a
+descriptor for every index; **1867 v1** (38,875 indices), a registry layout built from title data whose index function
+maps the moves of 1867's legal-move generator (`g1867/legal.rs`) to indices (§8); and the 1822 family's four registry
+layouts over its generator (`g1822/legal.rs` and the variants' `*_legal.rs`): **1822-v1**, **1822PNW-v1**, **1822MX-v1**
+and **1822CA-v1** (§9, with the schema extensions they needed). Since 2026-12-17 a seventh: **1846-v1** (23,106 indices)
+over 1846's generator (`g1846/legal.rs`, `legal_or.rs`), 1846 having moved from the rules titles into the RL registry
+(§10); and an eighth: **1871-v1** (39,370 indices) over 1871's generator (`g1871/legal.rs`, `legal_or.rs`), "The Old
+Prince 1871" moved into the RL registry the same way (§11). Every registered title is bridge-ready.
 
 ## 1. Where it lives, how to read it
 
