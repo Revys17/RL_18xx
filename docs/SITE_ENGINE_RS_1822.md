@@ -1,6 +1,6 @@
 # The site on engine-rs, step 4: 1822 and 1822CA (plan)
 
-Status: **plan, 2026-11-27; package A (engine) built 2026-11-28; 1822PNW's server side (phase P1) 2026-12-25, §9** (§8: branch `site/engine-rs-1822`, RL_18xx worktree
+Status: **plan, 2026-11-27; package A (engine) built 2026-11-28; 1822PNW's server side (phase P1) 2026-12-25, §9; the family's log against Ruby's, §9.10** (§8: branch `site/engine-rs-1822`, RL_18xx worktree
 `.claude/worktrees/site-engine-1822`, on step 3a's rebased head fa11715; the verification's fixes in §8.10, code head
 1069a7e). The plan below is unchanged; §8 is the record of what was built, the edits outside `src/site` function by
 function, the Ruby diff, the RESTRICTED-vs-menu comparison and the gaps. Original status: plan, 2026-11-27 (branch `site/engine-rs-1822-plan`, RL_18xx worktree `.claude/worktrees/site-1822-plan`, on
@@ -1223,7 +1223,8 @@ phase-revenue event words. **No rules difference.**
 3. **Track-turn speed**: the generator's PNW tails (p99 66 ms natively in the RL corpus); `site_engine move` replays the
    whole game per move: on the fixtures and the bot games (16,032 moves) **p50 85 ms, p95 245, p99 367, max 676**; the
    family's 20 s move limit applies.
-4. **Log lines**: Ruby's templates for the main beats; not yet compared with Opal's line by line (P2's goldens).
+4. **Log lines**: Ruby's templates for the main beats; compared with Ruby's line by line, and brought to 99.5-99.7% of
+   Opal's lines, in §9.10.
 5. **Programs in the Merger round**: Ruby's `available_programmed_actions` for 1822PNW is G1822's default (buy shares,
    share pass), and the site refuses `program_merger_pass` as for the family; Ruby's Merge step would raise on one
    (`merger_auto_pass_entity` is undefined there).
@@ -1255,3 +1256,113 @@ Checks (`taskset -c 24-31,56-63 nice -n 19`, no GPU):
   and after**, every title equal (1830 `86c87834…`, 1867 `7a440758…`, 1822 `a5dd5d5e…`, 1822PNW `51c2fe77…`, 1822MX
   `98241ce1…`, 1822CA `7b59e0e4…`, 1817 `b8910d99…`, 1846 `6d89f118…`, 1846rl `63e9e5fa…`, 1871 `ce661f3e…`, 1871rl
   `98b1abf4…`).
+
+### 9.10 The family's log against Ruby's (2026-12-25, branch `site/g1822-log-fixes` from `site/pnw-int` 4735c74)
+
+**Why**: 1822PNW went live with the log gaps living-board's `docs/RUST_ENGINE.md` §21.3 lists against Opal (41 extra
+Merger-round skips after a merge, 27 missing portage fees, P16 / P18 / P19's lays in the owner's name, P20's extra
+"acquires" line, P21's missing exchange-token line), and the family's MinorAcquisition wrote nothing where Ruby writes
+"X acquired Y receiving ..." (:9301's games 1384 -- GNR acquires 19, CPR 3, NP the regional C -- and 1372 @1655). The
+same comparison showed the family's log at 65-72% of Opal's lines: the operating round's own beats (who operates, the
+skipped steps, the companies' revenue) were never written, and some lines were wrong (a dividend's withheld amount
+and its payout list, train prices with a president's contribution, a train's source). And StaticInfo named 1822PNW's
+map `flat` (the family's) where Ruby's G1822PNW LAYOUT is pointy (the page took the pack's layout instead).
+
+**What changed** (`src/site` only; the log is display only: no engine state, move, key, menu or view field changes
+but StaticInfo's `layout`):
+- `g1822/log.rs`, the six gaps: (a) Round#skip_steps passes over a closed entity silently, so a minor that has just
+  merged is no longer "skipped" (`merger_skips`); (b) G1822PNW::Step::Dividend's "ORNC receives $20 usage fee for
+  portage tiles", before the payout (`dividend`, the engine's `g1822_pnw_portage_penalty` over the run's hexes);
+  (c) P16, P18, P19 lay as themselves ("P16-Pacific Portage Company (Special Tile Placement) lays tile #PNW2 ...":
+  their SpecialTrack's `lay_tile(action)` spends as the company); (d) P20 only closes; (e) P21's "X moves one token
+  from exchange to available"; (f) family-wide, MinorAcquisition's last choice (`acquisition`): pay_choice_str with
+  the owner's name ("Player 4 receives 2 shares and £40 from MR", "... and pay $20 to GNR", "... from PGE") or a
+  bid-box minor's / a regional's "CPR pays $200 to the bank", then "X acquired Y receiving <cash>, companies (...),
+  trains (...), Mine token, <the token>" and close_corporation's "Y closes".
+- `g1822/log.rs`, the rest of Ruby's beats: the dividend as G1822 writes it (`dividend`: "runs for X and pays half",
+  "withholds" the payout's corporation part, "does not run", "earns subsidy of", payout_shares with the treasury's own
+  shares, the highest first, the tax haven's, the bank breaking, the price's directions -- "up and right" -- and
+  "(2 steps)"); the extra train's choice ("LNWR chooses to withhold with the 2P train"); the pullman's and grain
+  train's attachments; the stock round's end (each floated minor's president, "N minors with no bids. N L trains have
+  been removed", "No bids on minor M17, it will close and a 3 train is removed" and "17 closes" after the phase lines
+  its export makes, the loans' interest); the new player order at every Choices -> operating round with each player's
+  cash (and "doubled"); an operating round's companies' revenue (payout_companies, the phase-revenue companies'
+  own); "P operates X", its home station or "must choose city for home token", LNWR's destination token; Round#skip_steps'
+  lines after a move and at an operator's start ("skips place a token", "automatically skips buy trains because it
+  has no room for more trains", only a major's "skips acquire a minor" / "issue or redeem shares", none for the
+  destination token and the first turn's housekeeping), with the automatic dividend at its step; the Track step's
+  pass description (a major's second lay after an upgrade is Ruby's "upgrade track"); a redemption ("redeems a 10%
+  share  from the market"); sales counted in shares; the station's "  for $100" (Tokener's two spaces); the
+  destination token; train purchases (the variant's name, the action's price, the president's contribution and its
+  loan, the train's source -- an old record's depot train named by another corporation's card id); the rust with every
+  card's owner in Ruby's train-list order, the depot's and the stock rounds' removed cards as "The Depot"; a phase line
+  for every phase passed; the trains' events; the companies' choices (exchange tokens, a bid-box card moved, double
+  cash, the tax haven's share); a private's train or phase revenue on acquisition ("CR gains a P+ train", "GWR gains
+  $125"); an extra train discarded "..., P+ is removed from the game"; a full-capitalisation float; Master Mode
+  lines; the 1822+ removals, 1822PNW's L/2 removal and 1822CA's `small_mail_one_per_train` text at the start. Silent
+  as Ruby: a concession's close (par, close_concessions), a regional railway's company. The order within a move is
+  Ruby's (the action's lines, presidencies, floats, the turn's pass, phases / rust / events, the stock round's
+  removal, prices, closes, skips with the dividend, the next round, the operators).
+- Where the server's MRI and the Opal page write a template differently the site keeps the Opal page's words for
+  G1822's "runs for X and pays half" (MRI compares `:half` with `'half'` and never writes it) and Floats ("$10" per
+  share, MRI "$10.0"), and MRI's for an Array interpolated into a line, as P1 decided for the merge (§9.2):
+  "trains (["2"])", "a token on hex ["A7"]" (Opal: "trains (2)", "a token on hex A7"); `log.rs` `ruby_array` is the
+  one place to take the page's form instead.
+- `g1822/view.rs`: StaticInfo's `layout` is "pointy" for 1822PNW, "flat" for 1822 and 1822CA. `game.rs`: the
+  game-over line in the title's currency (1822's £).
+- Tests (`g1822/tests_log.rs`): `a_merged_minor_is_not_logged_as_skipped` (165580 @410),
+  `a_portage_fee_is_logged_before_the_payout` (@475), `portage_boom_town_and_coal_lays_name_the_company` (@280, @617,
+  @815), `p20_only_closes` (179700 @194), `p21_exchange_token_is_logged` (@1136),
+  `a_minor_acquisition_is_logged_as_ruby_does` (1822_33845 @591, 1822CA_3 @391, :9301's 1372 @1655 and 1384 @1310 /
+  @1472 / @1505, mill_ski_coal @539), `the_operating_beats_are_rubys` (1822_33845 @119, @124, @296, @547, @1589),
+  `static_info_names_each_titles_layout`; `log_dump` (ignored) writes every step's lines for the comparisons below.
+  New fixtures `site/fixtures/g1822_cases/`: :9301's 1384 to @1505 and 1372 to @1655, anonymized.
+
+**The log against Opal's** (P2's comparison, living-board `$RUSTPNW/C/reports/tools/logdiff.cjs`: each replay step's
+lines, Rust's package against the site's Opal bundles on :9301, the RL site fixtures of 1822 and 1822CA and the 17 PNW
+fixtures; before = `b20607e4124a`, after = this branch's package):
+
+| | lines before | lines after | steps equal before | after |
+|---|---|---|---|---|
+| 1822 (4 games) | 4,543 / 6,985 (65.0%) | **6,958 / 6,985 (99.6%)** | 2,160 / 3,283 | 3,256 / 3,283 |
+| 1822CA (7 games) | 9,461 / 14,127 (67.0%) | **14,082 / 14,127 (99.7%)** | 4,302 / 6,437 | 6,380 / 6,437 |
+| 1822PNW (17 games) | 15,846 / 21,950 (72.2%) | **21,830 / 21,950 (99.5%)** | 7,049 / 9,995 | 9,910 / 9,995 |
+| :9301's 1375-1377, 1382-1384 (1822PNW) | 13,647 / 18,642 (73.2%) | 18,602 / 18,642 (99.8%) | | |
+| :9301's 1372-1374 (1822CA; Opal stops at each one's Route pass, Ruby's live step) | 2,571 / 2,889 | 2,889 / 2,889 | | |
+
+Every step's lines in Opal's order where both write them (0 steps in another order). What differs: the Array form
+above (1822 25 lines, 1822CA 42, 1822PNW 116, the dev games 37); the site's consent notes ("• confirmed receiving
+consent from ...", the `log` actions the site writes; 13 + 10); 3 merges (and 3 in the dev games) listing a minor's
+companies in another order (Ruby's `corporation.companies` is the order they were acquired in, which the engine
+doesn't keep); 2 discounts ("MR
+receives a discount of £10 from P10-G&SWR (River Discount)"); 1822CA's 2 "has no valid actions and passes" where the
+stock round ends on them and an "Extra token for CPR is returned to their available tokens"; one record with two
+actions numbered 414 (p19_on_hex_with_cost).
+
+**The log against the server's Ruby** (MRI, the site's `lib/engine` in a throwaway `18xx_rack:dev` container,
+`Engine::Game.load` of each game, its log by action id; the three MRI/Opal differences above set aside): the
+fixtures 1822 6,412 / 6,414, 1822CA 13,686 / 13,702, 1822PNW 21,132 / 21,148; :9301's 1372-1374 11,422 / 11,422 and
+1375-1377, 1382-1384 18,108 / 18,111 (before: 64-73%). The rest are the same consent notes and the companies' order.
+
+**Checked** (`taskset -c 24-31,56-63 nice -n 19`, no GPU):
+- `cargo test --release --no-default-features --features site`: **534 passed, 0 failed, 23 ignored** (§9.9's 526 / 22
+  + the 8 tests above + `log_dump`); every neutrality pin, `pnw_walks_are_pinned`, `ca_walks_are_pinned` among them.
+- Legal-move walks (`scripts/legal_move_walk.py`, this branch's Python extension -- `cargo build --release`, the
+  wheel's features -- run with the `site-pnw-int` worktree's venv, against §9.9's `walk_after.json`, `--compare` exit
+  0): **`all` `328965aa62b1d5f9ec354318a95f6b36d8427c48de5f20df1f311068864136af` before and after**, every title equal.
+  The pins by name in the site build (`-- neutrality pinned`): 27 passed (every neutrality walk and determinism test of
+  1830, 1867, 1822, 1817, 1846, 1871, the RL layout / vocabulary pins, `ca_walks_are_pinned`, `pnw_walks_are_pinned`).
+- The wasm package replays the fixtures ~5% slower (the extra lines' bookkeeping: P2's logdiff, Rust's time over the
+  28 games 34.2 s before, 36.2 s after, on a loaded machine).
+- `authority_replay.rb --files` (rl18xx-next's Ruby, read only), old = `b20607e4124a` (:9301's binary, sha256
+  `cdaed8a6…`), new = this branch's `site_engine`, over every title's site fixtures (`spec/fixtures` of the eight
+  titles), every game of `engine-rs/site/fixtures` (the two new cases too) and :9301's games 1372-1384 (1822CA,
+  1822PNW, The Old Prince 1871; the API's export): 134 games (1830 9, 1867 6, 1822 8, 1822CA 19, 1822PNW 41, 1817 12, 1846 26, The Old Prince
+  1871 13), 103,366 moves, 100,691 accepted on both: **every game's record identical, old against new** (the rest the
+  records' own refusals and stops, as at every re-pin). :9301's 1372-1384: 18,729 / 18,729 moves accepted on both
+  (1375's 8 and 1377's 11 key rows the bots' posted subsidy, as P1; 1372-1374's one row each Ruby's live Route step,
+  `ruby_live_graph_route`).
+
+Pinned by rl18xx-next `7db1347` (its `docs/rl18xx-next/ENGINE_RS.md` "Re-pinned to RL_18xx site/g1822-log-fixes
+d1a8e21"): on :9301 since 2026-12-25 16:11:47 UTC; production's image `18xx-next-prod:7db13472aea2` built, not
+deployed.
