@@ -4,10 +4,10 @@
 //! | Field | Ruby |
 //! |---|---|
 //! | `bidboxes` `{minors, concessions, privates}` | `engine.bidbox_minors` / `bidbox_concessions` / `bidbox_privates` ids |
-//! | `stacks` | `engine.companies.map(&:id)` (the stacks' order: P17 moves cards) |
+//! | `stacks` | `engine.companies.map(&:id)` (the stacks' order: P17 moves cards; 1822PNW's closed regional companies kept, `ruby_company_order`) |
 //! | `auction` | `{lot: null, bids: [[company, player, price], ...]}` from the stock round's `@bids`, sorted by (company, price, player) |
 //! | `debt` | `{player id => player.debt}`, the non-zero ones |
-//! | `tax_haven` | `engine.tax_haven` (P16's dummy player; 1822CA P11): `{cash, shares: {corp => percent}}` |
+//! | `tax_haven` | `engine.tax_haven` (P16's dummy player; 1822CA P11): `{cash, shares: {corp => percent}}`; none in 1822PNW (no such company, no dummy player) |
 //! | `credits` | the phase-revenue companies' dummy players' cash (P15 / P20; 1822CA P8 / P9), while in play |
 //! | `exchange_tokens` | `{major => engine.exchange_tokens(major)}`, the non-zero ones |
 //! | `reservations` | `{"<hex>-<city index>" => [reserved ids]}` for every city with a reservation (Ruby `city.reservations` compacted) |
@@ -63,6 +63,18 @@ fn token_places(g: &SiteGame, sym: &str) -> Vec<String> {
                 out.push(format!("{hex}-{k}"));
             }
             None => out.push(format!("{hex}-?")),
+        }
+    }
+    out
+}
+
+/// A corporation's stations as the key lists them (`token_places`), and in 1822PNW the coal token a merge in progress
+/// handed on, still in the minor's own list (Ruby's `transfer_posessions` leaves it there: `Records::coal_from`).
+fn token_list(g: &SiteGame, sym: &str) -> Vec<String> {
+    let mut out = token_places(g, sym);
+    if g.g1822.coal_from.as_deref() == Some(sym) {
+        if let Some((_, place)) = super::coal_token(&g.game) {
+            out.push(place);
         }
     }
     out
@@ -149,7 +161,7 @@ pub fn key(g: &mut SiteGame, last: Option<&Value>) -> Value {
                 "market": market,
                 "president": president,
                 "trains": c.trains.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-                "tokens": token_places(g, &c.sym),
+                "tokens": token_list(g, &c.sym),
                 "companies": companies,
                 "last_run": last_run,
             }),
@@ -157,7 +169,7 @@ pub fn key(g: &mut SiteGame, last: Option<&Value>) -> Value {
     }
     let st = game.g();
     let mut companies = Map::new();
-    for sym in &st.company_order {
+    for sym in &super::ruby_company_order(g) {
         let Some(&mi) = game.company_idx.get(sym.as_str()) else { continue };
         let m = &game.companies[mi];
         let code = if m.closed && !st.deleted_open.contains(sym) {
@@ -251,7 +263,7 @@ fn family_fields(g: &SiteGame, m: &mut Map<String, Value>) {
         "bidboxes".into(),
         json!({"minors": game.bidbox_minors(), "concessions": game.bidbox_concessions(), "privates": game.bidbox_privates()}),
     );
-    m.insert("stacks".into(), json!(st.company_order));
+    m.insert("stacks".into(), json!(super::ruby_company_order(g)));
     if !game.finished && game.rnd().kind == RoundKind::Stock {
         let mut bids: Vec<(String, u32, i32)> = Vec::new();
         for (co, list) in &st.round.bids {
@@ -266,15 +278,18 @@ fn family_fields(g: &SiteGame, m: &mut Map<String, Value>) {
     }
     let debt: Map<String, Value> = st.player_debt.iter().filter(|(_, d)| **d != 0).map(|(p, d)| (g.site_id(*p).to_string(), json!(d))).collect();
     m.insert("debt".into(), Value::Object(debt));
-    let th = EntityId(crate::g1822::TAX_HAVEN_OWNER.to_string());
-    let mut th_shares = Map::new();
-    for c in super::members(game).into_iter().map(|i| &game.corporations[i]) {
-        let pct = c.percent_owned_by(&th);
-        if pct > 0 {
-            th_shares.insert(c.sym.clone(), json!(pct));
+    // (a title with a tax haven company: 1822's P16, 1822CA's P11; 1822PNW has none, nor Ruby's dummy player)
+    if !game.fam().company_osth.is_empty() {
+        let th = EntityId(crate::g1822::TAX_HAVEN_OWNER.to_string());
+        let mut th_shares = Map::new();
+        for c in super::members(game).into_iter().map(|i| &game.corporations[i]) {
+            let pct = c.percent_owned_by(&th);
+            if pct > 0 {
+                th_shares.insert(c.sym.clone(), json!(pct));
+            }
         }
+        m.insert("tax_haven".into(), json!({"cash": st.tax_haven_cash, "shares": th_shares}));
     }
-    m.insert("tax_haven".into(), json!({"cash": st.tax_haven_cash, "shares": th_shares}));
     let credits: Map<String, Value> = st.phase_revenue.iter().filter_map(|(c, v)| v.map(|x| (c.clone(), json!(x)))).collect();
     m.insert("credits".into(), Value::Object(credits));
     let ex: Map<String, Value> = st.exchange_tokens.iter().filter(|(_, n)| **n > 0).map(|(c, n)| (c.clone(), json!(n))).collect();

@@ -479,8 +479,8 @@ pub fn snapshot(g: &SiteGame, action_id: i64) -> Value {
         corps.push(Value::Object(cm));
     }
     let st = game.g();
-    let companies: Vec<Value> = st
-        .company_order
+    let order = super::ruby_company_order(g);
+    let companies: Vec<Value> = order
         .iter()
         .filter_map(|sym| game.company_idx.get(sym.as_str()).map(|&i| &game.companies[i]))
         .map(|m| {

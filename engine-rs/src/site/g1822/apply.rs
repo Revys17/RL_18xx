@@ -93,6 +93,14 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
         Action::LayTile { entity_id, .. } => Some(g.operator_of(entity_id)),
         _ => None,
     };
+    // (1822PNW: the coal token's holder before, for a merge's hand-over: `Records::coal_from`)
+    let coal_before = if super::is_pnw(&g.game) { super::coal_token(&g.game).map(|x| x.0) } else { None };
+    let order_before = if super::is_pnw(&g.game) { g.game.g().company_order.clone() } else { Vec::new() };
+    let regionals_held: Vec<String> = crate::g1822::pnw::REGIONAL_COMPANIES
+        .iter()
+        .filter(|c| super::is_pnw(&g.game) && g.game.co_owner(c).player_id().is_some())
+        .map(|c| c.to_string())
+        .collect();
     g.game.gm().pending_combo = combo;
     g.game.gm().pending_share_price = sp;
     let r = g.game.process_action_internal(&action);
@@ -103,6 +111,18 @@ pub fn apply_engine(g: &mut SiteGame, a: &Value) -> Result<(), GameError> {
     r?;
     g.engine_count += 1;
     g.g1822.stations.update(&stations_before, &g.game);
+    if super::is_pnw(&g.game) {
+        super::sync_company_order(g, &order_before, &regionals_held, b.step == "MinorAcquisition");
+        let r = g.game.rnd();
+        if r.kind != RoundKind::Merger || r.merge_state == crate::g1822::MergeState::None {
+            g.g1822.coal_from = None;
+        } else if matches!(action, Action::Merge { .. }) {
+            let after = super::coal_token(&g.game).map(|x| x.0);
+            if coal_before.is_some() && after != coal_before && coal_before.as_deref().is_some_and(|c| g.game.is_minor(c)) {
+                g.g1822.coal_from = coal_before;
+            }
+        }
+    }
     records(g, &b, a, &action);
     // the turn in progress (Ruby's round.current_actions), move by move, auto actions included
     let advanced = turn_key(g) != b.key;

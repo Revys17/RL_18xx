@@ -68,9 +68,19 @@ fn hex_desc(game: &BaseGame, hex: &str) -> String {
     }
 }
 
-/// A corporation's name (Ruby `corporation.name`: a minor's its number, a major's its sym).
-fn cname(game: &BaseGame, sym: &str) -> String {
-    game.corp_idx.get(sym).map(|&ci| game.corporations[ci].name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| sym.to_string())
+/// A corporation as Ruby's log names it (`corporation.name`, which is its sym: Engine::Corporation sets `@name = sym`
+/// and keeps the long name as `full_name`).
+fn cname(_game: &BaseGame, sym: &str) -> String {
+    sym.to_string()
+}
+
+/// A hex as Ruby's `"#{hex.location_name} (#{hex.name})"` names it ("Seattle (H11)"; the bare hex without a location).
+fn hex_loc(game: &BaseGame, hex: &str) -> String {
+    let table = if super::is_pnw(game) { crate::title::g1822pnw_data::LOCATION_NAMES } else { LOCATIONS_1822 };
+    match table.iter().find(|(h, _)| *h == hex) {
+        Some((_, loc)) => format!("{loc} ({hex})"),
+        None => hex.to_string(),
+    }
 }
 
 /// An action's entity's name (a player's, a corporation's sym, a company's name).
@@ -330,6 +340,15 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
                 Some(c) => out.push(format!("{who} exchanges {} for a 20% share of {corporation_sym} from the Treasury", coname(a, &c))),
                 None => out.push(format!("{who} buys a 20% share of {corporation_sym} from the Treasury for {}", money(a, paid))),
             }
+            // 1822PNW after_par: a major parred straight from the market closes its associated minor's company
+            if super::is_pnw(bg) {
+                if let Some(minor) = bg.g1822_pnw_assoc_minor(corporation_sym) {
+                    let co = format!("M{minor}");
+                    if !bg.co_closed(&co) && a.co_closed(&co) {
+                        out.push(format!("Associated minor {minor} closes"));
+                    }
+                }
+            }
             if stock {
                 let mut turn = b.turn.clone();
                 turn.push(raw.clone());
@@ -373,6 +392,8 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             let (assoc, unassoc) = if bg.g1822_pnw_is_associated(&ent) { (ent.clone(), corporation_sym.clone()) } else { (corporation_sym.clone(), ent.clone()) };
             let major = bg.g1822_pnw_assoc_major(&assoc).unwrap_or_default();
             out.push(format!("{} and {} merge into {}", cname(bg, &assoc), cname(bg, &unassoc), cname(bg, &major)));
+            out.extend(receives(bg, &assoc, &major));
+            out.extend(receives(bg, &unassoc, &major));
         }
         Action::Choose { choice, .. } if super::is_pnw(bg) => pnw_choose(bg, a, &who, choice, &mut out),
         Action::Assign { target, .. } => {
@@ -380,7 +401,7 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             out.push(format!("{} is assigned to {target}", coname(a, &ent)));
         }
         Action::Pass { .. } if bg.rnd().kind == RoundKind::Merger => {
-            out.push(format!("{who} passes merge corporation"));
+            out.push(format!("{} passes merge corporation", cname(bg, &ent)));
         }
         Action::HexToken { hex_id, .. } => {
             out.push(format!("{who} places its destination token on {hex_id}"));
@@ -467,7 +488,11 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
             }
         }
     }
-    let settled = bids_settled(bg, a, &mut out);
+    let mut settled = bids_settled(bg, a, &mut out);
+    // (1822PNW: a merge or a conversion makes its major floated without Ruby's float line, `floated = true`)
+    if super::is_pnw(a) && (bg.rnd().kind == RoundKind::Merger || (stock && matches!(action, Action::Choose { .. }))) {
+        settled.extend(a.corporations.iter().filter(|c| c.corp_type == crate::title::CorpType::Major).map(|c| c.sym.clone()));
+    }
     floats_and_presidents(bg, a, &settled, &mut out);
     price_moves(bg, a, &mut out);
     phases(bg, a, &mut out);
@@ -484,6 +509,29 @@ pub fn explain(g: &SiteGame, b: &Before, raw: &Value, action: &Action) -> Vec<St
         transitions(bg, a, &mut out);
     }
     out
+}
+
+/// G1822PNW#transfer_posessions' line, "SWW receives $40, companies (P10-Name), trains (["L", "2"]), Mine token from 8"
+/// (the trains as Ruby interpolates an Array), on the position before: None when nothing passes.
+fn receives(b: &BaseGame, from: &str, to: &str) -> Option<String> {
+    let &fi = b.corp_idx.get(from)?;
+    let c = &b.corporations[fi];
+    let mut parts = Vec::new();
+    if c.cash > 0 {
+        parts.push(money(b, c.cash));
+    }
+    let companies: Vec<String> = b.companies_of(&EntityId::corporation(from)).iter().map(|x| coname(b, x)).collect();
+    if !companies.is_empty() {
+        parts.push(format!("companies ({})", companies.join(", ")));
+    }
+    if !c.trains.is_empty() {
+        let names: Vec<String> = c.trains.iter().map(|t| format!("{:?}", t.name)).collect();
+        parts.push(format!("trains ([{}])", names.join(", ")));
+    }
+    if c.tokens.iter().any(|t| t.token_type == "coal") {
+        parts.push("Mine token".into());
+    }
+    (!parts.is_empty()).then(|| format!("{} receives {} from {}", cname(b, to), parts.join(", "), cname(b, from)))
 }
 
 /// 1822PNW's `choose` lines: a merge's par / shares / token (G1822PNW::Step::Merge), a conversion's exchange
@@ -537,6 +585,7 @@ fn pnw_choose(b: &BaseGame, a: &BaseGame, who: &str, choice: &str, out: &mut Vec
     if r.kind == RoundKind::Stock {
         let Some(major) = r.converting_major.clone() else { return };
         let Some(minor) = b.g1822_pnw_assoc_minor(&major) else { return };
+        out.extend(receives(b, &minor, &major));
         let n: i32 = choice.parse().unwrap_or(0);
         let value = b.corp_idx.get(minor.as_str()).and_then(|&i| b.corporations[i].share_price.as_ref().map(|s| s.price)).unwrap_or(0) * 2;
         let shares_value = n * r.convert_par;
@@ -557,10 +606,11 @@ fn pnw_choose(b: &BaseGame, a: &BaseGame, who: &str, choice: &str, out: &mut Vec
         out.push(format!("{} replaces {choice} as the associated minor for {major}", cname(b, &new)));
         out.push(format!("{choice} is removed from the game"));
         let home = a.g1822_pnw_home(&major).unwrap_or_default();
-        out.push(format!("{}'s home is now {}", cname(a, &major), hex_desc(a, &home)));
+        // (Ruby names the major by its full name here: `major.name`... of the Corporation, its sym)
+        out.push(format!("{}'s home is now {}", cname(a, &major), hex_loc(a, &home)));
         if a.g1822_destination(&major) != b.g1822_destination(&major) {
             let dest = a.g1822_destination(&major).unwrap_or_default();
-            out.push(format!("{}'s destination is now {}", cname(a, &major), hex_desc(a, &dest)));
+            out.push(format!("{}'s destination is now {}", cname(a, &major), hex_loc(a, &dest)));
         }
     }
 }

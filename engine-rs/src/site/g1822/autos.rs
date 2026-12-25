@@ -4,7 +4,7 @@
 //! | Ruby | Here |
 //! |---|---|
 //! | `G1822::Step::DestinationToken#auto_actions` (the token when connected, else pass; 1822CA: none when ICR reaches several Québec cities) | the blocking step's own generated moves: exactly one is that move |
-//! | `G1822::Step::MinorAcquisition#auto_actions` (pass when nothing is mergeable, outside the pay / token choices) | the step's moves are only its pass |
+//! | `G1822::Step::MinorAcquisition#auto_actions` (pass when nothing is mergeable, outside the pay / token choices) | the step's moves are only its pass; 1822PNW: Ruby's `mergeable` itself (`pnw_mergeable_empty`: its regionals need no pay choice) |
 //! | `G1822::Step::Choose#auto_actions` (P9's pass when doubling can't change the player order) | Ruby's cash rule |
 //! | `BuySellParShares`' Programmer (`program_share_pass`, `program_buy_shares`) | `stock_programs` |
 //!
@@ -66,6 +66,12 @@ pub fn auto_actions(g: &mut SiteGame, now: i64) -> Vec<Value> {
                 return Vec::new();
             }
             let c = c.clone();
+            if super::is_pnw(&g.game) {
+                // 1822PNW's `mergeable` (Ruby's auto pass when it's empty) counts the regionals with two payouts whatever
+                // the corporation can pay for them (G1822PNW::Step::MinorAcquisition#potentially_mergeable adds them
+                // after G1822's pay filter): Ruby stands at the step where the generator's moves are only the pass
+                return if pnw_mergeable_empty(g, &c) { vec![pass(json!(c), "corporation", now)] } else { Vec::new() };
+            }
             let moves = own_moves(g, &c);
             if !moves.is_empty() && moves.iter().all(|w| w.get("type").and_then(Value::as_str) == Some("pass")) {
                 vec![pass(json!(c), "corporation", now)]
@@ -103,6 +109,17 @@ pub fn auto_actions(g: &mut SiteGame, now: i64) -> Vec<Value> {
         }
         _ => Vec::new(),
     }
+}
+
+/// 1822PNW's MinorAcquisition#auto_actions test, `mergeable(entity).empty?`: Ruby's `potentially_mergeable` (G1822's
+/// minors with a pay choice, without the associated ones, and the regionals paid out twice) none of which connects
+/// (G1822PNW::Connections#entity_connects?). Asked on a copy: the connection test computes graphs the engine latches
+/// as Ruby's Graph does (`G1822State::route_purchase`, `ruby_graphs`), and the site's prediction must leave the game
+/// as it was.
+fn pnw_mergeable_empty(g: &SiteGame, c: &str) -> bool {
+    let probe = g.game.clone_for_search_without_log();
+    let candidates = probe.g1822_potentially_mergeable(c);
+    !candidates.iter().any(|m| probe.g1822_pnw_entity_connects(c, m))
 }
 
 /// The current player's program's auto actions in the stock round (BuySellParShares' Programmer): Ruby's

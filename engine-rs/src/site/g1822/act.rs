@@ -8,6 +8,7 @@
 
 use super::super::game::{refused, SiteGame};
 use crate::g1822::legal::Move;
+use crate::g1822::Ent;
 use crate::title::CrossPlayerPolicy;
 use serde_json::{json, Map, Value};
 
@@ -150,6 +151,16 @@ fn canonical(g: &SiteGame, posted: &Value, w: &Value, m: &Move) -> Value {
             _ => {}
         }
     }
+    // 1822PNW: a discard of another instance of the offered train, or a purchase of another instance from the same
+    // company (the same name and holder: not the depot's, whose order matters), as posted: Ruby takes that instance,
+    // and its key names it
+    if matches!(atype(posted), "discard_train" | "buy_train") && super::is_pnw(&g.game) {
+        let (pt, wt) = (sval(posted.get("train")), sval(w.get("train")));
+        let (pi, wi) = (train_info(g, &pt), train_info(g, &wt));
+        if pt != wt && pi == wi && !pi.0.is_empty() && pi.1 != "depot" {
+            out["train"] = json!(pt);
+        }
+    }
     // a builder cube's rotation as posted (Ruby takes any: the cube goes on the hex's tile)
     if atype(posted) == "lay_tile" && is_cube(&sval(posted.get("tile"))) {
         if let Some(r) = posted.get("rotation") {
@@ -229,8 +240,9 @@ fn why_not(g: &mut SiteGame, posted: &Value, moves: &[(Move, Value)]) -> String 
 /// in words the site's Ruby check classes (lib/ruby_check.rb, "Ruby's dead end"): a conversion's par at which no
 /// exchange of the associated minor works (Ruby's process_par takes it and stands at its share-count choice with none
 /// to make), the par of a major whose associated minor another player owns (Ruby's `after_par` crashes closing it),
-/// and a conversion's share count that leaves the player short of the bids they hold (Ruby raises when the stock
-/// round settles them). None for any other move.
+/// a conversion's share count that leaves the player short of the bids they hold (Ruby raises when the stock round
+/// settles them), and the acquisition of a regional the major can't pay for (Ruby's MinorAcquisition lists a regional
+/// paid out twice whatever the pay, and stands at its pay choice). None for any other move.
 fn pnw_dead_end(g: &SiteGame, posted: &Value, who: &str) -> Option<String> {
     let game = &g.game;
     let cur = super::currency(game);
@@ -256,6 +268,21 @@ fn pnw_dead_end(g: &SiteGame, posted: &Value, who: &str) -> Option<String> {
                 )),
                 _ => None,
             }
+        }
+        "merge" if game.rnd().kind == crate::g1822::RoundKind::Operating => {
+            // a regional paid out twice that the major can pay for in no way: Ruby's `potentially_mergeable` lists it,
+            // its acquisition stands at a pay choice with none to make
+            let (Ent::Corp(c), m) = (game.g1822_entity(&sval(posted.get("entity"))), sval(posted.get("corporation"))) else { return None };
+            if !crate::g1822::pnw::REGIONALS.contains(&m.as_str()) || !game.g1822_potentially_mergeable(&c).contains(&m) {
+                return None;
+            }
+            if !game.g1822_pay_choices(&c, &m).is_empty() {
+                return None;
+            }
+            Some(format!(
+                "{c} may not acquire regional {m}: it can pay for it in no way (Ruby's dead end: its acquisition would stand \
+                 with no payment to choose)"
+            ))
         }
         "choose" if game.rnd().kind == crate::g1822::RoundKind::Stock => {
             let major = game.rnd().converting_major.clone()?;

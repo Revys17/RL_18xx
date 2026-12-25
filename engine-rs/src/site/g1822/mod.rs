@@ -134,6 +134,73 @@ pub struct Records {
     pub stored_round: Option<u32>,
     /// The city of each station (Ruby's `token.city`; the engine's tokens name the hex only): the key's tokens
     pub stations: stations::Stations,
+    /// 1822PNW: Ruby's `@companies` order where it parts from the engine's `company_order` (`ruby_company_order`):
+    /// a regional railway's company (MA / MB / MC) closes when a major acquires the regional but stays in Ruby's list,
+    /// where the engine's acquisition drops it (as it drops a minor's proxy company)
+    pub order_shadow: Vec<String>,
+    /// The regional companies `order_shadow` keeps beside the engine's order
+    pub order_kept: Vec<String>,
+    /// 1822PNW: the minor whose coal token (P19's) a merge in progress handed to the major: Ruby's
+    /// `transfer_posessions` adds the token to the major's tokens and leaves it in the minor's until the minor closes
+    pub coal_from: Option<String>,
+}
+
+/// Ruby's `@companies` order (the stacks): the engine's `company_order`, and in 1822PNW the regional railways'
+/// companies the engine dropped at their acquisition where Ruby keeps them, closed (`Records::order_shadow`).
+pub fn ruby_company_order(g: &SiteGame) -> Vec<String> {
+    if is_pnw(&g.game) && !g.g1822.order_shadow.is_empty() {
+        return g.g1822.order_shadow.clone();
+    }
+    g.game.g().company_order.clone()
+}
+
+/// After an action: 1822PNW's `order_shadow` follows the engine's `company_order`, keeping each regional railway's
+/// company the engine dropped acquiring a player's regional (`acquiring`: the action was a MinorAcquisition step's;
+/// `players_before`: the regionals' companies players held before it; Ruby's G1822 acquire_entity_minor leaves the
+/// company in `@companies`, its close_corporation closes it there) where it was
+/// (before the next company of the old order still listed). Any other drop is Ruby's too (a regional nobody bid on
+/// leaves the stack in both).
+pub fn sync_company_order(g: &mut SiteGame, before: &[String], players_before: &[String], acquiring: bool) {
+    if !is_pnw(&g.game) {
+        return;
+    }
+    let now = g.game.g().company_order.clone();
+    if acquiring {
+        // (a player's regional: Ruby's acquire_bank_minor deletes a bank regional's company, as the engine does)
+        for c in before {
+            if !now.contains(c) && players_before.contains(c) && !g.g1822.order_kept.contains(c) {
+                g.g1822.order_kept.push(c.clone());
+            }
+        }
+    }
+    let mut prev = std::mem::take(&mut g.g1822.order_shadow);
+    if prev.is_empty() {
+        prev = before.to_vec();
+    }
+    let mut out = now.clone();
+    for (i, c) in prev.iter().enumerate() {
+        if now.contains(c) || !g.g1822.order_kept.contains(c) {
+            continue;
+        }
+        let next = prev[i + 1..].iter().find(|x| out.contains(x)).cloned();
+        match next.and_then(|n| out.iter().position(|x| *x == n)) {
+            Some(at) => out.insert(at, c.clone()),
+            None => out.push(c.clone()),
+        }
+    }
+    g.g1822.order_shadow = out;
+}
+
+/// The corporation holding 1822PNW's coal token (P19's, type "coal") on the map, and its place "<hex>-<city>".
+pub fn coal_token(game: &BaseGame) -> Option<(String, String)> {
+    for h in &game.hexes {
+        for (k, city) in h.tile.cities.iter().enumerate() {
+            if let Some(t) = city.tokens.iter().flatten().find(|t| t.token_type == "coal") {
+                return Some((t.corporation_id.clone(), format!("{}-{k}", h.id)));
+            }
+        }
+    }
+    None
 }
 
 /// `update_stored_winning_bids(player)`: the bid-box lots whose highest bid is the player's (site id).
