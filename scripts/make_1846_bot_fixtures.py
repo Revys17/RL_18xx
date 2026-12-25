@@ -15,6 +15,8 @@ not bankrupt.
         --checkpoint ~/longrun/work/bots/gpg1846_20261217/learner/1000.pth --out tests/fixtures/1846_bots/site_4p.json
     python scripts/make_1846_bot_fixtures.py receivership --out tests/fixtures/1846_bots/receivership_discard_5p.json
 
+``play --title 1871`` writes the 1871 bots' test games (tests/fixtures/1871_bots) the same way.
+
 The site's engine is rl18xx-next's ``site_engine`` binary (``--site-engine``; its engine-rs pin should be this
 checkout's commit).
 """
@@ -60,11 +62,11 @@ class Site:
         return stored
 
 
-def new_site_game(game_id: int, players: int, seed: int, names: str) -> dict:
+def new_site_game(game_id: int, players: int, seed: int, names: str, title: str = "1846") -> dict:
     users = [FIRST_USER_ID + i for i in range(players)]
     return {
         "id": game_id,
-        "title": "1846",
+        "title": title,
         "status": "active",
         "settings": {"seed": seed, "optional_rules": [], "player_order": users},
         "players": [{"id": user, "name": f"{names} {i + 1}"} for i, user in enumerate(users)],
@@ -77,8 +79,8 @@ def play(args) -> dict:
     from rl18xx.agent.advisor.titled import TitledGame, TitledPolicy
 
     site = Site(args.site_engine)
-    policy = TitledPolicy("1846", args.checkpoint, seed=args.seed, temperature=args.temperature)
-    game = new_site_game(91000 + args.seed, args.players, args.seed, "Bot")
+    policy = TitledPolicy(args.title, args.checkpoint, seed=args.seed, temperature=args.temperature)
+    game = new_site_game(91000 + args.seed, args.players, args.seed, "Bot", policy.title)
     live = TitledGame(game)
     now = START_TIME
     while len(game["actions"]) < args.max_moves:
@@ -88,6 +90,8 @@ def play(args) -> dict:
         live.update(game)
         if live.step() != view.get("step"):
             raise RuntimeError(f"action {view['last_id']}: our step {live.step()}, the site's {view.get('step')}")
+        if live.title != "1846" and [live.user_id(live.acting_seat())] != view["acting"]:
+            raise RuntimeError(f"action {view['last_id']}: our seat {live.acting_seat()}, the site's {view['acting']}")
         result = policy.move(live, SiteView.parse(view), range(1, args.players + 1))
         now += 7
         site.post(game, result["action"], result["user"], now)
@@ -201,6 +205,7 @@ def main() -> None:
     parser.add_argument("--site-engine", default=str(SITE_ENGINE))
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("play", help="the bots on every seat, through the site's engine")
+    p.add_argument("--title", default="1846", help="a title the site's engine plays (1846, 1871)")
     p.add_argument("--players", type=int, default=4)
     p.add_argument("--seed", type=int, default=22, help="the game's seed (and the policy's sampling seed)")
     p.add_argument("--checkpoint", required=True)
