@@ -1,5 +1,9 @@
 # The advisor's game analysis (`/api/analysis*`)
 
+*Living. Serves 1830, 1867 and 1822 (unchanged since 2026-11-30: 1822 still with policy u300 and critic u480, not the
+bots' u800). 1846 and 1871 can't be searched yet, so they get none; 1822CA and 1822PNW would need their critics
+configured. The services around it: `docs/advisor_and_bots.md`.*
+
 The new local site (18xx.revys, the `rl18xx-next` branch of `~/workspace/18xx-next`) shows lichess-style
 analysis of finished games: an eval graph, what the model would have played, and inaccuracies, mistakes
 and blunders. The site owns access rules, its job queue and storage (`game_analyses`); the advisor

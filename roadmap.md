@@ -1,5 +1,11 @@
 # Roadmap
 
+*The author's list from spring 2026, kept as written. Where it stands on 2026-12-25 -- **done**: any price for bids,
+company and train purchases (price heads since 2026-10); 2-6 players (2026-11); other titles (1867, the 1822 family,
+1846, 1871, 1817); supervised learning (a ~4,100-game 1830 corpus and one per title); the plan's steps 1-3. **Open or
+not pursued**: actions at any time during other players' turns, other architectures than the transformer. What is being
+worked on now: `docs/training_runs_2026_12.md` "Strategy review" and "Open threads".*
+
 This document contains a list of the known shortcomings and necessary changes that I want to make to this repo, in no particular order.
 
 

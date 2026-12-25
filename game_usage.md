@@ -1,5 +1,10 @@
 # Game Usage
 
+*This describes the Python port of 1830 (`rl18xx/game/engine/`), which has been frozen since 2026-11-25: it is the
+reference behind the older 1830 code and tests, and gets no fixes. The engine in use is the Rust one, for every title:
+`engine_rs.BaseGame.new_titled(title, players)`, or `RustGameAdapter` where the Python 1830 interface is expected
+(CLAUDE.md "Architecture").*
+
 This file contains detailed instructions and examples for how to use the game engine implementation.
 
 ## Game Initialization

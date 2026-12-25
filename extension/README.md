@@ -33,25 +33,22 @@ uv run python main.py advisor --policy model_checkpoints_pg/<run>/learner/<n>.pt
 uv run python main.py advisor --debug-page         # + http://127.0.0.1:5002/debug
 ```
 
-Defaults: policy `model_checkpoints_pg/pg4_20261007/learner/600.pth`, auction
-policy `model_checkpoints/AlphaZeroTransformer/20261004_134558_804974562/10.pth`
-(the policy-gradient runs never trained on the waterfall auction), value
-`model_checkpoints_value/AlphaZeroTransformer/20261004_134558_804974562/26.pth`.
-`--port` changes the port (then set the same URL in the extension's options).
+Defaults (`rl18xx/agent/advisor/__init__.py`): policy gen4 (`model_checkpoints_pg/rab_place_20261014/learner/1800.pth`)
+with its critic for searches, auction policy the supervised checkpoint 10
+(`model_checkpoints/AlphaZeroTransformer/20261004_134558_804974562/10.pth`), win estimates from
+`model_checkpoints_value/AlphaZeroTransformer/20261004_134558_804974562/26.pth`. `--port` changes the port (then set the
+same URL in the extension's options).
 
-To play against the strongest system measured so far (2026-10-30: the long run
-lr1's eval ladder -- the supervised policy, checkpoint 10, searched with lr1's
-promoted value at 200 readouts, about 55 Elo above gen4 + its critic in 2v2 and
-1v3), with gen4 + its critic for the private auction (lr1 never plays it; gen4's
-run started 15% of its games there), run from a checkout with gen4's checkpoints
-and point at the long run's directory (`LR1`):
+What the running service (:5002) and the 1830 bots play (2026-12-25) is gen6: every decision searched with its critic's
+placement-score head and priors at temperature 1, in the private auction too. With `LR1=/home/revys/longrun/work/lr1`:
 
 ```bash
+G6=$LR1/model_checkpoints_pg/gen6_20261110
 uv run python main.py advisor --device cpu \
-  --play-policy $LR1/model_checkpoints/AlphaZeroTransformer/20261004_134558_804974562/10.pth \
-  --play-value $LR1/model_checkpoints_value/lr1/promoted/3.pth \
-  --play-auction-policy model_checkpoints_pg/rab_place_20261014/learner/1800.pth \
-  --play-auction-value model_checkpoints_pg/rab_place_20261014/critic/1800.pth
+  --policy $G6/learner/2400.pth --search-value $G6/critic/2400.pth \
+  --play-policy $G6/learner/2400.pth --play-value $G6/critic/2400.pth \
+  --play-auction-policy $G6/learner/2400.pth --play-auction-value $G6/critic/2400.pth \
+  --play-value-head score --play-prior-temperature 1.0
 ```
 
 A 200-readout search takes about 2 s on 4 CPU threads.
@@ -137,16 +134,16 @@ uv run python main.py advisor --device cpu \
 # ... --play-mode policy             # or the policy alone (~0.02 s a move)
 ```
 
-The panel, the advice and hotseat autoplay are 1830-only. The bot service (`--bots`) also plays **1867** bot seats on
-the local site with `--title-policy 1867=<generic 1867 checkpoint>[@T]`: the checkpoint's own moves, no search, sampled
-at its run's `learner_temperature` unless `@T` says otherwise (docs/rl_model.md "1867 bots on the local site").
+The panel, the advice and hotseat autoplay are 1830-only. The bot service (`--bots`) also plays every other trained
+title's seats on the local site (`--title-policy <title>=<checkpoint>[@T]`, `--title-search`):
+`docs/advisor_and_bots.md`.
 
 ## What the panel shows
 
 - Status lines: backend unreachable, unsupported game (another title, or an
   optional rule other than `optional_6_train` and `multiple_brown_from_ipo`),
-  untested player count (the
-  model was trained on 4-player games), the engine not following a move.
+  untested player count (shown for every count but 4, the only one the
+  win-estimate network was trained on), the engine not following a move.
 - Win chances: the value network's estimate per player, normalised to 100%.
 - Who is to move (a player, or a corporation and its president).
 - Model's moves: the policy's top five at temperature 1 (during the private

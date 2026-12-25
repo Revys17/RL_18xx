@@ -1,239 +1,88 @@
-# 18XX Reinforcement Learning Agent
+# 18xx reinforcement learning
 
-An AlphaZero-style agent for the board game **1830: Railways & Robber Barons**. The game engine is a Python port of the Ruby implementation from [tobymao/18xx](https://github.com/tobymao/18xx), with an optional Rust-accelerated engine via PyO3. Training combines self-play, MCTS, and a dual-head (policy + value) neural network.
+Agents that play **18xx railroad board games** at human tables: 1830, 1867, the 1822 family (1822, 1822CA, 1822PNW),
+1846 and The Old Prince 1871. Each title starts from a model of human games (18xx.games exports) and is then trained by
+policy gradient against a league of its own snapshots. The trained models play as bots on the author's private 18xx
+site.
+
+The rules are a Rust engine (`engine-rs/`), a port of the Ruby implementation of
+[tobymao/18xx](https://github.com/tobymao/18xx), checked against it move by move on fixtures, thousands of recorded
+games and generated ones. An older Python port of 1830 is kept as a reference.
+
+State, 2026-12-25: every title above has trained models and bots; 1822MX has a supervised model only, and 1817 plays on
+the engine without a model. Results per run: [docs/training_runs_2026_12.md](docs/training_runs_2026_12.md).
 
 ## Setup
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). A Rust toolchain is needed to build the optional Rust engine.
+Python 3.11, [uv](https://docs.astral.sh/uv/) and a Rust toolchain.
 
 ```bash
-uv sync          # Install dependencies and build the Rust engine
+uv sync          # dependencies, and the Rust engine as the `engine_rs` module
+uv run pytest tests/
 ```
 
-## CLI
+Datasets, start positions and checkpoints are not in the repository.
 
-All commands run through `main.py`:
+## Commands
+
+Everything runs through `main.py <command>` (`--help` lists each command's flags) or a script.
+
+| Command | What it does |
+|---|---|
+| `convert-generic`, `pretrain-generic` | human games -> records -> a supervised model of a title |
+| `policy-gradient-generic` | policy gradient from it, against a league |
+| `compare-generic` | a generic 1830 model against an older 1830 one on human decisions |
+| `clean`, `convert`, `pretrain`, `policy-selfplay`, `policy-gradient`, `search-learning`, `value-train`, `train`, `refit-price-head` | 1830's own, older stack |
+| `advisor` | the backend that plays bot seats, analyses finished games and serves the browser extension |
+| `dashboard` | training dashboard and saved-game viewer, http://localhost:5001 (`/games`) |
+| `arena`, `replay` | a match between agents; check and view a saved game |
+
+A title from human games to a trained policy is one script per title
+([docs/rl_model.md](docs/rl_model.md), "GPU run queue"):
 
 ```bash
-uv run python main.py <command> [options]
+bash scripts/launch/2026-11/bridge/title_1846.sh pretrain critic   # supervised model + the critic's start
+bash scripts/launch/2026-11/bridge/title_1846.sh pg                # policy gradient; re-running it resumes
+bash scripts/launch/2026-11/bridge/title_1846.sh evalloop          # evals of every 100th update
 ```
 
-Pass `--help` to any command for the full flag list.
+`./startup.sh` starts TensorBoard (:6006) and the dashboard (:5001); see [REMOTE_ACCESS.md](REMOTE_ACCESS.md) to reach
+them from another machine.
 
-### `train`
+## The model
 
-Iterative self-play + network training, with optional gating against the current best.
+One architecture for every title (`rl18xx/agent/alphazero/model_generic.py`, about 8.6M parameters): a transformer over
+typed tokens (map hexes, players, corporations, companies, trains), a policy head that scores only the *legal* actions
+from a description of each, a price head over the legal range of every open price, and win and score heads per seat. No
+fixed action list, so a title's layout can have any size (1822CA's has more than 162,000 indices).
 
-```bash
-uv run python main.py train [options]
-```
+1830's bots still use the older 1830-only network (a hex-map and entity transformer over 26,537 fixed indices).
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--iterations` | `0` | Loop iterations (`0` = indefinite) |
-| `--target-experiences` | `10000` | Target examples per iteration |
-| `--threads` | `2` | Parallel self-play workers |
-| `--readouts` | `64` | MCTS simulations per move |
-| `--max-training-window` | `100000` | Max examples per train (`0` = all) |
-| `--gate-games` | `10` | Arena games for gating |
-| `--gate-threshold` | `0.55` | Win rate to promote |
-| `--no-gate` | off | Skip gating |
-| `--model-type` | `v2` | Initial architecture (`v1`/`v2`) |
-| `--fresh` | off | Wipe checkpoints and data |
-| `--keep-old-files` | off | Preserve previous-run data |
-
-Loop flow per iteration: self-play → train → gate → promote (if win rate ≥ threshold).
-
-Settings are also read from `loop_config.json` (CLI overrides). The file is hot-reloaded between iterations.
-
-### `pretrain`
-
-Bootstraps the model from human game data before self-play.
-
-```bash
-uv run python main.py pretrain [options]
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--data-dir` | `human_games` | Game JSON files or LMDB path |
-| `--model-dir` | `model_checkpoints` | Output checkpoint directory |
-| `--epochs` | `10` | Training epochs |
-| `--batch-size` | `256` | Batch size |
-
-Game files are JSON exports from [18xx.games](https://18xx.games); only finished 4-player games are used.
-
-### `arena`
-
-4-player match between any mix of agents.
-
-```bash
-uv run python main.py arena [options]
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--agents` | `mcts mcts mcts mcts` | 4 agent types: `mcts` or `random` |
-| `--model-dir` | none | Checkpoint directory to load |
-| `--readouts` | `200` | MCTS simulations per move |
-| `--browser` | off | Sync to 18xx.games for visualization |
-
-### `dashboard`
-
-Web UI for monitoring training (http://localhost:5001).
-
-```bash
-uv run python main.py dashboard [options]
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--host` | `0.0.0.0` | Server host |
-| `--port` | `5001` | Server port |
-| `--debug` | off | Flask debug mode |
-
-### `replay`
-
-```bash
-uv run python main.py replay path/to/game.log
-```
-
-Replays a game log in the browser via 18xx.games.
-
-## Dashboard
-
-Shows current loop/phase (and whether the loop process is still alive), system and GPU metrics, per-run loss and diagnostic curves (Chart.js), the value-generalization and auction-unlock/resign scalars the loop logs only to TensorBoard, model lineage, and the current iteration's self-play games. Training parameters (batch size, LR, epochs, weight decay, loss weights, gradient accumulation, training window) are editable inline and hot-reloaded; loop-level settings (iterations, target experiences, processes, readouts) come from the `main.py train` command line and are shown read-only.
-
-API endpoints:
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/loop_config` | GET/POST | Read or update loop configuration |
-| `/api/current_status` | GET | `loop_status.json` plus `loop_process` (null when no loop is running), `status_updated_unix`, `current_best` |
-| `/api/games_status` | GET | Self-play game statuses. `?loop=N` (0-based, as in the file names) or `?limit=N` most recently updated |
-| `/api/metrics_runs` | GET | One summary per training run in the metrics history |
-| `/api/metrics_history` | GET | Training metrics (JSONL) with TensorBoard-only scalars merged in. `?run=latest\|<index>`, `?last=N` |
-| `/api/model_history` | GET | Model gating decisions. `?run=latest\|<index>` for one run's lineage |
-| `/api/pretrain_runs` | GET | Pretraining summaries. `?brief=true`, `?run=<run_name>`, `?latest=true` |
-| `/api/system_metrics` | GET | CPU, memory, and GPU (nvidia-smi) usage |
-
-## Services
-
-`startup.sh` runs both monitoring services in the background:
-
-| Service | Port | Source |
-|---------|------|--------|
-| TensorBoard | 6006 | `runs/alphazero_runs/` |
-| Dashboard | 5001 | Flask + Gunicorn (4 workers) |
-
-```bash
-./startup.sh      # Start both
-```
-
-## Configuration
-
-`loop_config.json` is read on every iteration (hot-reload). CLI flags override these values.
-
-```json
-{
-    "num_loop_iterations": 0,
-    "num_games_per_iteration": 50,
-    "num_threads": 8,
-    "num_readouts": 200,
-    "target_experiences": 50000,
-    "training_config": {
-        "batch_size": 256,
-        "lr": 0.001,
-        "num_epochs": 3,
-        "weight_decay": 0.0001,
-        "shuffle_examples": true,
-        "value_loss_weight": 1.0,
-        "entropy_weight": 0.01,
-        "gradient_accumulation_steps": 1,
-        "max_training_window": 0
-    }
-}
-```
-
-## Model Architecture
-
-Two model versions are available; **v2 is the default**.
-
-**v2 (Transformer, ~500K params):**
-- 4-layer hex-map attention over 93 hex positions with positional encoding
-- 2-layer attention over economic entities (players, corporations, privates, global state)
-- Cross-modal fusion: economic entities attend to map nodes
-- FiLM phase conditioning in the trunk
-- Factored policy head over the 26,535-action space
-- Auxiliary phase and action-count prediction losses
-
-**v1 (GNN, ~25.6M params):** GATv2Conv over the hex map graph. Superseded by v2.
-
-## Training Metrics
-
-| Source | Path | Contents |
-|--------|------|----------|
-| Per-iteration | `logs/loop/metrics_history.jsonl` | Loss components, policy/value diagnostics, gradient norms |
-| Gating | `logs/loop/model_history.jsonl` | Win rates, promotion decisions |
-| Per-game | `self_play_games_status/L{loop}_G{game}.json` | Move count, timing, state |
-| TensorBoard | `runs/alphazero_runs/` | Full training curves |
-
-## Game Engine
+## The engine
 
 ```python
-from rl18xx.game.gamemap import GameMap
-from rl18xx.game.action_helper import ActionHelper
+import engine_rs
 
-game = GameMap().game_by_title("1830")({1: "P1", 2: "P2", 3: "P3", 4: "P4"})
-action_helper = ActionHelper()
-
-actions = action_helper.get_all_choices(game)
-game.process_action(actions[0])
+game = engine_rs.BaseGame.new_titled("1867", {1: "Ann", 2: "Bob", 3: "Cat"})   # any title of the engine
 ```
 
-See [game_usage.md](game_usage.md) for engine documentation.
+The training pipeline builds games through `rl18xx/agent/alphazero/titles.py` (`new_game(title, ...)`). The Python 1830
+engine is described in [game_usage.md](game_usage.md).
 
-### Rust Engine (optional)
-
-A PyO3 Rust implementation of the engine is built by `uv sync` (requires a Rust toolchain) and used for route calculation and state encoding. The Python agent bridges to it via `RustGameAdapter`.
-
-## Tests
-
-```bash
-uv run pytest tests/
-uv run pytest tests/agent/alphazero/model_test.py
-uv run pytest tests/agent/alphazero/model_test.py::test_run_single
-```
-
-## Project Structure
+## Layout
 
 ```
-rl18xx/
-  game/engine/          Game engine (rules, entities, graph, actions, rounds)
-  agent/alphazero/      AlphaZero agent
-    loop.py             Training loop orchestration
-    model.py            v1 GNN model
-    model_v2.py         v2 Transformer model
-    mcts.py             Monte Carlo Tree Search
-    self_play.py        Self-play game generation
-    train.py            Network training
-    encoder.py          Game state -> tensor encoding
-    action_mapper.py    Action index <-> Action object mapping
-    checkpointer.py     Checkpoint management
-    config.py           Configuration dataclasses
-    pretraining.py      Human game data pretraining
-  agent/arena.py        Agent vs agent evaluation
-  agent/dashboard/      Flask training dashboard
-  client/               18xx.games integration
-  rust_adapter.py       Rust engine bridge (PyO3)
-engine-rs/              Rust game engine
+engine-rs/              the rules engine (Rust): titles, legal moves, routers, search, the site's layer (src/site)
+rl18xx/agent/alphazero/ models, encoders, training stages, search, evaluation support
+rl18xx/agent/advisor/   the backend behind the bots, the game analysis and the extension
+rl18xx/agent/dashboard/ training dashboard and game viewer
+rl18xx/game/            the Python 1830 engine (frozen reference)
+extension/              the browser extension for 18xx.games
+scripts/                evals, data preparation, checks against Ruby; launch/ and longrun/ for real runs
+docs/                   designs, records and results: start at docs/README.md
 tests/
-main.py
-loop_config.json
-startup.sh
-docs/
 ```
 
-## Tech Stack
+## Tech stack
 
-Python 3.11+ · Rust (optional engine) · PyTorch 2.6 · PyTorch Geometric 2.6 · Flask + Gunicorn · Chart.js · TensorBoard · LMDB + LZ4 · uv · Maturin
+Python 3.11, uv, Rust (PyO3, maturin), PyTorch, LMDB + LZ4, Flask + Gunicorn, TensorBoard. Apache License 2.0.

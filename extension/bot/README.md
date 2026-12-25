@@ -1,5 +1,9 @@
 # The live bot
 
+*Superseded (2026-11-08) by the 18xx.games connector of the bot hub, which needs no browser, and both are off since
+2026-11-12: 18xx.games blocks this machine's address (`docs/advisor_and_bots.md`). Kept for reference; do not start it
+without asking the user.*
+
 Plays one seat of live 1830 games on 18xx.games as a bot account, using the advisor
 extension's autoplay in a headless Chromium on this machine. Your friends see an ordinary
 player making moves; the bot thinks about 2 s per decision (200 readouts on CPU).
