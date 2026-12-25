@@ -40,8 +40,9 @@ yet; `docs/training_runs_2026_12.md` "Strategy review".
   rules as written. Ambiguous text: the designer's intent is the default, the other reading an optional variant. The
   same card across sister titles reads the same way; a card of one title follows its own text. Human games are replayed
   as they were played (the importers' `TitleSpec.import_rules`). Decided cases: "Rules" below.
-- **Merging and pushing master, and swapping a bot's checkpoint, need the user's OK.** Adding a new title's bots to the
-  site as they become available doesn't (2026-12-25). The 1830 bots stay on gen6 until the user is happy with the 1830
+- **The user's OK is needed** to merge the site session's engine branches into master (after a review by the session
+  that owns the RL side) and to swap a bot's checkpoint. Adding a new title's bots to the site as they become available
+  needs none (2026-12-25). The 1830 bots stay on gen6 until the user is happy with the 1830
   model as a whole (2026-11-25). Changes to the analysis service on :5012 need the user's OK.
 - **Bot-vs-bot scores are not strength against people.** The user finds the long-trained 1867 bots strong and several
   others weak, and 1867's policy-only bots as good as the searched ones that beat them .817 (2026-12-19). Judge bots by
