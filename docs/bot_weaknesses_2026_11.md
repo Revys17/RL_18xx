@@ -1,5 +1,8 @@
 # The bots against Caleb on the local site: five weaknesses (analysis 2026-11-14)
 
+*Record: the user's 13 games against the 1830 bots of early November. It led to `docs/robustness_test_plan.md`; what
+helped and what didn't (loot-and-dump is still not fixed): `docs/robustness_measurement.md`.*
+
 Read-only analysis of the 1830 games the user (site user `a`, id 9) played against the bots on the local site
 (docker project `18xx-next-prod`, database `18xx_production`; read with SELECT queries). Games replayed through
 the advisor's importer in the Rust engine and the Python engine (all 12 finished games end at the site's stored

@@ -1,5 +1,8 @@
 # Phase 1: Core Data Structures
 
+*Record, 2026-04: the data containers. Done long since: the engine reached full 1830 parity with Python on 2026-06-07
+(`docs/parity_status_2026-06.md`) and plays nine titles today.*
+
 ## Goal
 Implement all entity types in Rust with PyO3 getters that the encoder can read.
 No game logic yet — just data containers with the right shape.

@@ -1,5 +1,7 @@
 # Arbitrary price actions: auction bids and cross-corp train purchases
 
+*Record. The recommendation was built: `price_pmf.py` / `price_pmf.rs` (exact price distributions, 2026-10).*
+
 Feasibility study, 2026-10-01. Reproduce with `scripts/price_census.py` → `scripts/price_head_compare.py`.
 
 ## Summary

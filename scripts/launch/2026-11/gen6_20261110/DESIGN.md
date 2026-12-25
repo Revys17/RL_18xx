@@ -1,7 +1,8 @@
 # gen6: gen5's recipe at every player count (2-6)
 
-Status: PREPARED, NOT LAUNCHED (the user, 2026-11-10: "start building it now and we can switch it over once
-we're happy with gen5"). Launch = gen5 has plateaued (or the user calls it) -> deploy, population, run.sh, evals.sh.
+Status: record. Ran 2026-11-11 .. 11-12 to update 2431; u2400 has played the 1830 bots since 2026-11-13
+(`docs/training_runs_2026_11.md`). Prepared on 2026-11-10 (the user: "start building it now and we can switch it over
+once we're happy with gen5").
 
 ## Why
 The user's goal is one model for the whole game at any table size. Evidence (2026-11-10):

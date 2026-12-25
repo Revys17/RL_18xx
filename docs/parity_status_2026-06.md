@@ -1,5 +1,8 @@
 # Rust ↔ Python 1830 engine parity — status (2026-06-06; RESOLVED 2026-06-07)
 
+*Record. Parity with Python was kept until 2026-11-25; since then Rust alone is maintained
+(`docs/verification_rituals.md`).*
+
 Consolidation of a parity push. All work is on branch **`rust-parity`**, not merged.
 `master` additionally has `67a58ce address dependabot`.
 

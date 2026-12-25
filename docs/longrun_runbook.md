@@ -1,5 +1,10 @@
 # Long-run runbook (months-long training on the workstation)
 
+*Living for the harness (`scripts/longrun/`): deployments, units, watchdog, host stability. No run uses it now: lr1
+ended on 2026-10-31 and the per-title PG runs of November and December run as plain transient units from the main
+checkout (`docs/training_runs_2026_12.md`), so nothing restarts them after a crash or a reboot. `deploy.sh` still makes
+the bots' deployments.*
+
 How to run one training job for months on this machine (Threadripper PRO 9975WX, 64 threads, 251 GB RAM,
 one RTX PRO 6000 Blackwell 96 GB, shared with another project and with `claude-rc.service`) so that the
 failures of October 2026 can't recur. The harness is `scripts/longrun/`; nothing in it touches the training

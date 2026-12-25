@@ -1,5 +1,8 @@
 # MCTS improvements plan
 
+*Record, 2026-05-28: a plan for the AlphaZero loop, which is no longer the training line
+(`docs/training_runs_2026_10.md` on).*
+
 Four self-contained improvements to the AlphaZero MCTS + self-play stack,
 in dependency order. Origin: comparison against
 https://github.com/ericjang/autogo plus 1830-specific adaptations.

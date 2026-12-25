@@ -1,5 +1,8 @@
 # Value gate: dense targets and the data learning curve (2026-10-22)
 
+*Record, 2026-10-22: the measurement behind the long run (`docs/long_run_recipe.md`): more games help the value, dense
+targets don't.*
+
 The 2026-10-21 review concluded that search learning sits at a fixed point set by the value
 network. Before a months-long run, two questions:
 

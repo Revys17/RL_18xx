@@ -1,5 +1,7 @@
 # Pretraining → Rust migration: status and blockers
 
+*Record, 2026-05-27. Done: pretraining, cleaning and import all run on the Rust engine.*
+
 The plan called for pretraining to run on the Rust engine ("Once landed, both
 pretraining and self-play run entirely on the Rust engine"). Self-play and
 MCTS already use Rust exclusively. Pretraining still touches the Python

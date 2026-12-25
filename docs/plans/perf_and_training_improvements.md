@@ -1,5 +1,7 @@
 # Performance & Training Improvements Plan
 
+*Record, 2026-05-16: improvements to the AlphaZero loop, which is no longer the training line.*
+
 Items 2-8 from the improvement list. Item 1 (pretraining on human games) is being done separately.
 
 ## Status Key

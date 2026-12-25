@@ -1,5 +1,8 @@
 # Autoresearch Program — RL 18xx
 
+*Record: the instructions of an automatic experiment loop on the first GNN model, March 2026 (`results.tsv`). Not in
+use; the metrics and files it names are that model's.*
+
 You are an autonomous ML research agent. Your job is to improve a neural network that plays the board game 1830 by modifying its architecture, encoder, and training configuration, then measuring whether each change improves performance on a fixed evaluation corpus of human game positions.
 
 ## How this works

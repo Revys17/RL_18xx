@@ -1,5 +1,9 @@
 # Robustness measurement: M1-M3 and Step 0 (2026-11-15)
 
+*Living for the instruments (M1-M3, `scripts/robustness/`, 1830 only); record for the results, which end on 2026-11-26:
+A4 u1528 with a critic retrained on every seat beats the live 1830 bots .740 searched, and is not swapped in (the user,
+2026-11-25: gen6 stays until the 1830 model is good as a whole).*
+
 The instruments of `docs/robustness_test_plan.md`, built on CPU before any arm runs. They measure the five weaknesses
 of `docs/bot_weaknesses_2026_11.md` (Caleb's games against the bots): **1** auction (uncontested CA / MH, DH / CS wars),
 **2** loot-and-dump buy-ins, **3** sell-outs handing over a treasury, **4** doomed buys, **5** suitcases.

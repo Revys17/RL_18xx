@@ -1,5 +1,8 @@
 # Step 1 Review — Training-Pipeline Codebase Audit
 
+*Record: an audit of the training code in May 2026 (`roadmap.md`, step 1) with the fixes made then. Much of the code it
+cites has changed; later audits: `docs/audit_2026_11_08.md`.*
+
 This document is a structured review of the components called out in **Step 1** of `roadmap.md`:
 
 - (a) Model initialization / saving / loading

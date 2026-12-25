@@ -6,10 +6,12 @@ run and their options. For the title-generic stack that trains every other title
 
 **Where this line stands.** The strongest 1830 systems came from policy gradient without search: gen4 -> gen5 -> gen6
 (`docs/training_runs_2026_10.md`, `_11.md`). gen6 u2400 + its critic, searched at play time, is what the 1830 bots and
-the advisor run. The search-learning line -- az1-az8, azl, the long run lr1 (2026-10-23 .. 10-31, ended by the user) and
-azf (10-31 .. 11-01, worse than its start: `docs/azf_diagnosis_2026_11_01.md`) -- did not beat it; nothing of it runs
-today. lr1's promoted values (`model_checkpoints_value/lr1/promoted/` in the lr1 work dir) are its lasting product.
-1830's newer generic runs (arms A0-A5p, A4 u1528) are in `docs/robustness_measurement.md`.
+the advisor run. The search-learning line -- az1-az8, azl, the long run lr1 (ended by the user on 2026-10-31), azf
+(worse than its start: `docs/azf_diagnosis_2026_11_01.md`), then the policy-iteration loops at 4 and 2 players and az0,
+a 2-player run from a fresh network (2026-11-02 .. 11-09, recorded only in
+`/home/revys/longrun/experiments/{azs,loop,loop2p,az0}*`) -- did not replace it, and nothing of it runs today. lr1's
+promoted values (`model_checkpoints_value/lr1/promoted/` in the lr1 work dir) are its lasting product. 1830's newer
+generic runs (arms A0-A5p, A4 u1528) are in `docs/robustness_measurement.md`.
 
 **Where the checkpoints are.** `model_checkpoints_pg/...`, `model_checkpoints_search/...` and
 `model_checkpoints_value/...` in the text below are not in the main checkout: `/home/revys/longrun/work/lr1/` holds the

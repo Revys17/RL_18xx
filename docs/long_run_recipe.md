@@ -1,5 +1,8 @@
 # Long-run recipe (draft, 2026-10-23)
 
+*Record. It ran as `lr1` from 2026-10-24 until the user ended it on 2026-10-31; its values (v1-v4) are kept in the lr1
+work dir. The statuses below are of 2026-10-23.*
+
 A ~4-month 1830 training run on the workstation (Threadripper PRO 9975WX, 64 threads, 251 GB, one RTX PRO
 6000 Blackwell 96 GB). It is built on what the last week measured, not on what worked in Go:
 

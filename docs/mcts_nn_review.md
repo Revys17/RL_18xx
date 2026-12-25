@@ -1,5 +1,7 @@
 # MCTS & Neural Network Analysis
 
+*Record, spring 2026: bugs found in the first MCTS and network code, all of an implementation since replaced.*
+
 ## MCTS Implementation Issues
 
 ### 1. BUG: `pick_move` temperature is effectively a no-op (CRITICAL)

@@ -1,5 +1,8 @@
 # Phase 3 Progress: Action Processing + Round Logic
 
+*Record, a progress note of 2026-04-03, in the middle of phase 3. Done long since: the engine reached full 1830 parity
+with Python on 2026-06-07 (`docs/parity_status_2026-06.md`) and plays nine titles today.*
+
 ## Status: In Progress
 
 **Validation across 3 test games: 231+60+113 = 404 matched actions, 0 Rust errors**

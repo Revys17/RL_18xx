@@ -1,5 +1,7 @@
 # Rust engine full-corpus audit
 
+*Generated report of a 1830 Python-Rust parity audit, spring 2026. Historical: see `docs/verification_rituals.md`.*
+
 Audited **1991** raw games from `human_games/1830/` through the full cleaning + engine-parity pipeline.
 
 ## Headline stats

@@ -1,5 +1,7 @@
 # 2-player policy gradient + league from checkpoint 10 (2026-11-09 ~01:35; started by Claude without the user's go)
 
+*Record. Ran 2026-11-09 .. 11-10 to its 2000-update cap: `docs/training_runs_2026_11.md`.*
+
 Step 3 of the user's order (S loop 2p -> AlphaZero 2p -> our strategies in 2p -> gen5); see
 /home/revys/longrun/experiments/strategies2p_DRAFT/DESIGN.md for the whole step. Started at night because az0 was
 stopped (auction-stall collapse, az0_2p_20261108/results.txt) and the user's standing instruction is to keep the GPU

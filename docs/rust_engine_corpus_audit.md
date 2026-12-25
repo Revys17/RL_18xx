@@ -1,5 +1,7 @@
 # Rust engine corpus audit
 
+*Generated report of a 1830 Python-Rust parity audit, spring 2026. Historical: see `docs/verification_rituals.md`.*
+
 Audited **1261** games from `human_games/1830_clean/` against the Python and Rust engines side-by-side.
 
 ## Headline stats

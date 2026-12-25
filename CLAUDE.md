@@ -170,7 +170,7 @@ A PyO3 crate, also built without Python for the site. Shared core: `game.rs` (`B
 - **1830's own stack** (`docs/training_1830_notes.md`): `model_transformer.py` (**v2**, the default; `model.py`, the GNN
   v1, is superseded) over the flat layout of 26,537 indices, `encoder.py`, `action_mapper.py`, `mcts.py` /
   `rust_mcts_player.py`, `pretraining.py`, `policy_gradient.py`, `search_learning.py`, `value_trainer.py`,
-  `self_play.py`, `loop.py`. gen4 -> gen6 came from it; its search-learning line ended on 2026-11-01.
+  `self_play.py`, `loop.py`. gen4 -> gen6 came from it; its search-learning line ended in early November.
 - **Checkpoints and logs**: a PG run directory has `config.json`, `history.jsonl`, `state.json`, `learner/<u>.pth`,
   `critic/<u>.pth`, `games/`. Generic runs: `model_checkpoints_generic{,_pg}/` in the main checkout, `logs/eval/<run>/`.
   Launchers and logs of real runs: `/home/revys/longrun/experiments/`. Saved games: `game_records.py`, the dashboard's

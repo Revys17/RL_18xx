@@ -1,7 +1,8 @@
 # Learning from search (1830): design draft
 
-*2026-10-16. Status: draft, waiting on the verification matches below before
-any implementation. Applies to 1830 only (the multi-title RL bridge is on hold).*
+*2026-10-16, extended until 2026-11-01. Record of the search-learning line on 1830: what is described here was built and
+ran (az1-az8, azl, the long run lr1, azf: `docs/azf_diagnosis_2026_11_01.md`). It did not replace policy gradient, and
+no title trains this way today. The modules as they are: `docs/training_1830_notes.md`.*
 
 ## Why now
 

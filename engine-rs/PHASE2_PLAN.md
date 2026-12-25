@@ -1,5 +1,8 @@
 # Phase 2: Game State Construction + Fast Clone
 
+*Record, 2026-04: game construction and the fast clone. Done long since: the engine reached full 1830 parity with Python
+on 2026-06-07 (`docs/parity_status_2026-06.md`) and plays nine titles today.*
+
 ## Context
 
 This is Phase 2 of migrating the 1830 game engine from Python to Rust. Phases 0 (scaffolding) and 1 (data structures) are complete. The Rust crate at `engine-rs/` has PyO3 bindings for all entity types (Player, Corporation, Company, Bank, Depot, Train, Token, Share, Hex, Tile, City, Town, etc.) in `src/core.rs`, `src/entities.rs`, `src/graph.rs`.

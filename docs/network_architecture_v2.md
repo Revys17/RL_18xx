@@ -1,5 +1,9 @@
 # Network Architecture v2 — Design Document
 
+*The design of the 1830-only transformer (`model_transformer.py`, "v2"), spring 2026. The network is in use (the 1830
+bots), with later changes: exact price heads, 26,537 actions, 6 seats, ~8.3M parameters. Every other title uses the
+title-generic model, `docs/rl_model.md`.*
+
 ## Context
 
 ### What 1830 is, for the network

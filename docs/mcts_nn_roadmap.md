@@ -1,5 +1,8 @@
 # MCTS & Neural Network Improvement Roadmap
 
+*Record, spring 2026: the fixes planned from `docs/mcts_nn_review.md`. Superseded; the search as it is:
+`docs/training_1830_notes.md` "The Rust search".*
+
 Based on the review in `docs/mcts_nn_review.md` and subsequent discussion.
 
 ## Phase 1: Critical bug fixes (do before next training run)

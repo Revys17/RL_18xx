@@ -1,5 +1,8 @@
 # Rust engine readiness review — `rust-parity` vs `master` (2026-06-09)
 
+*Record of a review before the engine became the source of truth; its multi-title advice was carried out
+(`docs/multi_title_roadmap.md`).*
+
 Five-lens review of the full branch diff (34 commits, ~4,600 insertions, 41 files):
 Rust core engine, Rust action-space/search stack, Python-side changes (oracle
 integrity), test-harness integrity, and multi-title extensibility. Purpose:

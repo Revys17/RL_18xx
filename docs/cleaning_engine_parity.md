@@ -1,5 +1,7 @@
 # Cleaning pipeline: Python vs. Rust engine parity audit
 
+*Generated report of a 1830 Python-Rust parity audit, spring 2026. Historical: see `docs/verification_rituals.md`.*
+
 Total games audited: **100**
 
 Discrepancies: **0**

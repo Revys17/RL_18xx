@@ -1,5 +1,8 @@
 # Test plan: making the bots robust to human tactics (2026-11-14)
 
+*Record. Carried out 2026-11-18 .. 11-26 except its A5 exploiters; results in `docs/robustness_measurement.md`. Arm A4
+became part of every title's recipe.*
+
 Written while the GPU is on another project; to start once it is free. The problem and its evidence:
 `docs/bot_weaknesses_2026_11.md` (Caleb won 7 of 11 finished games against the bots: uncontested cheap
 privates, loot-and-dump, sell-outs that hand over treasuries, doomed buy-ins by losing bots, suitcasing).

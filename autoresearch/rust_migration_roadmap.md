@@ -1,5 +1,7 @@
 # Rust Engine Migration Plan
 
+*Record, spring 2026: the plan of the Rust engine. Done (`engine-rs/`), and Rust alone is maintained since 2026-11-25.*
+
 ## Context
 
 The game engine (`rl18xx/game/engine/`) is a ~18K line Python port of a Ruby 1830 implementation. It's the primary bottleneck for MCTS self-play: `pickle_clone()` is called thousands of times per game during tree search, and the entire game loop (action processing, legal move generation, route calculation) runs in pure Python.

@@ -1,5 +1,8 @@
 # RL 18xx Model Improvement Plan
 
+*Record, spring 2026: ten follow-ups to the autoresearch experiments on the first GNN model. Superseded by the
+transformer (`docs/network_architecture_v2.md`) and the training line of `docs/training_runs_2026_10.md`.*
+
 ## Context
 
 We've completed ~40 autoresearch experiments, improving combined_loss from 3.653 to 3.380 (7.5%) through architectural and training changes. We also fixed a critical bug where the value head was stuck at MSE=1.0 by switching to cross-entropy loss. This plan covers 10 work items to further improve the model, ordered by implementation sequence.

@@ -1,5 +1,8 @@
 # Router Rewrite Plan
 
+*Record, 2026-04: the path-level router. Done long since: the engine reached full 1830 parity with Python on 2026-06-07
+(`docs/parity_status_2026-06.md`) and plays nine titles today.*
+
 ## Problem
 
 The current Rust router uses a node-level DFS that generates invalid routes. It visits revenue nodes (cities/towns/offboards) as abstract graph nodes, but doesn't track the physical hex-level path the train takes. This causes:

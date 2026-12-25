@@ -1,5 +1,8 @@
 # Rust engine divergences from Python reference
 
+*Record of Rust-Python divergences found and fixed up to 2026-10-02 (1830). Rules differences from Ruby found later:
+`docs/verification_rituals.md` "Against Ruby" and each title's record.*
+
 ## FIXED — the native router ran routes 1830 forbids (found and fixed 2026-10-02)
 
 The native RunRoutes decode (`decode.rs` → `BaseGame::optimal_routes` →

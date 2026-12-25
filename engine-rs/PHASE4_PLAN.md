@@ -1,5 +1,8 @@
 # Phase 4: Map Graph, Tile System, Token Placement, Connectivity, and Auto-Routing
 
+*Record, 2026-04: map graph, tiles, tokens, routing. Done long since: the engine reached full 1830 parity with Python on
+2026-06-07 (`docs/parity_status_2026-06.md`) and plays nine titles today.*
+
 ## Context
 
 Phase 3 (action processing) is blocked because Operating Round steps need graph connectivity information to function:

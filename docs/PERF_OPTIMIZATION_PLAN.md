@@ -1,5 +1,8 @@
 # MCTS Performance Optimization Plan
 
+*Record, 2026-04-07: profiling the Python search. Superseded by the Rust tree and lockstep search
+(`docs/training_1830_notes.md`).*
+
 ## Current Architecture
 
 Each MCTS move does `num_readouts=200` simulations. Each simulation:

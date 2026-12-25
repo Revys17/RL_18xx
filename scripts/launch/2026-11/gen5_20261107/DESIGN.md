@@ -1,5 +1,7 @@
 # gen5 (queued 2026-11-07, starts when the 2-player loop ends)
 
+*Record. Ran 2026-11-10 .. 11-11, final u2800: `docs/training_runs_2026_11.md`.*
+
 The user's plan: policy gradient (our most reliable way to train the policy) from gen4, under the current rules, with
 real auction training. Later: a value trained offline on this league's games (lr1-style broad tables), search at play,
 one network by distillation at the end.

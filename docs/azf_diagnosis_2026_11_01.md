@@ -1,5 +1,7 @@
 # Why azf got worse (diagnosis, 2026-11-01)
 
+*Record. After azf the 1830 line went back to policy gradient: gen5 and gen6, `docs/training_runs_2026_11.md`.*
+
 azf (search learning, one shared network, from `azf_start3` = checkpoint 10's policy + a value side distilled from
 lr1's v4) ran 24 h under the 2-OR shuffle cap. Day-1 check: u1844 vs its start, 2v2 at 200 readouts, 480 games,
 **0.433 +- 0.023**; it stopped itself at u1910. Five reviews ran in parallel: the code azf ran (deployment

@@ -1,5 +1,8 @@
 # Phase 3: Action Processing + Round Logic
 
+*Record, 2026-04: action processing and rounds. Done long since: the engine reached full 1830 parity with Python on
+2026-06-07 (`docs/parity_status_2026-06.md`) and plays nine titles today.*
+
 ## Context
 
 Phase 2 is complete: the Rust engine can construct a full 1830 game state and clone it 450x faster than Python. Phase 3 adds the ability to **process actions** — the core game loop that transforms state via player decisions.
